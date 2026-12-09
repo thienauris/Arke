@@ -77,6 +77,8 @@ mod follow_settings;
 mod frame_probe;
 mod global_hotkey;
 mod global_search;
+mod hd_finished;
+mod hd_history;
 mod home;
 mod instance;
 mod key_reorder;
