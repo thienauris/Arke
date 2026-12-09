@@ -1,7 +1,224 @@
-//! Shot: the screenshot tool ported from FlameSharp (Go) into Arke.
-//! This branch holds the annotation editor (`annot`): the tools Flameshot has, their shortcuts,
-//! the objects drawn on a capture, undo/redo, and the picture the objects make.
+//! Shot: the screenshot tool (ported from FlameSharp, owner's own project, `capture.go`).
+//!
+//! This part is *capture*: grab the monitors (`grab.rs`, physical pixels, any DPI), pick what
+//! to keep (the foreground window, or a region dragged on a full-screen overlay: `overlay.rs`,
+//! with the selection maths in `sel.rs`), and hand a [`Capture`] to whoever edits/exports it.
+//!
+//! The editor (drawing tools, export, pin) is another part: it registers itself with
+//! [`set_editor`], and [`open_editor`] is what the capture, the agent panel and the hotkeys
+//! call. Until an editor is registered a capture is saved as a PNG in the pictures folder.
 
+// The editor and the hotkeys that use these come in other parts.
 #![allow(dead_code)]
 
+mod grab;
+pub(crate) mod overlay;
+pub(crate) mod sel;
+mod selftest;
 pub(crate) mod annot;
+
+use std::sync::{Arc, OnceLock};
+
+pub(crate) use selftest::{ARG as SELFTEST_ARG, run as run_selftest};
+
+/// Name shown to the user.
+pub(crate) const NAME: &str = "Shot";
+
+/// A rectangle in physical pixels (`x`,`y` of the top-left corner).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Region {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+}
+
+impl Region {
+    pub(crate) fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { x, y, w, h }
+    }
+    pub(crate) fn right(&self) -> i32 {
+        self.x + self.w
+    }
+    pub(crate) fn bottom(&self) -> i32 {
+        self.y + self.h
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.w <= 0 || self.h <= 0
+    }
+    pub(crate) fn contains(&self, px: i32, py: i32) -> bool {
+        px >= self.x && px < self.right() && py >= self.y && py < self.bottom()
+    }
+    /// The part shared with `other` (empty when they do not meet).
+    pub(crate) fn intersect(&self, other: &Region) -> Region {
+        let x0 = self.x.max(other.x);
+        let y0 = self.y.max(other.y);
+        let x1 = self.right().min(other.right());
+        let y1 = self.bottom().min(other.bottom());
+        Region::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+    }
+    pub(crate) fn translate(&self, dx: i32, dy: i32) -> Region {
+        Region::new(self.x + dx, self.y + dy, self.w, self.h)
+    }
+}
+
+/// One monitor on the virtual desktop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MonitorInfo {
+    /// Physical bounds on the virtual desktop.
+    pub(crate) bounds: Region,
+    /// Physical bounds minus the taskbar.
+    pub(crate) work: Region,
+    pub(crate) primary: bool,
+    /// Effective DPI (96 = 100 %).
+    pub(crate) dpi: u32,
+}
+
+impl MonitorInfo {
+    /// Physical pixels per logical pixel.
+    pub(crate) fn scale(&self) -> f32 {
+        self.dpi as f32 / 96.0
+    }
+}
+
+/// How a capture was started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// Print: the window in front.
+    ActiveWindow,
+    /// Ctrl+Print: a region dragged on the overlay.
+    Region,
+    /// The whole monitor under the cursor.
+    Monitor,
+}
+
+/// A finished capture, what the editor gets.
+#[derive(Clone)]
+pub(crate) struct Capture {
+    /// The kept pixels (RGBA, opaque), exactly `region` of the desktop.
+    pub(crate) image: Arc<image::RgbaImage>,
+    /// Where they came from, in physical pixels on the virtual desktop.
+    pub(crate) region: Region,
+    /// Every monitor at the moment of capture, primary first.
+    pub(crate) monitors: Vec<MonitorInfo>,
+    pub(crate) source: Source,
+}
+
+impl Capture {
+    /// The monitor holding most of the region (the editor opens there).
+    pub(crate) fn monitor(&self) -> Option<&MonitorInfo> {
+        self.monitors.iter().max_by_key(|m| {
+            let i = m.bounds.intersect(&self.region);
+            i64::from(i.w) * i64::from(i.h)
+        })
+    }
+}
+
+type Editor = Box<dyn Fn(Capture) + Send + Sync>;
+static EDITOR: OnceLock<Editor> = OnceLock::new();
+
+/// Registers the editor (once). It is called on whatever thread finished the capture, so it
+/// must hop to the UI thread itself.
+pub(crate) fn set_editor(f: impl Fn(Capture) + Send + Sync + 'static) {
+    let _ = EDITOR.set(Box::new(f));
+}
+
+/// Hands a capture to the editor; with none registered, saves it as a PNG instead.
+/// Returns the file written in that case.
+pub(crate) fn open_editor(capture: Capture) -> Option<std::path::PathBuf> {
+    if let Some(editor) = EDITOR.get() {
+        editor(capture);
+        return None;
+    }
+    save_fallback(&capture)
+}
+
+fn save_fallback(capture: &Capture) -> Option<std::path::PathBuf> {
+    let dir = std::env::var_os("USERPROFILE")
+        .map(|p| std::path::PathBuf::from(p).join("Pictures").join("Screenshots"))
+        .unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&dir).ok()?;
+    let name = format!("Shot-{}.png", chrono_like_stamp());
+    let path = dir.join(name);
+    capture.image.save(&path).ok()?;
+    Some(path)
+}
+
+fn chrono_like_stamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    secs.to_string()
+}
+
+/// Every monitor, primary first, then left to right (Flameshot's screen order).
+pub(crate) fn monitors() -> Vec<MonitorInfo> {
+    grab::monitors()
+}
+
+/// The monitor holding the cursor.
+pub(crate) fn monitor_at_cursor() -> Option<MonitorInfo> {
+    grab::monitor_at_cursor()
+}
+
+/// Physical bounds of the window in front (no invisible resize border), `None` for the
+/// desktop, the taskbar, a minimised window and Arke's own windows.
+pub(crate) fn active_window_region() -> Option<Region> {
+    grab::active_window_region()
+}
+
+/// Copies `region` of the virtual desktop (physical pixels) into an image. Slow on big areas:
+/// call it off the UI thread.
+pub(crate) fn grab_region(region: Region) -> Option<image::RgbaImage> {
+    grab::grab(region)
+}
+
+/// Print: captures the window in front. Nothing opens; the result goes to the editor.
+pub(crate) fn capture_active_window() -> Option<Capture> {
+    let region = active_window_region()?;
+    let monitors = monitors();
+    let image = grab::grab(region)?;
+    Some(Capture { image: Arc::new(image), region, monitors, source: Source::ActiveWindow })
+}
+
+/// The whole monitor under the cursor.
+pub(crate) fn capture_monitor() -> Option<Capture> {
+    let monitors = monitors();
+    let m = monitor_at_cursor()?;
+    let image = grab::grab(m.bounds)?;
+    Some(Capture { image: Arc::new(image), region: m.bounds, monitors, source: Source::Monitor })
+}
+
+/// Ctrl+Print: the selection overlay on the monitor under the cursor.
+pub(crate) fn start_region(cx: &mut gpui::App) {
+    overlay::start(cx);
+}
+
+/// Print: captures the window in front on a background thread and hands it to the editor.
+pub(crate) fn start_active_window(cx: &mut gpui::App) {
+    cx.background_executor()
+        .spawn(async {
+            match capture_active_window() {
+                Some(capture) => {
+                    if let Some(path) = open_editor(capture) {
+                        log::info!("shot: saved to {}", path.display());
+                    }
+                }
+                None => log::info!("shot: no window to capture"),
+            }
+        })
+        .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn region_intersect() {
+        let a = Region::new(0, 0, 100, 100);
+        assert_eq!(a.intersect(&Region::new(50, 60, 100, 100)), Region::new(50, 60, 50, 40));
+        assert!(a.intersect(&Region::new(200, 0, 10, 10)).is_empty());
+    }
+}

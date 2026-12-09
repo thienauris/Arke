@@ -7,7 +7,7 @@
 //! * `raster`: draws the objects onto an image on the CPU, for Copy / Save / Pin and the self-test.
 //! * `text`: GDI text for that picture.
 //! * `view`: the GPUI element that shows a capture with its annotations and takes the input.
-//! * `selftest`: `arke.exe --shot-selftest`.
+//! * `selftest`: `arke.exe --shot-annot-selftest`.
 
 pub(crate) mod doc;
 pub(crate) mod geom;
@@ -22,5 +22,5 @@ pub(crate) use doc::Doc;
 pub(crate) use object::Object;
 pub(crate) use tool::Tool;
 
-/// `arke.exe --shot-selftest [report-file]`.
-pub(crate) const SELFTEST_ARG: &str = "--shot-selftest";
+/// `arke.exe --shot-annot-selftest [report-file]`.
+pub(crate) const SELFTEST_ARG: &str = "--shot-annot-selftest";

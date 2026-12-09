@@ -87,6 +87,7 @@ pub mod hyperdownload;
 mod instance;
 mod key_reorder;
 mod launcher;
+mod shot;
 mod layout;
 #[cfg(windows)]
 mod legacy_tools;
@@ -203,7 +204,11 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(launcher::SELFTEST_ARG) {
         return launcher::run_selftest(args.get(2).cloned());
     }
-    // `arke.exe --shot-selftest [report]`: checks Shot's annotation editor without a window
+    // `arke.exe --shot-selftest [report]`: checks Shot's screen capture, no window opened.
+    if args.get(1).map(String::as_str) == Some(shot::SELFTEST_ARG) {
+        return shot::run_selftest(args.get(2).cloned());
+    }
+    // `arke.exe --shot-annot-selftest [report]`: checks Shot's annotation editor without a window
     // (`shot/annot/selftest.rs`).
     if args.get(1).map(String::as_str) == Some(shot::annot::SELFTEST_ARG) {
         return shot::annot::selftest::run(args.get(2).cloned());
