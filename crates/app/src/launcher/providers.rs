@@ -11,6 +11,7 @@ pub(super) fn all() -> Vec<Arc<dyn Provider>> {
     let mut all: Vec<Arc<dyn Provider>> =
         vec![Arc::new(Arke), Arc::new(super::sys::SysProvider::new())];
     all.extend(super::tools::all());
+    all.push(Arc::new(super::ask::AskProvider));
     all
 }
 

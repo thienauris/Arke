@@ -54,6 +54,8 @@ pub(super) struct LauncherView {
     /// Bumped per search; an answer from an older one is dropped.
     generation: u64,
     scrollbar: crate::scrollbar::ScrollbarDrag,
+    /// The AI answer shown in place of the list (`ask.rs`).
+    answer: Option<super::ask::Answer>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -119,6 +121,7 @@ impl LauncherView {
             scroll: ScrollHandle::new(),
             generation: 0,
             scrollbar: crate::scrollbar::ScrollbarDrag::default(),
+            answer: None,
             _subscriptions: vec![typing, blur],
         };
         this.refresh(cx);
@@ -144,6 +147,8 @@ impl LauncherView {
 
     /// Asks every provider on a background thread; the newest answer wins.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        // Typing on leaves the answer (and stops its request).
+        self.answer = None;
         self.generation += 1;
         let generation = self.generation;
         let query = self.input.read(cx).text().to_owned();
@@ -242,6 +247,14 @@ impl LauncherView {
     }
 
     fn run_with(&mut self, alt: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(answer) = &self.answer {
+            // Enter in the answer copies it and closes.
+            if answer.copy(cx) {
+                super::forget(cx);
+                window.remove_window();
+            }
+            return;
+        }
         let Some(item) = self.selected_item().cloned() else {
             return;
         };
@@ -270,6 +283,31 @@ impl LauncherView {
                 window.remove_window();
             }
             Outcome::KeepOpen => {}
+            Outcome::Ask(question) => {
+                let (answer, events) = super::ask::Answer::start(&question);
+                let id = answer.id;
+                self.answer = Some(answer);
+                cx.spawn(async move |this, cx| {
+                    while let Ok(event) = events.recv_async().await {
+                        let alive = this.update(cx, |this, cx| {
+                            if let Some(answer) = this.answer.as_mut().filter(|a| a.id == id) {
+                                if answer.apply(event) {
+                                    cx.notify();
+                                }
+                            }
+                        });
+                        if alive.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                cx.notify();
+            }
+            Outcome::Notice(title, text) => {
+                self.answer = Some(super::ask::Answer::notice(title, text));
+                cx.notify();
+            }
             Outcome::Fill(text) => {
                 self.input.update(cx, |input, cx| input.set_text(text, cx));
                 self.refresh(cx);
@@ -435,6 +473,21 @@ impl Render for LauncherView {
             .map(|(ix, row)| self.render_row(ix, row, cx))
             .collect();
         let footer = self.render_footer(self.selected_item());
+        let results = match &self.answer {
+            Some(answer) => div().size_full().child(answer.render()).into_any_element(),
+            None => div()
+                .id("launcher-results")
+                .size_full()
+                .px(px(8.))
+                .pt(px(4.))
+                .pb(px(8.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children(rows)
+                .into_any_element(),
+        };
+        let in_answer = self.answer.is_some();
+        let answer_hint = self.answer.as_ref().map(|a| a.hint());
         div()
             .id("launcher")
             .key_context(CONTEXT)
@@ -467,23 +520,30 @@ impl Render for LauncherView {
                     .relative()
                     .h(px(RESULTS_H))
                     .flex_none()
-                    .child(
-                        div()
-                            .id("launcher-results")
-                            .size_full()
-                            .px(px(8.))
-                            .pt(px(4.))
-                            .pb(px(8.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .children(rows),
-                    )
-                    .child(crate::scrollbar::scrollbar(
-                        self.scroll.clone(),
-                        std::rc::Rc::clone(&self.scrollbar),
-                    )),
+                    .child(results)
+                    .when(!in_answer, |d| {
+                        d.child(crate::scrollbar::scrollbar(
+                            self.scroll.clone(),
+                            std::rc::Rc::clone(&self.scrollbar),
+                        ))
+                    }),
             )
-            .child(footer)
+            .child(match answer_hint {
+                Some(hint) => div()
+                    .h(px(FOOTER_H))
+                    .flex_none()
+                    .px(px(18.))
+                    .flex()
+                    .items_center()
+                    .bg(argb(0x0AFFFFFF))
+                    .border_t_1()
+                    .border_color(argb(0x1AFFFFFF))
+                    .text_size(px(12.5))
+                    .text_color(argb(0xB3FFFFFF))
+                    .child(hint)
+                    .into_any_element(),
+                None => footer.into_any_element(),
+            })
     }
 }
 
