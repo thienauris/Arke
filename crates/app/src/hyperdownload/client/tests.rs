@@ -143,7 +143,9 @@ fn controls_and_totals_use_aria2_methods() {
 
 #[test]
 fn a_refusal_keeps_the_programs_words() {
-    let (client, server) = serve(vec![json!({ "error": { "code": 1, "message": "no such" } })]);
+    let (client, server) = serve(vec![
+        json!({ "error": { "code": 1, "message": "no such" } }),
+    ]);
     let error = client.pause("ff").unwrap_err();
     assert!(matches!(error, Error::Refused(ref m) if m == "no such"));
     server.join().unwrap();
