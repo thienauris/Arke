@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn physical_rounds_outwards() {
         let r = to_physical(Rect::new(10.2, 5.5, 10.0, 10.0), 1.5);
-        assert_eq!(r, super::super::Region::new(15, 8, 16, 15));
+        assert_eq!(r, super::super::Region::new(15, 8, 16, 16));
         assert_eq!(geometry_text(Rect::new(10.0, 20.0, 100.0, 50.0), 2.0), "200x100+20+40");
     }
 }
