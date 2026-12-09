@@ -793,7 +793,8 @@ fn pdf_pages_are_exported_to_a_new_folder_by_windows() {
         assert!(report.errors().is_empty(), "{:?}", report.errors());
         assert_eq!(report.outputs(), [dir.path().join(folder)]);
         let image = image::open(dir.path().join(folder).join(format!("page-0001.{target}")));
-        assert_eq!(image.unwrap().to_rgb8().dimensions(), (625, 313));
+        // Windows measures the page in 96ths of an inch: 200 x 100 points at 300 dpi.
+        assert_eq!(image.unwrap().to_rgb8().dimensions(), (834, 417));
     }
     let again = run(&source, "png");
     assert_eq!(again.outputs(), [dir.path().join("page - PNG (1)")]);
