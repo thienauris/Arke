@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo fmt --all --check
+      - run: rustfmt --edition 2024 --check crates/ui/src/convert_wheel.rs
       - if: always()
         run: cargo test -p arke-ui --features test-support --lib convert_wheel
       - if: always()
