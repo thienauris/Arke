@@ -121,7 +121,10 @@ pub(crate) fn open(img: RgbaImage, place: Place, cx: &mut App) -> Result<WindowH
         Place::Probe => {
             let d = cx.primary_display();
             let b = d.as_ref().map(|d| d.bounds()).unwrap_or_default();
-            let o = point(b.origin.x + b.size.width - px(24.), b.origin.y + b.size.height - px(24.));
+            // GPUI refuses bounds whose centre is off the display, so the window is made with
+            // its centre in the corner and then moved to leave only a sliver showing.
+            let (w, h) = wanted_size(&img, 1., 1.);
+            let o = point(b.origin.x + b.size.width - px(w / 2. + 8.), b.origin.y + b.size.height - px(h / 2. + 8.));
             (o, d.map(|d| d.id()), 1.)
         }
     };
@@ -154,7 +157,14 @@ pub(crate) fn open(img: RgbaImage, place: Place, cx: &mut App) -> Result<WindowH
             focus: cx.focus_handle(),
             win,
         });
-        if !probe {
+        if probe {
+            if let (Some(t), Some(d)) = (win, cx.primary_display()) {
+                let (b, scale) = (d.bounds(), window.scale_factor());
+                let right = ((b.origin.x + b.size.width).as_f32() * scale) as i32;
+                let bottom = ((b.origin.y + b.size.height).as_f32() * scale) as i32;
+                t.move_to(cx, right - 24, bottom - 24);
+            }
+        } else {
             let focus = view.read(cx).focus.clone();
             window.focus(&focus, cx);
         }
