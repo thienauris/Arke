@@ -186,3 +186,16 @@ fn a_torrent_is_named_by_its_info_and_links_are_recognised() {
     assert!(!is_link("ftp://example.com/a"));
     assert!(!is_link("https://a b"));
 }
+
+#[test]
+fn overrides_replace_only_what_is_filled_in() {
+    let found = Config {
+        exe: PathBuf::from("a.exe"),
+        data: PathBuf::from("data"),
+        downloads: PathBuf::from("in"),
+    };
+    assert_eq!(found.clone().with_overrides("", "  "), found);
+    let own = found.with_overrides(" b.exe ", "out");
+    assert_eq!(own.exe, PathBuf::from("b.exe"));
+    assert_eq!(own.downloads, PathBuf::from("out"));
+}

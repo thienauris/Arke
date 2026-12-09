@@ -51,6 +51,17 @@ impl Config {
             downloads,
         })
     }
+
+    /// With the user's own program and download folder; an empty text keeps what was found.
+    pub fn with_overrides(mut self, exe: &str, downloads: &str) -> Self {
+        if !exe.trim().is_empty() {
+            self.exe = PathBuf::from(exe.trim());
+        }
+        if !downloads.trim().is_empty() {
+            self.downloads = PathBuf::from(downloads.trim());
+        }
+        self
+    }
 }
 
 /// Why a call failed.
