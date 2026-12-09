@@ -275,12 +275,20 @@ impl Provider for FileProvider {
         content_index::refresh_if_stale(&self.folders, content_index::STALE_AFTER);
     }
 
+    fn slow(&self) -> bool {
+        true
+    }
+
     fn search(&self, query: &str) -> Vec<Item> {
         static NEVER: AtomicBool = AtomicBool::new(false);
+        self.search_cancel(query, &NEVER)
+    }
+
+    fn search_cancel(&self, query: &str, cancel: &AtomicBool) -> Vec<Item> {
         if query.trim().is_empty() {
             return Vec::new();
         }
-        match search_all(query, &self.folders, SHOWN, &NEVER) {
+        match search_all(query, &self.folders, SHOWN, cancel) {
             Ok(hits) => hits
                 .iter()
                 .enumerate()

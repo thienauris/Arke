@@ -24,6 +24,7 @@ mod apps;
 mod text;
 mod usage;
 mod view;
+mod winpos;
 
 use std::any::Any;
 use std::sync::Arc;
@@ -99,14 +100,25 @@ pub(crate) trait Provider: Send + Sync {
     /// to show on open (usually none, or the most used). Cheap and cancel-friendly: it is
     /// called again on every key press and only the last answer is shown.
     fn search(&self, query: &str) -> Vec<Item>;
+    /// Like [`search`](Self::search) for a source that can stop early: `cancel` turns true
+    /// when the user typed on and the answer is no longer wanted. The default ignores it.
+    fn search_cancel(&self, query: &str, _cancel: &std::sync::atomic::AtomicBool) -> Vec<Item> {
+        self.search(query)
+    }
+    /// A source that can take a noticeable time (files, content): the launcher waits a moment
+    /// before asking it, so fast typing does not start a search per key, and shows the other
+    /// sources' rows without waiting for it.
+    fn slow(&self) -> bool {
+        false
+    }
     /// Enter on one of this provider's rows.
     fn run(&self, item: &Item, cx: &mut App) -> Outcome;
-    /// Ctrl+Enter on a row that has an `alt_action`.
     /// A prefix that makes this provider the only one asked ("?": the AI, as in Tinycast, so
     /// no file search runs for a question).
     fn exclusive_prefix(&self) -> Option<char> {
         None
     }
+    /// Ctrl+Enter on a row that has an `alt_action`.
     fn run_alt(&self, _item: &Item, _cx: &mut App) -> Outcome {
         Outcome::Close
     }
@@ -172,6 +184,11 @@ pub(crate) fn init(cx: &mut App, services: &Services) {
     for provider in &cx.global::<Launcher>().providers {
         provider.on_start();
     }
+    // The window is made now, hidden, and only shown and hidden after: opening is the key
+    // press plus one `SetWindowPos`.
+    let providers = cx.global::<Launcher>().providers.clone();
+    let window = view::create(providers, cx);
+    cx.global_mut::<Launcher>().window = window;
     cx.spawn(async move |cx| {
         while rx.recv_async().await.is_ok() {
             cx.update(toggle);
@@ -261,33 +278,49 @@ pub(crate) fn observe_status(
     cx.observe_global::<Launcher>(move |cx| f(cx))
 }
 
-/// The key: closes the window when it is open, opens it otherwise.
+/// The key: hides the window when it shows, shows it otherwise.
 pub(crate) fn toggle(cx: &mut App) {
     if close(cx) {
         return;
     }
+    cx.global_mut::<Launcher>().previous = native::foreground();
+    open(cx);
+}
+
+/// Shows the window (it was made at startup). False when there is none.
+fn open(cx: &mut App) -> bool {
+    let started = std::time::Instant::now();
+    let Some(handle) = cx.global::<Launcher>().window else {
+        return false;
+    };
     sys::remember_target();
     tools::remember_foreground(); // before the window takes the focus: pastes go back there
     let providers = cx.global::<Launcher>().providers.clone();
     for provider in &providers {
+        let t = std::time::Instant::now();
         provider.on_open(cx);
+        if t.elapsed() > std::time::Duration::from_millis(5) {
+            log::info!("launcher: {}.on_open took {:?}", provider.name(), t.elapsed());
+        }
     }
-    cx.global_mut::<Launcher>().previous = native::foreground();
-    let window = view::open(providers, cx);
-    cx.global_mut::<Launcher>().window = window;
+    let shown = handle
+        .update(cx, |view, window, cx| view.open(window, cx))
+        .is_ok();
+    log::info!("launcher: opened in {:?}", started.elapsed());
+    shown
 }
 
 /// Shows `items` as fixed text rows (Enter copies one), opening the window when it is closed:
 /// a custom command's output, an AI answer. Typing in the box goes back to searching.
 pub(crate) fn show_fixed(items: Vec<Item>, cx: &mut App) {
-    if cx.global::<Launcher>().window.is_none() {
-        let providers = cx.global::<Launcher>().providers.clone();
-        let window = view::open(providers, cx);
-        cx.global_mut::<Launcher>().window = window;
+    let Some(handle) = cx.global::<Launcher>().window else {
+        return;
+    };
+    let visible = handle.update(cx, |view, _, _| view.visible()).unwrap_or(false);
+    if !visible {
+        open(cx);
     }
-    if let Some(handle) = cx.global::<Launcher>().window {
-        let _ = handle.update(cx, |view, _, cx| view.show_fixed(items, cx));
-    }
+    let _ = handle.update(cx, |view, _, cx| view.show_fixed(items, cx));
 }
 
 /// The window that was in front before the palette opened.
@@ -297,12 +330,14 @@ pub(crate) fn previous_window(cx: &App) -> usize {
 
 /// Opens the palette already showing `answer` (a quick action's result).
 fn open_with_answer(answer: ask::Answer, cx: &mut App) {
-    let providers = cx.global::<Launcher>().providers.clone();
-    let Some(handle) = view::open(providers, cx) else {
+    let Some(handle) = cx.global::<Launcher>().window else {
         return;
     };
+    let visible = handle.update(cx, |view, _, _| view.visible()).unwrap_or(false);
+    if !visible {
+        open(cx);
+    }
     let _ = handle.update(cx, |view, _, cx| view.show_answer(answer, cx));
-    cx.global_mut::<Launcher>().window = Some(handle);
 }
 
 /// The providers to ask for `query`: all, unless it starts with a provider's exclusive prefix.
@@ -317,20 +352,18 @@ pub(crate) fn searchable(providers: &[Arc<dyn Provider>], query: &str) -> Vec<us
     }
 }
 
-/// Closes the window if there is one; whether there was.
+/// Hides the window if it shows; whether it did.
 pub(crate) fn close(cx: &mut App) -> bool {
-    let Some(handle) = cx.global_mut::<Launcher>().window.take() else {
+    let Some(handle) = cx.global::<Launcher>().window else {
         return false;
     };
-    // A window that closed itself (lost focus) is already gone: the update just fails.
     handle
-        .update(cx, |_, window, _| window.remove_window())
-        .is_ok()
-}
-
-/// The window closed by itself (focus went elsewhere).
-fn forget(cx: &mut App) {
-    if cx.has_global::<Launcher>() {
-        cx.global_mut::<Launcher>().window = None;
-    }
+        .update(cx, |view, window, cx| {
+            let was = view.visible();
+            if was {
+                view.hide(window, cx);
+            }
+            was
+        })
+        .unwrap_or(false)
 }
