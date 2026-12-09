@@ -47,6 +47,7 @@ mod backup;
 mod context_menu;
 mod files;
 mod general;
+mod launcher_page;
 mod registry;
 mod reset;
 mod rows;
@@ -189,6 +190,8 @@ pub(crate) struct SettingsPanel {
     /// HyperDownload's program and download folder.
     hd_exe_input: Entity<TextInput>,
     hd_downloads_input: Entity<TextInput>,
+    /// Launcher: the key, folders, AI and the boxes that add an entry (`launcher_page.rs`).
+    launcher_inputs: Vec<Entity<TextInput>>,
     /// Keyboard shortcuts: search and the key being recorded.
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
@@ -720,12 +723,15 @@ impl SettingsPanel {
                 this.on_command_input(input, event, |s| &mut s.hyperdownload_downloads, window, cx);
             },
         ));
+        let launcher_inputs =
+            launcher_page::new_inputs(&settings, &mut subscriptions, window, cx);
         // The settings change from anywhere (the swatches, an image's context menu, another
         // window): the boxes follow and the page redraws.
         let store = SettingsStore::global(cx);
         subscriptions.push(cx.observe_in(&store, window, |this, _, window, cx| {
             this.sync_accent_input(window, cx);
             this.sync_text_boxes(window, cx);
+            this.sync_launcher_inputs(window, cx);
             cx.notify();
         }));
         // What the pages show of the rest of the app: the update and the problem report (About),
@@ -793,6 +799,7 @@ impl SettingsPanel {
             switch_input,
             hd_exe_input,
             hd_downloads_input,
+            launcher_inputs,
             shortcuts,
             backup: None,
             dropdown: None,

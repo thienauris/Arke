@@ -8,7 +8,9 @@
 //! [`providers::all`]. `search` runs on a background thread (never block the UI in it);
 //! `run` runs on the UI thread.
 
+pub(crate) mod import;
 mod providers;
+pub(crate) mod settings;
 mod view;
 
 use std::any::Any;
