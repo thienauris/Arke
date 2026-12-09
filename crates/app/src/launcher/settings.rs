@@ -210,6 +210,16 @@ impl LauncherSettings {
         !self.sources_off.iter().any(|s| s == source)
     }
 
+    /// The key that opens the bar in the spelling keys are stored in (`alt-space`); empty while the bar
+    /// is off, so no key is registered.
+    pub(crate) fn arke_key(&self) -> String {
+        if self.enabled {
+            to_arke_key(&self.hotkey)
+        } else {
+            String::new()
+        }
+    }
+
     pub(crate) fn set_source(&mut self, source: &str, on: bool) {
         self.sources_off.retain(|s| s != source);
         if !on {
@@ -308,6 +318,15 @@ fn split_line(line: &str) -> Vec<&str> {
     line.splitn(3, '|').map(str::trim).collect()
 }
 
+/// Tinycast's spelling of a key (`Ctrl+Alt+Left`) in the one Arke stores (`ctrl-alt-left`).
+pub(crate) fn to_arke_key(key: &str) -> String {
+    key.split('+')
+        .map(|part| part.trim().to_lowercase())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 /// A list of folders written on one line, separated by `;`.
 pub(crate) fn folders_to_line(folders: &[String]) -> String {
     folders.join("; ")
@@ -379,6 +398,16 @@ mod tests {
         assert_eq!(s.commands.last().unwrap().command, "ping 1.1.1.1 | more");
         assert!(s.add_command("Whoami | whoami"));
         assert_eq!(s.commands.last().unwrap().shell, "powershell");
+    }
+
+    #[test]
+    fn keys_are_respelled_for_arke() {
+        assert_eq!(to_arke_key("Alt+Space"), "alt-space");
+        assert_eq!(to_arke_key(" Ctrl + Alt+Win+Right "), "ctrl-alt-win-right");
+        let mut s = LauncherSettings::default();
+        assert_eq!(s.arke_key(), "alt-space");
+        s.enabled = false;
+        assert_eq!(s.arke_key(), "");
     }
 
     #[test]

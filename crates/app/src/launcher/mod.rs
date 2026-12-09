@@ -8,7 +8,9 @@
 //! [`providers::all`]. `search` runs on a background thread (never block the UI in it);
 //! `run` runs on the UI thread.
 
+pub(crate) mod import;
 mod providers;
+pub(crate) mod settings;
 mod view;
 
 use std::any::Any;
@@ -118,7 +120,7 @@ struct Launcher {
 
 impl Global for Launcher {}
 
-/// Registers the providers and keeps the key in step with `launcher_hotkey`. Once per
+/// Registers the providers and keeps the key in step with `launcher.hotkey`. Once per
 /// process, UI thread, in the resident Arke.
 pub(crate) fn init(cx: &mut App) {
     view::bind_keys(cx);
@@ -137,7 +139,7 @@ pub(crate) fn init(cx: &mut App) {
     .detach();
     let store = SettingsStore::global(cx);
     let sync = move |store: &Entity<SettingsStore>, cx: &mut App| {
-        let wanted = canonical(&store.read(cx).settings.launcher_hotkey);
+        let wanted = canonical(&store.read(cx).settings.launcher.arke_key());
         if cx.global::<Launcher>().chord == wanted {
             return;
         }
