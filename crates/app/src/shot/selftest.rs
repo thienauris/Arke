@@ -64,10 +64,15 @@ fn run_all(report: Option<String>) -> ExitCode {
     let mut out = String::new();
     for part in PARTS {
         let file = dir.join(format!("{part}.txt"));
-        let status = Command::new(&exe)
-            .arg(format!("--shot-selftest-{part}"))
-            .arg(&file)
-            .status();
+        let mut cmd = Command::new(&exe);
+        cmd.arg(format!("--shot-selftest-{part}")).arg(&file);
+        if *part == "editor" {
+            // The editor writes flameshot.ini (colors, sizes) and refuses to touch a real one.
+            let appdata = dir.join("arke-shot-editor-selftest");
+            let _ = std::fs::create_dir_all(&appdata);
+            cmd.env("APPDATA", appdata);
+        }
+        let status = cmd.status();
         let ok = matches!(&status, Ok(s) if s.success());
         all_ok &= ok;
         out.push_str(&format!("=== {part}: {}\n", if ok { "PASS" } else { "FAIL" }));
