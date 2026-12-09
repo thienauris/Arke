@@ -18,7 +18,7 @@ use gpui::{App, Window};
 pub(super) enum Mode {
     /// The real thing: top fifth of the screen with the cursor, takes the focus.
     Foreground,
-    /// The self-test: off the left of the screen, no focus taken from whatever the user is doing.
+    /// The self-test: a sliver at the screen's bottom-right corner, no focus taken from whatever the user is doing.
     Probe,
 }
 
@@ -95,21 +95,6 @@ mod imp {
     pub(super) fn show(hwnd: isize, scale: f32, width: f32, height: f32, mode: Mode) {
         let hwnd = handle(hwnd);
         let (w, h) = (device(scale, width), device(scale, height));
-        if mode == Mode::Probe {
-            // SAFETY: a plain Win32 call on Arke's own window.
-            let _ = unsafe {
-                SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOPMOST),
-                    -(w + 200),
-                    100,
-                    w,
-                    h,
-                    SWP_SHOWWINDOW | SWP_NOACTIVATE,
-                )
-            };
-            return;
-        }
         let mut cursor = POINT::default();
         // SAFETY: plain Win32 calls on Arke's own window and out-parameters on the stack.
         unsafe {
@@ -121,13 +106,31 @@ mod imp {
             };
             let (x, y) = if GetMonitorInfoW(monitor, &mut info).as_bool() {
                 let area = info.rcWork;
-                (
-                    area.left + (area.right - area.left - w) / 2,
-                    area.top + (area.bottom - area.top) / 5,
-                )
+                if mode == Mode::Probe {
+                    // Almost all of it off the bottom-right corner: a window wholly off the
+                    // screen is treated as hidden and never drawn, and a sliver is enough.
+                    (area.right - 24, area.bottom - 24)
+                } else {
+                    (
+                        area.left + (area.right - area.left - w) / 2,
+                        area.top + (area.bottom - area.top) / 5,
+                    )
+                }
             } else {
                 (100, 100)
             };
+            if mode == Mode::Probe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    x,
+                    y,
+                    w,
+                    h,
+                    SWP_SHOWWINDOW | SWP_NOACTIVATE,
+                );
+                return;
+            }
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
             let _ = SetForegroundWindow(hwnd);
         }
