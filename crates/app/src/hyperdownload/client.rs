@@ -54,17 +54,12 @@ impl Config {
             .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")))
             .ok_or(Error::NoFolder)?;
         let (chosen_exe, chosen_downloads) = CHOSEN.lock().clone();
-        let exe = Some(chosen_exe)
-            .filter(|v| !v.is_empty())
-            .map_or(exe, PathBuf::from);
-        let downloads = Some(chosen_downloads)
-            .filter(|v| !v.is_empty())
-            .map_or(downloads, PathBuf::from);
-        Ok(Self {
+        let found = Self {
             exe,
             data,
             downloads,
-        })
+        };
+        Ok(found.with_overrides(&chosen_exe, &chosen_downloads))
     }
 
     /// With the user's own program and download folder; an empty text keeps what was found.
