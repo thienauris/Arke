@@ -104,7 +104,7 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
         }
     });
     crate::crashlog::init();
-    application().with_assets(Assets).run(move |cx: &mut App| {
+    application().with_assets(Assets).with_quit_mode(gpui::QuitMode::Explicit).run(move |cx: &mut App| {
         cx.spawn(async move |cx| {
             let mut lines = lines;
             let mut ok = true;
