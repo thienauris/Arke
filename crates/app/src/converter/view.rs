@@ -399,8 +399,13 @@ impl ConvertPanel {
                         (!self.catalog.is_empty()).then_some("convert.mode_convert"),
                     ),
                 };
+                let zip = (self.mode == Mode::Convert).then(|| {
+                    Button::new("convert-zip", text("convert.pack_zip"))
+                        .on_click(Self::click(cx, Self::compress))
+                });
                 disc(size)
                     .child(muted(text(message)))
+                    .children(zip)
                     .children(other.map(|key| {
                         Button::new("convert-other-side", text(key))
                             .on_click(Self::click(cx, Self::toggle_mode))

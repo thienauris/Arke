@@ -211,7 +211,7 @@ impl Explorer {
     /// Zips into the same folder, named after the first item, or after the folder for several
     /// items (made unique). Runs in the background with cancellable progress in the banner, after
     /// this tab's extraction or compression running now, if any (#407).
-    pub(super) fn start_compress(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
+    pub(crate) fn start_compress(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
         let (Some((first, _)), Some(model)) = (targets.first(), self.model.as_ref()) else {
             return;
         };

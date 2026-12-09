@@ -34,6 +34,8 @@ pub(crate) enum ConvertEvent {
     },
     /// "Show results" after a run with failures.
     Show(Vec<PathBuf>),
+    /// Nothing to convert to: pack the selection into a ZIP instead, each with "is a folder".
+    Compress(Vec<(PathBuf, bool)>),
 }
 
 /// Which side of the wheel is showing.
@@ -59,6 +61,8 @@ enum Phase {
 
 pub(crate) struct ConvertPanel {
     sources: Vec<PathBuf>,
+    /// Which of `sources` are folders; filled in by the scan.
+    folders: Vec<bool>,
     /// Where to open beside, in window coordinates.
     at: Point<Pixels>,
     focus: FocusHandle,
@@ -107,6 +111,7 @@ impl ConvertPanel {
         window.focus(&focus, cx);
         let mut this = Self {
             sources,
+            folders: Vec::new(),
             at,
             focus,
             phase: Phase::Discovering,
@@ -149,15 +154,24 @@ impl ConvertPanel {
         let sources = self.sources.clone();
         let scan = cx.background_spawn(async move {
             let tools = Tools::discover();
-            let catalog = arke_convert::targets(&sources, &tools);
-            let actions = actions::available(&sources, &tools, &Action::ALL);
-            (tools, catalog, actions)
+            let folders: Vec<bool> = sources.iter().map(|path| path.is_dir()).collect();
+            // A folder has nothing to convert to, whatever its name ends in.
+            let (catalog, actions) = if folders.contains(&true) {
+                (Vec::new(), Vec::new())
+            } else {
+                (
+                    arke_convert::targets(&sources, &tools),
+                    actions::available(&sources, &tools, &Action::ALL),
+                )
+            };
+            (tools, folders, catalog, actions)
         });
         self.task = Some(cx.spawn(async move |this, cx| {
-            let (tools, catalog, actions) = scan.await;
+            let (tools, folders, catalog, actions) = scan.await;
             // The panel may be closed by now: nothing to fill in then.
             let _ = this.update(cx, |this, cx| {
                 this.tools = tools;
+                this.folders = folders;
                 this.catalog = catalog;
                 this.actions = actions;
                 // The Convert side, unless only Actions has something to offer.
@@ -293,6 +307,16 @@ impl ConvertPanel {
             }
             cx.notify();
         }
+    }
+
+    fn compress(&mut self, cx: &mut Context<Self>) {
+        let targets = self
+            .sources
+            .iter()
+            .cloned()
+            .zip(self.folders.iter().copied())
+            .collect();
+        cx.emit(ConvertEvent::Compress(targets));
     }
 
     fn choose_directory(&mut self, cx: &mut Context<Self>) {

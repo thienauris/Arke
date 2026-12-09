@@ -27,7 +27,8 @@ impl Overlay {
 
 impl Workspace {
     /// Opens the converter for `paths` (files or folders on this PC) beside `at`. Without paths it
-    /// stays shut. While one is still converting, that one comes back instead.
+    /// stays shut.
+    /// While one is still converting, that one comes back instead.
     pub(crate) fn open_converter(
         &mut self,
         paths: Vec<PathBuf>,
@@ -71,6 +72,12 @@ impl Workspace {
                 self.converter.0 = None;
                 self.focus_active(window, cx);
                 self.report_converted(outputs, notice.clone(), *custom_dir, window, cx);
+            }
+            ConvertEvent::Compress(targets) => {
+                self.converter.0 = None;
+                self.focus_active(window, cx);
+                self.active_view()
+                    .update(cx, |view, cx| view.start_compress(targets, cx));
             }
             ConvertEvent::Show(outputs) => {
                 self.converter.0 = None;
