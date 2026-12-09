@@ -325,10 +325,16 @@ impl ConvertPanel {
         cx: &mut Context<Self>,
         run: F,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static + use<F> {
-        cx.listener(move |this, _: &ClickEvent, _, cx| {
-            run(this, cx);
-            cx.notify();
-        })
+        // Not `cx.listener`: its closure type holds on to the borrow of `cx`, and callers need
+        // `cx` again for the next button.
+        let panel = cx.entity().downgrade();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+            // A panel that is gone has nothing left to do.
+            let _ = panel.update(cx, |this, cx| {
+                run(this, cx);
+                cx.notify();
+            });
+        }
     }
 
     /// The wheel of the side that is showing, at `scale`.
