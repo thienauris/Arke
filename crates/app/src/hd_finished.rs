@@ -3,8 +3,9 @@
 //! it in its folder; take it off the list, which leaves the file alone).
 //!
 //! A view of its own, so the page only has to make one and put it in:
-//! `cx.new(|cx| FinishedSection::new(shell, download_dir, cx))`. The list is `hd_history`, read
-//! again every couple of seconds on a background thread, as are all the other disk actions.
+//! `cx.new(|cx| FinishedSection::new(shell, cx))`. Every couple of seconds, on a background
+//! thread, it takes what a running HyperDownload has finished (`tellStopped`, never starting it)
+//! into `hd_history` and reads the list again; the other disk actions run there too.
 
 #![allow(
     dead_code,
@@ -25,6 +26,7 @@ use crate::assets::Icon;
 use crate::components::{Button, ButtonVariant, IconButton, IconButtonSize};
 use crate::explorer::entry_visual;
 use crate::hd_history::{self, Entry};
+use crate::hyperdownload::{Client, Config};
 use crate::shell::Shell;
 use crate::theme;
 
@@ -67,6 +69,23 @@ fn read(shell: &dyn Shell, dir: &Path) -> Listed {
     }
 }
 
+/// Moves what HyperDownload has finished into the history.
+fn collect(config: &Config) {
+    let Some(client) = Client::running(config) else {
+        return;
+    };
+    match client.stopped() {
+        Ok(jobs) => {
+            for gid in hd_history::absorb(&jobs) {
+                if let Err(error) = client.remove_result(&gid) {
+                    log::debug!("removeDownloadResult: {error}");
+                }
+            }
+        }
+        Err(error) => log::debug!("tellStopped: {error}"),
+    }
+}
+
 /// "12 min ago".
 fn ago(minutes: i64) -> String {
     match minutes {
@@ -88,7 +107,12 @@ pub(crate) struct FinishedSection {
 }
 
 impl FinishedSection {
-    pub(crate) fn new(shell: Arc<dyn Shell>, dir: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(shell: Arc<dyn Shell>, cx: &mut Context<Self>) -> Self {
+        let config = Config::detect().ok();
+        let dir = config
+            .as_ref()
+            .map(|config| config.downloads.clone())
+            .unwrap_or_default();
         let watch = cx.spawn(async move |this, cx| {
             loop {
                 let Ok((shell, dir)) =
@@ -96,8 +120,14 @@ impl FinishedSection {
                 else {
                     break;
                 };
+                let config = config.clone();
                 let listed = cx
-                    .background_spawn(async move { read(&*shell, &dir) })
+                    .background_spawn(async move {
+                        if let Some(config) = &config {
+                            collect(config);
+                        }
+                        read(&*shell, &dir)
+                    })
                     .await;
                 if this
                     .update(cx, |this, cx| this.show(listed, cx))

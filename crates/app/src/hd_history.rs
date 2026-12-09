@@ -17,7 +17,8 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
+use crate::hyperdownload::{Job, Status};
 
 /// The most entries kept.
 const MAX: usize = 500;
@@ -104,60 +105,51 @@ fn now_ms() -> i64 {
         .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// aria2 writes numbers as strings.
-fn number(status: &Value, key: &str) -> u64 {
-    status
-        .get(key)
-        .and_then(Value::as_str)
-        .and_then(|text| text.parse().ok())
-        .unwrap_or(0)
-}
-
-/// The entry for one status of `aria2.tellStopped`; `None` unless it is complete and says where
-/// the file is.
-fn entry_of(status: &Value, finished_ms: i64) -> Option<Entry> {
-    if status.get("status").and_then(Value::as_str) != Some("complete") {
+/// The entry for one download of `aria2.tellStopped`; `None` unless it is complete and says
+/// where the file is.
+fn entry_of(job: &Job, finished_ms: i64) -> Option<Entry> {
+    if job.status != Status::Complete {
         return None;
     }
-    let text = |pointer: &str| {
-        status
-            .pointer(pointer)
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-    };
-    let torrent = text("/hdKind") == Some("torrent");
-    // A torrent's file paths are relative: its place is its name inside `dir`.
-    let path = match (torrent, text("/dir"), text("/bittorrent/info/name")) {
-        (true, Some(dir), Some(name)) => Path::new(dir).join(name),
-        _ => PathBuf::from(text("/files/0/path")?),
+    // HyperDownload's torrent ids start with 7470. A torrent's file paths are relative: its place
+    // is its name inside `dir`.
+    let torrent = job.gid.starts_with("7470");
+    let path = if torrent {
+        job.dir.join(&job.name)
+    } else {
+        job.path.clone()?
     };
     let name = path.file_name()?.to_string_lossy().into_owned();
     Some(Entry {
         name,
-        size: number(status, "totalLength").max(number(status, "completedLength")),
-        source: text("/files/0/uris/0/uri").unwrap_or_default().to_owned(),
+        size: job.total.max(job.done),
+        source: job.url.clone(),
         path,
         torrent,
         finished_ms,
     })
 }
 
-/// Records the complete downloads among `stopped` (what `aria2.tellStopped` returned) and returns
-/// their gids, for the caller to pass to `aria2.removeDownloadResult`. Nothing is returned when
-/// the list could not be written, so no result is lost.
-pub(crate) fn absorb(stopped: &[Value]) -> Vec<String> {
+/// Records the complete downloads among `stopped` and returns their gids, for the caller to pass
+/// to `aria2.removeDownloadResult`. Nothing is returned when the list could not be written, so no
+/// result is lost.
+pub(crate) fn absorb(stopped: &[Job]) -> Vec<String> {
     let now = now_ms();
     let mut list = load();
     let mut gids = Vec::new();
-    for status in stopped {
-        if let Some(entry) = entry_of(status, now) {
+    let mut changed = false;
+    for job in stopped {
+        let Some(entry) = entry_of(job, now) else {
+            continue;
+        };
+        gids.push(job.gid.clone());
+        // A torrent's result can stay with HyperDownload: listed once, it keeps its time.
+        if !(entry.torrent && list.iter().any(|old| old.path == entry.path)) {
             list = with_entry(list, entry);
-            if let Some(gid) = status.get("gid").and_then(Value::as_str) {
-                gids.push(gid.to_owned());
-            }
+            changed = true;
         }
     }
-    if gids.is_empty() || save(&list) {
+    if !changed || save(&list) {
         gids
     } else {
         Vec::new()
@@ -188,18 +180,20 @@ mod tests {
     }
 
     #[test]
-    fn only_a_complete_status_becomes_an_entry() {
-        let status = serde_json::json!({
-            "gid": "0000000000000001",
-            "status": "complete",
-            "totalLength": "10",
-            "completedLength": "10",
-            "files": [{ "path": "downloads/video.mp4", "uris": [{ "uri": "https://e/v" }] }],
-        });
-        let found = entry_of(&status, 5).unwrap();
+    fn only_a_complete_download_becomes_an_entry() {
+        let mut job = Job {
+            gid: "0000000000000001".into(),
+            status: Status::Complete,
+            total: 10,
+            path: Some(PathBuf::from("downloads/video.mp4")),
+            url: "https://e/v".into(),
+            ..Job::default()
+        };
+        let found = entry_of(&job, 5).unwrap();
         assert_eq!(found.name, "video.mp4");
         assert_eq!(found.size, 10);
         assert_eq!(found.source, "https://e/v");
-        assert_eq!(entry_of(&serde_json::json!({ "status": "error" }), 5), None);
+        job.status = Status::Error;
+        assert_eq!(entry_of(&job, 5), None);
     }
 }
