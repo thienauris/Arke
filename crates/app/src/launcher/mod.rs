@@ -31,6 +31,8 @@ pub(crate) enum Icon {
     None,
     /// A character of Segoe Fluent Icons / Segoe MDL2 Assets (Tinycast's `Glyph`).
     Glyph(String),
+    /// An emoji (drawn with Segoe UI Emoji, not the icon font).
+    Emoji(String),
     /// An image file (an app or file icon, PNG).
     File(std::path::PathBuf),
 }
@@ -140,6 +142,7 @@ pub(crate) fn init(cx: &mut App) {
     .detach();
     let store = SettingsStore::global(cx);
     let sync = move |store: &Entity<SettingsStore>, cx: &mut App| {
+        tools::sync(&store.read(cx).settings.launcher);
         let wanted = canonical(&store.read(cx).settings.launcher.arke_key());
         if cx.global::<Launcher>().chord == wanted {
             return;

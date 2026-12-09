@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use parking_lot::RwLock;
+
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
 use crate::item::{Action, Item, Provider};
@@ -97,15 +99,32 @@ pub fn default_quicklinks() -> Vec<Quicklink> {
 
 /// "yt mèo" opens the YouTube search first; the links themselves are found by name or keyword.
 pub struct QuicklinkProvider {
-    links: Vec<Quicklink>,
+    links: RwLock<Vec<Quicklink>>,
     usage: Arc<Usage>,
 }
 
 impl QuicklinkProvider {
     /// Links without a keyword or target are dropped.
     pub fn new(links: Vec<Quicklink>, usage: Arc<Usage>) -> Self {
-        let links = links.into_iter().filter(|l| !l.keyword.is_empty() && !l.url.is_empty()).collect();
-        Self { links, usage }
+        let me = Self { links: RwLock::default(), usage };
+        me.set(links);
+        me
+    }
+
+    /// Replaces the list (the settings changed). Links without a keyword or target are dropped.
+    pub fn set(&self, links: Vec<Quicklink>) {
+        *self.links.write() = links.into_iter().filter(|l| !l.keyword.is_empty() && !l.url.is_empty()).collect();
+    }
+
+    fn catalog_item(l: &Quicklink) -> Item {
+        let mut it = Item::new(&l.name, "Quicklink", Action::Open(l.expand("")), &format!("{} quicklink", l.keyword));
+        it.group = "Quicklinks".into();
+        it.action_label = "Mở link".into();
+        if l.takes_query() {
+            // Wanting a query with nothing typed: fill "yt " instead of opening an empty page.
+            it.fill = Some(format!("{} ", l.keyword));
+        }
+        it
     }
 }
 
@@ -116,13 +135,16 @@ impl Provider for QuicklinkProvider {
 
     fn search(&self, raw: &str) -> Vec<Item> {
         let q = norm(raw.trim());
+        let links = self.links.read();
         if q.is_empty() {
-            return Vec::new();
+            // Nothing typed: the most used ("Hay dùng").
+            let all: Vec<Item> = links.iter().map(Self::catalog_item).collect();
+            return self.usage.ranked(&all, 8);
         }
         let mut res = Vec::new();
         // "yt mèo" -> the quicklink with {query} and keyword "yt" first
         if let Some((kw, sq)) = split_quicklink(raw).filter(|(_, sq)| !sq.is_empty()) {
-            for l in self.links.iter().filter(|l| l.takes_query() && l.keyword.eq_ignore_ascii_case(kw)) {
+            for l in links.iter().filter(|l| l.takes_query() && l.keyword.eq_ignore_ascii_case(kw)) {
                 let mut it = Item::new(&format!("{}: {sq}", l.name), "Quicklink", Action::Open(l.expand(sq)), "");
                 it.tracked = false;
                 it.group = "Quicklinks".into();
@@ -131,14 +153,8 @@ impl Provider for QuicklinkProvider {
                 res.push(it);
             }
         }
-        for l in &self.links {
-            let mut it = Item::new(&l.name, "Quicklink", Action::Open(l.expand("")), &format!("{} quicklink", l.keyword));
-            it.group = "Quicklinks".into();
-            it.action_label = "Mở link".into();
-            if l.takes_query() {
-                // Wanting a query with nothing typed: fill "yt " instead of opening an empty page.
-                it.fill = Some(format!("{} ", l.keyword));
-            }
+        for l in links.iter() {
+            let mut it = Self::catalog_item(l);
             let sc = match_item(&q, &it.key, &it.keywords);
             if sc > 0 {
                 it.score = sc + self.usage.bonus(&it.title);

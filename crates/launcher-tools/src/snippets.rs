@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use parking_lot::RwLock;
+
 use crate::item::{Action, Item, Provider};
 use crate::text::{match_item, norm};
 use crate::usage::Usage;
@@ -91,7 +93,7 @@ impl Snippet {
 
 /// Searches the user's snippets by name, keyword and text.
 pub struct SnippetProvider {
-    snippets: Vec<Snippet>,
+    snippets: RwLock<Vec<Snippet>>,
     now: Arc<dyn Fn() -> LocalTime + Send + Sync>,
     usage: Arc<Usage>,
 }
@@ -103,8 +105,14 @@ impl SnippetProvider {
         now: impl Fn() -> LocalTime + Send + Sync + 'static,
         usage: Arc<Usage>,
     ) -> Self {
-        let snippets = snippets.into_iter().filter(|s| !s.name.is_empty() && !s.text.is_empty()).collect();
-        Self { snippets, now: Arc::new(now), usage }
+        let me = Self { snippets: RwLock::default(), now: Arc::new(now), usage };
+        me.set(snippets);
+        me
+    }
+
+    /// Replaces the list (the settings changed). Rows without a name or text are dropped.
+    pub fn set(&self, snippets: Vec<Snippet>) {
+        *self.snippets.write() = snippets.into_iter().filter(|s| !s.name.is_empty() && !s.text.is_empty()).collect();
     }
 }
 
@@ -115,11 +123,14 @@ impl Provider for SnippetProvider {
 
     fn search(&self, raw: &str) -> Vec<Item> {
         let q = norm(raw.trim());
-        if q.is_empty() {
-            return Vec::new();
-        }
         let now = (self.now)();
-        self.snippets
+        let snippets = self.snippets.read();
+        if q.is_empty() {
+            // Nothing typed: the most used ("Hay dùng").
+            let all: Vec<Item> = snippets.iter().map(|s| s.to_item(now)).collect();
+            return self.usage.ranked(&all, 8);
+        }
+        snippets
             .iter()
             .filter_map(|s| {
                 let mut it = s.to_item(now);

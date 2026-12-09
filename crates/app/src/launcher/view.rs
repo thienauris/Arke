@@ -384,6 +384,11 @@ fn icon_view(icon: &Icon) -> gpui::AnyElement {
             .text_color(argb(0xD0FFFFFF))
             .child(text.clone())
             .into_any_element(),
+        Icon::Emoji(text) => div()
+            .font_family("Segoe UI Emoji")
+            .text_size(px(18.))
+            .child(text.clone())
+            .into_any_element(),
         Icon::File(path) => img(path.clone()).size(px(32.)).into_any_element(),
     }
 }
