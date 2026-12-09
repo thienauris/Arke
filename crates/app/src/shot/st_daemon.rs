@@ -16,7 +16,7 @@ use std::time::Duration;
 use gpui::App;
 use gpui_platform::application;
 
-use super::{Handlers, Mode, Request, cli, keys};
+use super::{Handlers, Mode, Request, cli, ini as keys};
 use crate::platform::hotkey::Chord;
 use arke_platform::hotkey::virtual_key;
 
