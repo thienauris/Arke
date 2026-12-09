@@ -626,14 +626,12 @@ impl Explorer {
         // only listed, so nothing can be made in `\\server` itself.
         let new_in = single && *is_dir && arke_core::net::bare_server(path).is_none();
         let mut entries = vec![item(lab("open", t!("menu.open")), Some("Enter"), C::Open)];
-        // Right under Open, as in Atlas. Files only.
-        if targets.iter().all(|(_, dir)| !dir) {
-            entries.push(item(
-                t!("menu.convert_files").into_owned(),
-                Some("Ctrl+Alt+C"),
-                C::Convert,
-            ));
-        }
+        // Right under Open, as in Atlas, for folders too.
+        entries.push(item(
+            t!("menu.convert_files").into_owned(),
+            Some("Ctrl+Alt+C"),
+            C::Convert,
+        ));
         if single && *is_dir {
             entries.push(item(
                 lab("open_tab", t!("menu.open_in_new_tab")),
@@ -1087,6 +1085,7 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
     use MenuCommand as C;
     match entry {
         MenuEntry::Item(item) => match item.command {
+            C::Convert => Some("convert"),
             C::OpenInNewTab => Some("new_tab"),
             C::OpenInNewWindow => Some("new_window"),
             C::TogglePin => Some("pin"),

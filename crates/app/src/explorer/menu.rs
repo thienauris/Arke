@@ -240,7 +240,7 @@ pub(crate) enum MenuCommand {
     FreeUpSpace,
     /// Put the targets on the shelf.
     AddToShelf,
-    /// Open the converter for the targets, all files (Ctrl+Alt+C).
+    /// Open the converter for the targets (Ctrl+Alt+C).
     Convert,
     /// Split view, from the pane row's "⋯": synchronized browsing on or off.
     ToggleSync,

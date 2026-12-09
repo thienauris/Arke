@@ -253,6 +253,13 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
         note: None,
     },
     MenuPref {
+        key: "convert",
+        switch_id: Some("menu-pref-convert"),
+        icon: Icon::Refresh,
+        label: &["menu.convert_files"],
+        note: None,
+    },
+    MenuPref {
         key: "new_tab",
         switch_id: Some("menu-pref-new_tab"),
         icon: Icon::TabOpen,
@@ -1001,6 +1008,7 @@ fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
     };
     vec![
         row("open", Icon::Open, "menu.open"),
+        row("convert", Icon::Refresh, "menu.convert_files"),
         row("new_tab", Icon::TabOpen, "menu.open_in_new_tab"),
         None,
         Some(PreviewRow {

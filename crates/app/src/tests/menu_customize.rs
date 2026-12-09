@@ -254,10 +254,11 @@ fn the_menu_follows_the_order_set_in_settings(cx: &mut TestAppContext) {
     right_click(&view, cx, Some(0));
     let labels = menu_labels(&view, cx).unwrap();
     assert_eq!(
-        labels[..4],
+        labels[..5],
         [
             properties.clone(),
             open.clone(),
+            t!("menu.convert_files").into_owned(),
             t!("menu.open_in_new_tab").into_owned(),
             "—".to_owned()
         ]
@@ -276,8 +277,13 @@ fn the_menu_follows_the_order_set_in_settings(cx: &mut TestAppContext) {
     right_click(&view, cx, Some(1));
     let labels = menu_labels(&view, cx).unwrap();
     assert_eq!(
-        labels[..3],
-        [properties.clone(), open.clone(), "—".to_owned()]
+        labels[..4],
+        [
+            properties.clone(),
+            open.clone(),
+            t!("menu.convert_files").into_owned(),
+            "—".to_owned()
+        ]
     );
     cx.simulate_keystrokes("escape");
 
