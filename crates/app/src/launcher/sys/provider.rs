@@ -203,10 +203,7 @@ struct Keys {
 }
 
 #[cfg(windows)]
-static KEYS: Mutex<Keys> = Mutex::new(Keys {
-    registrations: None,
-    by_id: std::collections::HashMap::new(),
-});
+static KEYS: LazyLock<Mutex<Keys>> = LazyLock::new(Mutex::default);
 
 #[cfg(windows)]
 static KEY_PRESSES: LazyLock<(flume::Sender<u32>, flume::Receiver<u32>)> =
