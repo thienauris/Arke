@@ -708,7 +708,8 @@ impl SettingsPanel {
             },
         ));
         let hd_downloads_input = cx.new(|cx| {
-            let mut input = TextInput::new(files::HD_DOWNLOADS_PLACEHOLDER.to_owned(), cx).key_stop();
+            let mut input =
+                TextInput::new(files::HD_DOWNLOADS_PLACEHOLDER.to_owned(), cx).key_stop();
             input.set_text(settings.hyperdownload_downloads.clone(), cx);
             input
         });
