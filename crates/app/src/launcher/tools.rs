@@ -140,7 +140,7 @@ pub(super) fn sync(s: &super::settings::LauncherSettings) {
             .collect(),
     );
     for (flag, source) in live.on.iter().zip(["quicklinks", "snippets", "emoji", "units"]) {
-        flag.store(s.enabled && s.source_on(source), Ordering::Relaxed);
+        flag.store(s.source_on(source), Ordering::Relaxed);
     }
 }
 
