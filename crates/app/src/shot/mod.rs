@@ -12,6 +12,8 @@
 #![allow(dead_code)]
 
 pub(crate) mod annot;
+pub(crate) mod pin;
+mod st_pin;
 pub(crate) mod buttons;
 pub(crate) mod clip;
 pub(crate) mod export;
