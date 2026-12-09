@@ -38,6 +38,13 @@ impl Workspace {
             Some(SessionPage::Settings)
         } else if self.pages.recycle.as_ref().is_some_and(|p| here(&p.owner)) {
             Some(SessionPage::Recycle)
+        } else if self
+            .pages
+            .hyperdownload
+            .as_ref()
+            .is_some_and(|p| here(&p.owner))
+        {
+            Some(SessionPage::HyperDownload)
         } else {
             None
         }
