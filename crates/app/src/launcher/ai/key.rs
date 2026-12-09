@@ -43,6 +43,13 @@ pub(crate) fn load() -> Option<String> {
     (!key.is_empty()).then(|| key.to_owned())
 }
 
+/// Whether a key is set (the variable or a saved file), without decrypting anything: cheap
+/// enough for a search.
+#[must_use]
+pub(crate) fn is_set() -> bool {
+    env_overrides() || path().is_some_and(|p| p.is_file())
+}
+
 /// Saves `key` (trimmed); an empty key removes the saved one (turns Gemini off). The error text
 /// never holds the key.
 pub(crate) fn save(key: &str) -> Result<(), String> {

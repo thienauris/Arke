@@ -21,6 +21,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 
 use gpui::App;
 
@@ -251,13 +252,21 @@ fn same_path(a: &Path, b: &Path) -> bool {
 /// The launcher's file source: names from Arke's index, then contents.
 pub(crate) struct FileProvider {
     services: Services,
-    folders: Vec<PathBuf>,
+    /// The folders searched; found on a background thread at start (it asks the shell for the
+    /// drives, which can stall on a dead network drive). Empty (= the whole index) until then.
+    folders: Arc<OnceLock<Vec<PathBuf>>>,
 }
 
 impl FileProvider {
     pub(crate) fn new(services: Services) -> Self {
-        let folders = default_folders(services.shell.as_ref());
-        Self { services, folders }
+        Self {
+            services,
+            folders: Arc::new(OnceLock::new()),
+        }
+    }
+
+    fn folders(&self) -> &[PathBuf] {
+        self.folders.get().map_or(&[], Vec::as_slice)
     }
 }
 
@@ -267,20 +276,28 @@ impl Provider for FileProvider {
     }
 
     fn on_start(&self) {
-        content_index::schedule_startup(self.folders.clone());
+        let (folders, shell) = (Arc::clone(&self.folders), Arc::clone(&self.services.shell));
+        crate::platform::spawn_thread("launcher-folders", move || {
+            let list = folders.get_or_init(|| default_folders(shell.as_ref()));
+            content_index::schedule_startup(list.clone());
+        });
     }
 
     fn on_open(&self, cx: &mut App) {
         ensure_index(cx);
-        content_index::refresh_if_stale(&self.folders, content_index::STALE_AFTER);
+        content_index::refresh_if_stale(self.folders(), content_index::STALE_AFTER);
     }
 
     fn search(&self, query: &str) -> Vec<Item> {
         static NEVER: AtomicBool = AtomicBool::new(false);
+        self.search_cancellable(query, &NEVER)
+    }
+
+    fn search_cancellable(&self, query: &str, cancel: &AtomicBool) -> Vec<Item> {
         if query.trim().is_empty() {
             return Vec::new();
         }
-        match search_all(query, &self.folders, SHOWN, &NEVER) {
+        match search_all(query, self.folders(), SHOWN, cancel) {
             Ok(hits) => hits
                 .iter()
                 .enumerate()

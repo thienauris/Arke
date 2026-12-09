@@ -255,6 +255,16 @@ impl Provider for AppsProvider {
 
     /// Strong matches score 600+, scattered ones stay below that (usage bonus included), so
     /// the launcher's merge keeps real matches first.
+    /// The catalog is scanned at start, so the first key press already finds apps.
+    fn on_start(&self) {
+        self.refresh_if_stale();
+    }
+
+    /// An old catalog is refreshed in the background as the window opens.
+    fn on_open(&self, _cx: &mut App) {
+        self.refresh_if_stale();
+    }
+
     fn search(&self, query: &str) -> Vec<Item> {
         self.refresh_if_stale();
         let s = self.state.lock();

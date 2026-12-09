@@ -53,10 +53,18 @@ pub(super) struct LauncherView {
     scroll: ScrollHandle,
     /// Bumped per search; an answer from an older one is dropped.
     generation: u64,
+    /// Set when the next search starts or the window closes: the running one gives up.
+    cancel: Arc<std::sync::atomic::AtomicBool>,
     scrollbar: crate::scrollbar::ScrollbarDrag,
     /// The AI answer shown in place of the list (`ask.rs`).
     answer: Option<super::ask::Answer>,
     _subscriptions: Vec<Subscription>,
+}
+
+impl Drop for LauncherView {
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Opens the window in the top fifth of the screen, centred, on top of everything.
@@ -120,6 +128,7 @@ impl LauncherView {
             selected: 0,
             scroll: ScrollHandle::new(),
             generation: 0,
+            cancel: Arc::default(),
             scrollbar: crate::scrollbar::ScrollbarDrag::default(),
             answer: None,
             _subscriptions: vec![typing, blur],
@@ -152,23 +161,34 @@ impl LauncherView {
         self.generation += 1;
         let generation = self.generation;
         let query = self.input.read(cx).text().to_owned();
-        let providers = self.providers.clone();
-        let task = cx.background_executor().spawn(async move {
-            providers
-                .iter()
-                .enumerate()
-                .map(|(index, provider)| {
-                    let mut items = provider.search(&query);
+        // The previous search stops (providers poll the flag); this one gets its own.
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.cancel = Arc::clone(&cancel);
+        // One task per provider, all running at once: a slow source (files) never holds back the
+        // quick ones (apps, calculator) and the rows are shown when the last one answers.
+        let tasks: Vec<_> = self
+            .providers
+            .iter()
+            .enumerate()
+            .map(|(index, provider)| {
+                let (provider, query, cancel) =
+                    (Arc::clone(provider), query.clone(), Arc::clone(&cancel));
+                cx.background_executor().spawn(async move {
+                    let mut items = provider.search_cancellable(&query, &cancel);
                     for item in &mut items {
                         item.provider = index;
                     }
                     items.sort_by_key(|item| std::cmp::Reverse(item.score));
                     (provider.name(), items)
                 })
-                .collect::<Vec<_>>()
-        });
+            })
+            .collect();
         cx.spawn(async move |this, cx| {
-            let groups = task.await;
+            let mut groups = Vec::with_capacity(tasks.len());
+            for task in tasks {
+                groups.push(task.await);
+            }
             let _ = this.update(cx, |this, cx| {
                 if this.generation == generation {
                     this.show(groups, cx);

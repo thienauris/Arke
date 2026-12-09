@@ -112,3 +112,16 @@ fn provider_scans_and_searches() {
     // a fresh catalog is not rescanned
     p.refresh_if_stale();
 }
+
+#[test]
+fn ranking_a_big_catalog_is_fast() {
+    let names: Vec<String> = (0..3000).map(|i| format!("Ứng dụng số {i} Editor")).collect();
+    let apps = build_catalog(names.iter().map(|n| entry(n)).collect(), &[]);
+    let usage = Usage::in_memory();
+    let started = std::time::Instant::now();
+    let r = rank("edi", &apps, &usage);
+    let took = started.elapsed();
+    assert!(!r.is_empty());
+    eprintln!("rank over 3000 apps: {took:?}");
+    assert!(took < std::time::Duration::from_millis(50), "{took:?}");
+}

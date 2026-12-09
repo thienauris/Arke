@@ -95,6 +95,11 @@ pub(crate) trait Provider: Send + Sync {
     /// to show on open (usually none, or the most used). Cheap and cancel-friendly: it is
     /// called again on every key press and only the last answer is shown.
     fn search(&self, query: &str) -> Vec<Item>;
+    /// [`Provider::search`] for a provider with slow work in it: `cancel` is set when the user
+    /// typed on, so a stale search can stop early (its answer is dropped anyway).
+    fn search_cancellable(&self, query: &str, _cancel: &std::sync::atomic::AtomicBool) -> Vec<Item> {
+        self.search(query)
+    }
     /// Enter on one of this provider's rows.
     fn run(&self, item: &Item, cx: &mut App) -> Outcome;
     /// Ctrl+Enter on a row that has an `alt_action`.
