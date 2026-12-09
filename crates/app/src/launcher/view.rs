@@ -3,6 +3,8 @@
 //! Ported from Tinycast (owner's own project).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, Render, Rgba, ScrollHandle, Subscription, Window, WindowBounds, WindowKind, WindowOptions,
@@ -21,6 +23,12 @@ const WIDTH: f32 = 720.;
 const QUERY_H: f32 = 60.;
 const RESULTS_H: f32 = 452.;
 const FOOTER_H: f32 = 42.;
+/// Just the search bar: its row plus the 1 px border above and below (`queryH + 2`).
+const COLLAPSED_H: f32 = QUERY_H + 2.;
+/// Slow sources wait this long after a key before they start, so fast typing starts one search.
+const SLOW_WAIT: Duration = Duration::from_millis(80);
+/// After opening, losing the activation does not hide the window for this long.
+const GRACE: Duration = Duration::from_millis(400);
 const ROW_H: f32 = 42.;
 /// `Item::provider` of a row made by [`LauncherView::show_fixed`]: Enter copies its `id`.
 const FIXED: usize = usize::MAX;
@@ -49,49 +57,58 @@ pub(super) struct LauncherView {
     providers: Vec<Arc<dyn Provider>>,
     input: Entity<TextInput>,
     rows: Vec<Row>,
+    /// What each provider answered last, by provider index. An answer stays until the
+    /// provider's next one arrives, so the list does not jump to empty while a slow source
+    /// (files) catches up (Tinycast keeps the old list the same way).
+    slots: Vec<Vec<Item>>,
+    /// The rows are fixed text (`show_fixed`), not the providers' answers.
+    fixed: bool,
     selected: usize,
     scroll: ScrollHandle,
     /// Bumped per search; an answer from an older one is dropped.
     generation: u64,
+    /// Tells the searches of the last key press to stop.
+    cancel: Arc<AtomicBool>,
     scrollbar: crate::scrollbar::ScrollbarDrag,
     /// The AI answer shown in place of the list (`ask.rs`).
     answer: Option<super::ask::Answer>,
+    visible: bool,
+    opened_at: Instant,
+    /// The window height asked for last (logical px).
+    applied: f32,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Opens the window in the top fifth of the screen, centred, on top of everything.
-pub(super) fn open(
+/// Makes the window, hidden, at startup. It is only shown and hidden after that.
+pub(super) fn create(
     providers: Vec<Arc<dyn Provider>>,
     cx: &mut App,
 ) -> Option<gpui::WindowHandle<LauncherView>> {
-    let area = cx.primary_display()?.bounds();
-    let width = px(WIDTH);
-    // Fixed, like Tinycast's: the window does not grow and shrink with the rows (Raycast).
-    let height = px(QUERY_H + 2. + 1. + RESULTS_H + FOOTER_H);
-    let origin = point(
-        area.origin.x + (area.size.width - width) / 2.,
-        area.origin.y + area.size.height / 5.,
-    );
+    let started = Instant::now();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            origin,
-            size(width, height),
+            point(px(100.), px(100.)),
+            size(px(WIDTH), px(COLLAPSED_H)),
         ))),
         titlebar: None,
-        focus: true,
-        show: true,
+        focus: false,
+        show: false,
         kind: WindowKind::PopUp,
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
-        window_background: gpui::WindowBackgroundAppearance::Opaque,
+        // The rounded corners show what is behind them.
+        window_background: gpui::WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    cx.open_window(options, move |window, cx| {
-        cx.new(|cx| LauncherView::new(providers, window, cx))
-    })
-    .inspect_err(|err| log::warn!("launcher: cannot open the window: {err:#}"))
-    .ok()
+    let handle = cx
+        .open_window(options, move |window, cx| {
+            cx.new(|cx| LauncherView::new(providers, window, cx))
+        })
+        .inspect_err(|err| log::warn!("launcher: cannot make the window: {err:#}"))
+        .ok();
+    log::info!("launcher: window made in {:?}", started.elapsed());
+    handle
 }
 
 impl LauncherView {
@@ -101,31 +118,88 @@ impl LauncherView {
         let typing = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::Changed => this.refresh(cx),
             InputEvent::Confirm => this.run(window, cx),
-            InputEvent::Cancel => {
-                super::close(cx);
+            InputEvent::Cancel => this.hide(window, cx),
+        });
+        // Losing focus hides it, like `p.win.OnBlur(p.hide)`. Not in the first moments: the
+        // window may report "inactive" once while the system is still handing it the focus.
+        let blur = cx.observe_window_activation(window, |this, window, cx| {
+            if this.visible
+                && !window.is_window_active()
+                && this.opened_at.elapsed() > GRACE
+            {
+                this.hide(window, cx);
             }
         });
-        // Losing focus hides it, like `p.win.OnBlur(p.hide)`.
-        let blur = cx.observe_window_activation(window, |_, window, cx| {
-            if !window.is_window_active() {
-                super::forget(cx);
-                window.remove_window();
-            }
-        });
-        window.focus(&input.focus_handle(cx), cx);
-        let mut this = Self {
+        let slots = vec![Vec::new(); providers.len()];
+        Self {
             providers,
             input,
             rows: Vec::new(),
+            slots,
+            fixed: false,
             selected: 0,
             scroll: ScrollHandle::new(),
             generation: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
             scrollbar: crate::scrollbar::ScrollbarDrag::default(),
             answer: None,
+            visible: false,
+            opened_at: Instant::now(),
+            applied: COLLAPSED_H,
             _subscriptions: vec![typing, blur],
-        };
-        this.refresh(cx);
-        this
+        }
+    }
+
+    pub(super) const fn visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Shows the window with an empty search box: just the bar (Tinycast's `open`).
+    pub(super) fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset(cx);
+        self.visible = true;
+        self.opened_at = Instant::now();
+        self.applied = COLLAPSED_H;
+        super::winpos::show(window, WIDTH, COLLAPSED_H);
+        window.activate_window();
+        window.focus(&self.input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Hides the window and forgets what it showed (`hide` in `palette.go`).
+    pub(super) fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible {
+            return;
+        }
+        self.visible = false;
+        super::winpos::hide(window);
+        self.reset(cx);
+        // The next opening starts as the bar.
+        super::winpos::resize(window, WIDTH, COLLAPSED_H);
+        self.applied = COLLAPSED_H;
+    }
+
+    /// Empty box, no rows, no search running.
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.cancel.store(true, Ordering::Relaxed);
+        self.answer = None;
+        self.fixed = false;
+        self.rows.clear();
+        self.slots.iter_mut().for_each(Vec::clear);
+        self.selected = 0;
+        self.input.update(cx, |input, cx| input.set_text("", cx));
+    }
+
+    /// The window height for what shows: the bar alone, or the bar, the list and (when a row
+    /// is chosen or an answer shows) the footer. The list is a fixed 452 px, it does not grow
+    /// and shrink with the rows.
+    fn wanted_height(&self) -> f32 {
+        if self.answer.is_none() && self.rows.is_empty() {
+            return COLLAPSED_H;
+        }
+        let footer = self.answer.is_some() || self.selected_item().is_some();
+        COLLAPSED_H + 1. + RESULTS_H + if footer { FOOTER_H } else { 0. }
     }
 
     /// Replaces the list with fixed text rows (a command's output, an AI answer): Enter copies
@@ -133,6 +207,8 @@ impl LauncherView {
     pub(super) fn show_fixed(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
         // A search still running would put its answer over these rows.
         self.generation += 1;
+        self.cancel.store(true, Ordering::Relaxed);
+        self.fixed = true;
         self.rows = items
             .into_iter()
             .map(|mut item| {
@@ -145,47 +221,83 @@ impl LauncherView {
         cx.notify();
     }
 
-    /// Asks every provider on a background thread; the newest answer wins.
+    /// Asks every provider on its own background task: each answer is shown the moment it
+    /// arrives, so the quick sources (apps, calculator) never wait for the slow ones (files,
+    /// content). The searches of the previous key press are told to stop.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         // Typing on leaves the answer (and stops its request).
         self.answer = None;
+        self.fixed = false;
         self.generation += 1;
         let generation = self.generation;
+        self.cancel.store(true, Ordering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = Arc::clone(&cancel);
         let query = self.input.read(cx).text().to_owned();
-        let providers = self.providers.clone();
-        let task = cx.background_executor().spawn(async move {
-            providers
-                .iter()
-                .enumerate()
-                .map(|(index, provider)| {
-                    let mut items = provider.search(&query);
-                    for item in &mut items {
-                        item.provider = index;
+        if query.trim().is_empty() {
+            // Tinycast shows only the bar until something is typed.
+            self.slots.iter_mut().for_each(Vec::clear);
+            self.rebuild(cx);
+            return;
+        }
+        let typed_at = Instant::now();
+        for (index, provider) in self.providers.iter().cloned().enumerate() {
+            let (query, cancel) = (query.clone(), Arc::clone(&cancel));
+            let executor = cx.background_executor().clone();
+            let task = cx.background_executor().spawn(async move {
+                if provider.slow() {
+                    executor.timer(SLOW_WAIT).await;
+                    if cancel.load(Ordering::Relaxed) {
+                        return None;
                     }
-                    items.sort_by_key(|item| std::cmp::Reverse(item.score));
-                    (provider.name(), items)
-                })
-                .collect::<Vec<_>>()
-        });
-        cx.spawn(async move |this, cx| {
-            let groups = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.generation == generation {
-                    this.show(groups, cx);
                 }
+                let started = Instant::now();
+                let mut items = provider.search_cancel(&query, &cancel);
+                let took = started.elapsed();
+                if took > Duration::from_millis(30) {
+                    log::info!("launcher: {} searched in {took:?}", provider.name());
+                }
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                for item in &mut items {
+                    item.provider = index;
+                }
+                items.sort_by_key(|item| std::cmp::Reverse(item.score));
+                Some(items)
             });
-        })
-        .detach();
+            cx.spawn(async move |this, cx| {
+                let Some(items) = task.await else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if this.generation == generation {
+                        this.slots[index] = items;
+                        this.rebuild(cx);
+                        log::debug!(
+                            "launcher: {} shown {:?} after the key",
+                            this.providers[index].name(),
+                            typed_at.elapsed()
+                        );
+                    }
+                });
+            })
+            .detach();
+        }
     }
 
-    /// Lays the answers out as headers and rows, in the providers' order.
-    fn show(&mut self, groups: Vec<(&'static str, Vec<Item>)>, cx: &mut Context<Self>) {
+    /// Lays the providers' answers out as headers and rows, in the providers' order, keeping
+    /// the chosen row when it is still there.
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let chosen = self
+            .selected_item()
+            .map(|item| (item.provider, item.id.clone(), item.title.clone()));
         let mut rows = Vec::new();
-        for (name, items) in groups {
+        for (index, items) in self.slots.iter().enumerate() {
             let mut last: Option<String> = None;
             for item in items {
                 let group = if item.group.is_empty() {
-                    name.to_owned()
+                    self.providers[index].name().to_owned()
                 } else {
                     item.group.clone()
                 };
@@ -193,12 +305,22 @@ impl LauncherView {
                     rows.push(Row::Header(group.clone()));
                     last = Some(group);
                 }
-                rows.push(Row::Item(item));
+                rows.push(Row::Item(item.clone()));
             }
         }
         self.rows = rows;
-        self.selected = self.first_item().unwrap_or(0);
-        self.scroll.set_offset(point(px(0.), px(0.)));
+        let kept = chosen.and_then(|(provider, id, title)| {
+            self.rows.iter().position(|row| {
+                matches!(row, Row::Item(i) if i.provider == provider && i.id == id && i.title == title)
+            })
+        });
+        match kept {
+            Some(at) => self.selected = at,
+            None => {
+                self.selected = self.first_item().unwrap_or(0);
+                self.scroll.set_offset(point(px(0.), px(0.)));
+            }
+        }
         cx.notify();
     }
 
@@ -250,8 +372,7 @@ impl LauncherView {
         if let Some(answer) = &self.answer {
             // Enter in the answer copies it and closes.
             if answer.copy(cx) {
-                super::forget(cx);
-                window.remove_window();
+                self.hide(window, cx);
             }
             return;
         }
@@ -261,8 +382,7 @@ impl LauncherView {
         if item.provider == FIXED {
             if !alt {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(item.id));
-                super::forget(cx);
-                window.remove_window();
+                self.hide(window, cx);
             }
             return;
         }
@@ -278,10 +398,7 @@ impl LauncherView {
             provider.run(&item, cx)
         };
         match outcome {
-            Outcome::Close => {
-                super::forget(cx);
-                window.remove_window();
-            }
+            Outcome::Close => self.hide(window, cx),
             Outcome::KeepOpen => {}
             Outcome::Ask(question) => {
                 let (answer, events) = super::ask::Answer::start(&question);
@@ -465,7 +582,14 @@ impl Focusable for LauncherView {
 }
 
 impl Render for LauncherView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let height = self.wanted_height();
+        if self.visible && (height - self.applied).abs() > f32::EPSILON {
+            self.applied = height;
+            super::winpos::resize(window, WIDTH, height);
+        }
+        let expanded = height > COLLAPSED_H;
+        let has_footer = expanded && (self.answer.is_some() || self.selected_item().is_some());
         let rows: Vec<_> = self
             .rows
             .iter()
@@ -508,27 +632,40 @@ impl Render for LauncherView {
                 div()
                     .h(px(QUERY_H))
                     .flex_none()
-                    .px(px(22.))
+                    .pl(px(22.))
+                    .pr(px(20.))
+                    .gap(px(12.))
                     .flex()
                     .items_center()
                     .text_size(px(20.))
+                    // The magnifier of Tinycast's bar (Segoe Fluent Icons "Search").
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(ICON_FONT)
+                            .text_size(px(18.))
+                            .text_color(argb(0x99FFFFFF))
+                            .child("\u{E721}"),
+                    )
                     .child(div().flex_1().min_w_0().child(self.input.clone())),
             )
-            .child(div().h(px(1.)).flex_none().bg(argb(0x1FFFFFFF)))
-            .child(
-                div()
-                    .relative()
-                    .h(px(RESULTS_H))
-                    .flex_none()
-                    .child(results)
-                    .when(!in_answer, |d| {
-                        d.child(crate::scrollbar::scrollbar(
-                            self.scroll.clone(),
-                            std::rc::Rc::clone(&self.scrollbar),
-                        ))
-                    }),
-            )
-            .child(match answer_hint {
+            .when(expanded, |d| {
+                d.child(div().h(px(1.)).flex_none().bg(argb(0x1FFFFFFF)))
+                    .child(
+                        div()
+                            .relative()
+                            .h(px(RESULTS_H))
+                            .flex_none()
+                            .child(results)
+                            .when(!in_answer, |d| {
+                                d.child(crate::scrollbar::scrollbar(
+                                    self.scroll.clone(),
+                                    std::rc::Rc::clone(&self.scrollbar),
+                                ))
+                            }),
+                    )
+            })
+            .when(has_footer, |d| d.child(match answer_hint {
                 Some(hint) => div()
                     .h(px(FOOTER_H))
                     .flex_none()
@@ -543,7 +680,7 @@ impl Render for LauncherView {
                     .child(hint)
                     .into_any_element(),
                 None => footer.into_any_element(),
-            })
+            }))
     }
 }
 
