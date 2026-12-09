@@ -1,6 +1,7 @@
 //! The palette source for system actions, window snapping and custom commands, plus the global
 //! keys that run them without opening the palette. Ported from Tinycast (owner's own project).
 
+use std::sync::{LazyLock, Mutex};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use gpui::App;
@@ -63,17 +64,23 @@ pub(crate) fn chips(stored: &str) -> Vec<String> {
         .collect()
 }
 
-/// The provider.
-pub(crate) struct SysProvider {
-    config: LauncherConfig,
+/// The settings in effect (`settings.launcher`), kept current by [`init`].
+static CONFIG: Mutex<Option<LauncherConfig>> = Mutex::new(None);
+
+fn config() -> LauncherConfig {
+    CONFIG
+        .lock()
+        .map(|c| c.clone().unwrap_or_default())
+        .unwrap_or_default()
 }
 
+/// The provider.
+pub(crate) struct SysProvider;
+
 impl SysProvider {
-    /// With the default config (Tinycast's keys and starter commands).
-    pub(crate) fn new() -> Self {
-        Self {
-            config: LauncherConfig::default(),
-        }
+    /// Reads the settings on every search.
+    pub(crate) const fn new() -> Self {
+        Self
     }
 }
 
@@ -101,7 +108,7 @@ impl Provider for SysProvider {
     }
 
     fn search(&self, query: &str) -> Vec<Item> {
-        entries(&self.config)
+        entries(&config())
             .iter()
             .filter(|e| matches(query, &fold(&format!("{} {}", e.title, e.keywords))))
             .map(item)
@@ -109,9 +116,10 @@ impl Provider for SysProvider {
     }
 
     fn run(&self, item: &Item, _cx: &mut App) -> Outcome {
-        if let Some(entry) = entries(&self.config).into_iter().find(|e| e.id == item.id) {
+        let config = config();
+        if let Some(entry) = entries(&config).into_iter().find(|e| e.id == item.id) {
             #[cfg(windows)]
-            dispatch(&self.config, &entry, TARGET.load(Ordering::Relaxed), true);
+            dispatch(&config, &entry, TARGET.load(Ordering::Relaxed), true);
             #[cfg(not(windows))]
             let _ = entry;
         }
@@ -148,60 +156,141 @@ fn dispatch(config: &LauncherConfig, entry: &Entry, target: isize, ask: bool) {
     });
 }
 
-/// A result worth seeing. The palette view has no output list yet, so a message box shows it.
-#[cfg(windows)]
-fn show_result(outcome: super::custom::Outcome) {
-    if !outcome.show {
-        return;
-    }
-    let body: Vec<&str> = super::custom::body_lines(&outcome.body).into_iter().take(30).collect();
-    super::system::notify(&format!("{}\n\n{}", outcome.head, body.join("\n")));
+/// Pure: a result as fixed rows: the head (Enter copies everything), then one row per line
+/// (Enter copies the line). Tinycast's `execute`.
+pub(crate) fn output_items(outcome: &super::custom::Outcome) -> Vec<Item> {
+    use super::custom::Status;
+    let glyph = match outcome.status {
+        Status::Ok => "\u{E73E}",      // CheckMark
+        Status::Warning => "\u{E7BA}", // Warning
+        Status::Failed => "\u{EA39}",  // ErrorBadge
+    };
+    let mut items = vec![Item {
+        id: outcome.body.clone(),
+        title: outcome.head.clone(),
+        icon: Icon::Glyph(glyph.to_owned()),
+        action: "Copy toàn bộ".to_owned(),
+        ..Item::default()
+    }];
+    items.extend(super::custom::body_lines(&outcome.body).into_iter().map(|line| Item {
+        id: line.to_owned(),
+        title: line.to_owned(),
+        action: "Copy dòng này".to_owned(),
+        ..Item::default()
+    }));
+    items
 }
 
-/// Registers the global keys of window snapping and custom commands (they act on the focused
-/// window without opening the palette). Once per process; the keys live until the process ends.
-#[cfg(windows)]
-pub(crate) fn start_hotkeys() {
-    use std::collections::HashMap;
+/// Rows waiting for the UI thread, sent by the thread a command ran on.
+static OUTPUT: LazyLock<(flume::Sender<Vec<Item>>, flume::Receiver<Vec<Item>>)> =
+    LazyLock::new(flume::unbounded);
 
+/// A result worth seeing goes into the palette, which opens for it (Tinycast: "the palette
+/// opens only when there is output to see or an error").
+#[cfg(windows)]
+fn show_result(outcome: super::custom::Outcome) {
+    if outcome.show {
+        let _ = OUTPUT.0.send(output_items(&outcome));
+    }
+}
+
+/// The global keys now registered: dropping them gives the keys back.
+#[cfg(windows)]
+#[derive(Default)]
+struct Keys {
+    registrations: Option<super::hotkeys::Registrations>,
+    by_id: std::collections::HashMap<u32, Entry>,
+}
+
+#[cfg(windows)]
+static KEYS: Mutex<Keys> = Mutex::new(Keys {
+    registrations: None,
+    by_id: std::collections::HashMap::new(),
+});
+
+#[cfg(windows)]
+static KEY_PRESSES: LazyLock<(flume::Sender<u32>, flume::Receiver<u32>)> =
+    LazyLock::new(|| flume::bounded(8));
+
+/// Registers the global keys of window snapping and custom commands for `config` (they act on
+/// the focused window without opening the palette), giving back the old ones first.
+#[cfg(windows)]
+fn register_keys(config: &LauncherConfig) {
     use crate::platform::hotkey::Chord;
 
-    let config = LauncherConfig::default();
-    let all = entries(&config);
-    let mut keys = Vec::new();
-    let mut by_id: HashMap<u32, Entry> = HashMap::new();
-    for (n, entry) in all.into_iter().enumerate() {
+    let Ok(mut keys) = KEYS.lock() else {
+        return;
+    };
+    keys.registrations = None; // the same chord may come back
+    keys.by_id.clear();
+    let mut chords = Vec::new();
+    for (n, entry) in entries(config).into_iter().enumerate() {
         let Some(chord) = entry.hotkey.as_deref().and_then(Chord::parse) else {
             continue;
         };
         let id = u32::try_from(n + 1).unwrap_or(0);
-        keys.push((id, chord));
-        by_id.insert(id, entry);
+        chords.push((id, chord));
+        keys.by_id.insert(id, entry);
     }
-    let (tx, rx) = flume::bounded::<u32>(8);
-    match super::hotkeys::register_all(keys, tx) {
+    match super::hotkeys::register_all(chords, KEY_PRESSES.0.clone()) {
         Ok((registrations, failed)) => {
             for (id, err) in failed {
-                let title = by_id.get(&id).map_or("?", |e| e.title.as_str());
+                let title = keys.by_id.get(&id).map_or("?", |e| e.title.as_str());
                 log::warn!("launcher: key of \"{title}\" not registered: {err}");
             }
-            let spawned = std::thread::Builder::new()
-                .name("launcher-keys".into())
-                .spawn(move || {
-                    let _keep = registrations; // gives the keys back if this thread ever ends
-                    while let Ok(id) = rx.recv() {
-                        if let Some(entry) = by_id.get(&id) {
-                            let target = super::snap::foreground();
-                            dispatch(&config, entry, target, entry.confirm.is_some());
-                        }
-                    }
-                });
-            if let Err(err) = spawned {
-                log::warn!("launcher: keys thread: {err}");
-            }
+            keys.registrations = Some(registrations);
         }
         Err(err) => log::warn!("launcher: keys not registered: {err}"),
     }
+}
+
+/// Follows `settings.launcher` (commands and window keys), registers the keys and shows command
+/// output in the palette. Once per process, UI thread.
+#[cfg(windows)]
+pub(crate) fn init(cx: &mut App) {
+    use gpui::Entity;
+
+    use crate::settings::SettingsStore;
+
+    let follow = |store: &Entity<SettingsStore>, cx: &mut App| {
+        let wanted = LauncherConfig::from_settings(&store.read(cx).settings.launcher);
+        let Ok(mut current) = CONFIG.lock() else {
+            return;
+        };
+        if current.as_ref() == Some(&wanted) {
+            return;
+        }
+        *current = Some(wanted.clone());
+        drop(current);
+        register_keys(&wanted);
+    };
+    let store = SettingsStore::global(cx);
+    follow(&store, cx);
+    cx.observe(&store, move |store, cx| follow(&store, cx)).detach();
+
+    // A key press: do what its entry says, on this thread's own thread (never the UI).
+    let spawned = std::thread::Builder::new()
+        .name("launcher-keys".into())
+        .spawn(|| {
+            while let Ok(id) = KEY_PRESSES.1.recv() {
+                let entry = KEYS.lock().ok().and_then(|k| k.by_id.get(&id).cloned());
+                if let Some(entry) = entry {
+                    let target = super::snap::foreground();
+                    dispatch(&config(), &entry, target, entry.confirm.is_some());
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        log::warn!("launcher: keys thread: {err}");
+    }
+
+    let rows = OUTPUT.1.clone();
+    cx.spawn(async move |cx| {
+        while let Ok(items) = rows.recv_async().await {
+            cx.update(|cx| crate::launcher::show_fixed(items, cx));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]
@@ -230,6 +319,25 @@ mod tests {
         assert_eq!(chips("ctrl-alt-left"), vec!["Ctrl", "Alt", "←"]);
         assert_eq!(chips("ctrl-alt-win-right"), vec!["Ctrl", "Alt", "Win", "→"]);
         assert_eq!(chips("ctrl-alt-u"), vec!["Ctrl", "Alt", "U"]);
+    }
+
+    #[test]
+    fn output_shows_a_head_then_one_row_per_line() {
+        let outcome = super::super::custom::CustomCommand {
+            name: "IP".into(),
+            command: "x".into(),
+            ..Default::default()
+        }
+        .describe(0, "a\n\nb", "");
+        let rows = output_items(&{
+            let mut o = outcome;
+            o.show = true;
+            o
+        });
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].title, "IP");
+        assert_eq!(rows[0].id, "a\n\nb");
+        assert_eq!(rows[2].id, "b");
     }
 
     #[test]

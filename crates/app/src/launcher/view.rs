@@ -22,6 +22,8 @@ const QUERY_H: f32 = 60.;
 const RESULTS_H: f32 = 452.;
 const FOOTER_H: f32 = 42.;
 const ROW_H: f32 = 42.;
+/// `Item::provider` of a row made by [`LauncherView::show_fixed`]: Enter copies its `id`.
+const FIXED: usize = usize::MAX;
 const ICON_FONT: &str = "Segoe Fluent Icons";
 
 pub(super) fn bind_keys(cx: &mut App) {
@@ -121,6 +123,23 @@ impl LauncherView {
         };
         this.refresh(cx);
         this
+    }
+
+    /// Replaces the list with fixed text rows (a command's output, an AI answer): Enter copies
+    /// the row. Typing goes back to searching. Tinycast's `showFixed`.
+    pub(super) fn show_fixed(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
+        // A search still running would put its answer over these rows.
+        self.generation += 1;
+        self.rows = items
+            .into_iter()
+            .map(|mut item| {
+                item.provider = FIXED;
+                Row::Item(item)
+            })
+            .collect();
+        self.selected = self.first_item().unwrap_or(0);
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
     }
 
     /// Asks every provider on a background thread; the newest answer wins.
@@ -226,6 +245,14 @@ impl LauncherView {
         let Some(item) = self.selected_item().cloned() else {
             return;
         };
+        if item.provider == FIXED {
+            if !alt {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(item.id));
+                super::forget(cx);
+                window.remove_window();
+            }
+            return;
+        }
         let Some(provider) = self.providers.get(item.provider).cloned() else {
             return;
         };

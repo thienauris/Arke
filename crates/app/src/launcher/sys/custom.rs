@@ -15,6 +15,15 @@ pub(crate) enum Shell {
 }
 
 impl Shell {
+    /// `cmd` (any case) is cmd; anything else PowerShell, like Tinycast.
+    pub(crate) fn from_name(name: &str) -> Self {
+        if name.eq_ignore_ascii_case("cmd") {
+            Self::Cmd
+        } else {
+            Self::PowerShell
+        }
+    }
+
     /// Lower-case name, as stored and searched.
     pub(crate) const fn name(self) -> &'static str {
         match self {

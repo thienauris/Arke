@@ -17,11 +17,9 @@ pub(super) mod system;
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-
 pub(super) use provider::{SysProvider, remember_target};
 #[cfg(windows)]
-pub(super) use provider::start_hotkeys;
+pub(super) use provider::init;
 
 use custom::CustomCommand;
 use snap::SnapAction;
@@ -57,20 +55,47 @@ pub(crate) struct Entry {
     pub(crate) confirm: Option<String>,
 }
 
-/// The user's choices for this part of the palette.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
+/// The user's choices for this part of the palette, read from `settings.launcher`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LauncherConfig {
     /// Hotkey overrides by entry id (`"win:LeftHalf"`); an empty string turns the key off.
     pub(crate) hotkeys: HashMap<String, String>,
-    /// `None` = the three starter commands of Tinycast.
-    pub(crate) commands: Option<Vec<CustomCommand>>,
+    /// The custom commands, in order.
+    pub(crate) commands: Vec<CustomCommand>,
+}
+
+impl Default for LauncherConfig {
+    /// Tinycast's keys and starter commands.
+    fn default() -> Self {
+        Self {
+            hotkeys: HashMap::new(),
+            commands: custom::defaults(),
+        }
+    }
 }
 
 impl LauncherConfig {
-    /// The custom commands in effect.
-    pub(crate) fn commands(&self) -> Vec<CustomCommand> {
-        self.commands.clone().unwrap_or_else(custom::defaults)
+    /// From the settings page's fields (`launcher.window_hotkeys`, `launcher.commands`).
+    pub(crate) fn from_settings(s: &super::settings::LauncherSettings) -> Self {
+        Self {
+            hotkeys: s
+                .window_hotkeys
+                .iter()
+                .map(|(name, key)| (format!("win:{name}"), key.clone()))
+                .collect(),
+            commands: s
+                .commands
+                .iter()
+                .map(|c| CustomCommand {
+                    name: c.name.clone(),
+                    command: c.command.clone(),
+                    shell: custom::Shell::from_name(&c.shell),
+                    hotkey: c.hotkey.clone(),
+                    confirm: c.confirm,
+                    show_output: c.show_output,
+                })
+                .collect(),
+        }
     }
 }
 
@@ -101,7 +126,7 @@ pub(crate) fn entries(config: &LauncherConfig) -> Vec<Entry> {
             confirm: None,
         });
     }
-    for (i, c) in config.commands().iter().enumerate() {
+    for (i, c) in config.commands.iter().enumerate() {
         if c.name.is_empty() || c.command.is_empty() {
             continue;
         }
@@ -129,6 +154,17 @@ fn hotkey_for(config: &LauncherConfig, id: &str, default: Option<&str>) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_settings_page_fields() {
+        let mut s = super::super::settings::LauncherSettings::default();
+        s.window_hotkeys.insert("LeftHalf".into(), "Ctrl+Shift+H".into());
+        s.commands[0].shell = "CMD".into();
+        let config = LauncherConfig::from_settings(&s);
+        assert_eq!(config.hotkeys["win:LeftHalf"], "Ctrl+Shift+H");
+        assert_eq!(config.commands[0].shell, custom::Shell::Cmd);
+        assert_eq!(config.commands.len(), s.commands.len());
+    }
 
     #[test]
     fn lists_the_snap_actions_with_rectangle_keys() {
