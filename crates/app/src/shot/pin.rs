@@ -444,6 +444,7 @@ impl Render for PinView {
                         offset: point(px(0.), px(0.)),
                         blur_radius: px(2. * MARGIN),
                         spread_radius: px(0.),
+                        inset: false,
                     }])
                     .child(img(Arc::clone(&self.render)).size_full().object_fit(ObjectFit::Fill)),
             );
