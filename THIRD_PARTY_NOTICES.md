@@ -109,10 +109,14 @@ Arke's implementation is independent.
 
 ## rustyfiles (MIT)
 
-The "Downloading" list of the HyperDownload page (`crates/app/src/hd_active.rs`) follows
-rustyfiles' `downloads_view.rs` (https://github.com/gelenmedya/rustyfiles).
+Arke's HyperDownload support (`crates/app/src/hyperdownload`) follows the code of
+[rustyfiles](https://github.com/gelenmedya/rustyfiles) (`crates/rf-app/src/hyperdownload.rs` and `downloads_view.rs`),
+used under the MIT License.
 
-Copyright (c) 2026 Özer Güzel (gelenmedya). Licensed under the MIT License:
+```text
+MIT License
+
+Copyright (c) 2026 Özer Güzel (gelenmedya)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -131,3 +135,4 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
