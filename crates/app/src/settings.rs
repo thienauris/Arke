@@ -805,6 +805,8 @@ pub(crate) enum Language {
     Ru,
     Fr,
     Ko,
+    /// Tiếng Việt: only the launcher's texts are translated; the rest falls back to English.
+    Vi,
 }
 
 impl Language {
@@ -825,6 +827,7 @@ impl Language {
             Self::Ru => "ru".into(),
             Self::Fr => "fr".into(),
             Self::Ko => "ko".into(),
+            Self::Vi => "vi".into(),
         }
     }
 }
@@ -1091,6 +1094,8 @@ pub(crate) struct Settings {
     pub(crate) hyperdownload_exe: String,
     /// The folder HyperDownload saves to by default. Empty: the Downloads folder.
     pub(crate) hyperdownload_downloads: String,
+    /// The launcher (the command bar taken from Tinycast): its key, folders, lists and sources.
+    pub(crate) launcher: crate::launcher::settings::LauncherSettings,
     /// "Convert files" opens on its Actions side instead of Convert.
     pub(crate) convert_open_actions: bool,
     /// Ids of the actions left out of the Actions side (`arke_convert::actions::Action::id`).
@@ -1344,6 +1349,7 @@ impl Default for Settings {
             external_copy: String::new(),
             hyperdownload_exe: String::new(),
             hyperdownload_downloads: String::new(),
+            launcher: crate::launcher::settings::LauncherSettings::default(),
             convert_open_actions: false,
             convert_hidden_actions: Vec::new(),
             convert_resize_edge: 1920,
@@ -1741,7 +1747,15 @@ impl SettingsStore {
                 .name("settings-load".into())
                 .spawn(move || {
                     // No file (first run) still has to report "loaded" with defaults, otherwise nothing is saved until the next launch.
-                    let _ = tx.send(read_at_start(&path));
+                    let (mut settings, first_run) = read_at_start(&path);
+                    // Tinycast's settings and usage are taken once, the first time with the launcher.
+                    if let Some(dir) = path.parent()
+                        && crate::launcher::import::first_run(&mut settings.launcher, dir)
+                        && let Err(err) = save(&path, &settings)
+                    {
+                        log::warn!("saving the launcher settings imported from Tinycast: {err}");
+                    }
+                    let _ = tx.send((settings, first_run));
                 });
             if spawned.is_ok() {
                 // Wait briefly. The UI thread does not touch the file, it only waits for the background result.
