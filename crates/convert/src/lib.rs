@@ -1,7 +1,7 @@
 // Ported from Atlas File Manager (https://github.com/neondeex/atlas-filemanager),
 // crates/atlas-core/src/convert/mod.rs at af38de5. AGPL-3.0; copyright the Atlas authors.
 // Changed for Arke: no edition limits, std threads instead of rayon, `Job` for background
-// runs, no Windows codec backends.
+// runs, Windows media code in `media`.
 
 //! Local conversion that never changes the source: catalog -> immutable [`Plan`] -> workers.
 //! No UI here, and no engine or codec is bundled.
@@ -16,6 +16,8 @@ mod catalog;
 mod contacts;
 mod flac;
 mod job;
+#[cfg(windows)]
+mod media;
 mod native;
 mod office;
 mod pages;
@@ -296,9 +298,81 @@ fn execute_one(command: &Command, plan: &Plan, cancel: &AtomicBool) -> Result<Pa
             let text = pages::recognize(&command.source, parent, cancel)?;
             native::extracted_document(&text, command.target.extension, &output)?;
         }
-        // No route leads here: `SystemAudio` reports no Windows codecs.
-        Backend::SystemVideo | Backend::SystemAudio => {
-            bail!("Arke has no Windows codec conversion yet")
+        Backend::SystemVideo => {
+            #[cfg(target_os = "windows")]
+            media::convert_video(
+                &command.source,
+                &output,
+                plan.settings.quality,
+                plan.settings.max_edge,
+                cancel,
+            )
+            .map_err(anyhow::Error::msg)?;
+            #[cfg(not(target_os = "windows"))]
+            bail!("Windows video conversion is unavailable on this platform");
+        }
+        Backend::SystemAudio => {
+            #[cfg(target_os = "windows")]
+            {
+                use media::{convert_audio, AudioTarget};
+                let target = match command.target.extension {
+                    "wav" | "aiff" | "au" | "flac" => AudioTarget::Wave,
+                    "mp3" => AudioTarget::Mp3,
+                    "aac" => AudioTarget::Aac,
+                    "m4a" => AudioTarget::M4a,
+                    _ => bail!("Unsupported Windows audio target"),
+                };
+                let bridge;
+                let source = if ["aiff", "aifc", "au"]
+                    .contains(&catalog::extension(&command.source).as_str())
+                {
+                    bridge = tempfile::Builder::new()
+                        .prefix(".arke-pcm-")
+                        .suffix(".wav")
+                        .tempfile_in(parent)?
+                        .into_temp_path();
+                    let pcm = Command {
+                        source: command.source.clone(),
+                        target: FORMATS
+                            .iter()
+                            .find(|f| f.extension == "wav")
+                            .context("Missing WAV format")?,
+                        backend: Backend::Pcm,
+                    };
+                    pcm::convert(&pcm, &bridge, cancel)?;
+                    bridge.as_ref()
+                } else {
+                    command.source.as_path()
+                };
+                if ["aiff", "au", "flac"].contains(&command.target.extension) {
+                    let decoded = tempfile::Builder::new()
+                        .prefix(".arke-decoded-")
+                        .suffix(".wav")
+                        .tempfile_in(parent)?
+                        .into_temp_path();
+                    convert_audio(source, &decoded, target, plan.settings.quality, cancel)
+                        .map_err(anyhow::Error::msg)?;
+                    let native = Command {
+                        source: decoded.to_path_buf(),
+                        target: command.target,
+                        backend: if command.target.extension == "flac" {
+                            Backend::Flac
+                        } else {
+                            Backend::Pcm
+                        },
+                    };
+                    if native.backend == Backend::Flac {
+                        flac::convert(&native, &output, cancel)?;
+                    } else {
+                        pcm::convert(&native, &output, cancel)?;
+                    }
+                } else {
+                    convert_audio(source, &output, target, plan.settings.quality, cancel)
+                        .map_err(anyhow::Error::msg)?;
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            bail!("Windows audio conversion is unavailable on this platform");
         }
         Backend::External(tool) => process::convert(tool, command, plan, &output, cancel)?,
         Backend::PdfPages => bail!("Page export uses a directory"),
@@ -356,5 +430,7 @@ fn output_name(source: &Path, parent: &Path, extension: &str, index: usize) -> P
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, windows))]
+mod windows_tests;
 #[cfg(test)]
 mod format_tests;

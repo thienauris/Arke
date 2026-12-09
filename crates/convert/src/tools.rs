@@ -149,8 +149,7 @@ impl Tools {
         self.0.get(&tool).map(PathBuf::as_path)
     }
 
-    /// Scan executable paths and ask Windows for OCR; call it off the UI thread. The codec
-    /// fields of `SystemAudio` stay false: Arke converts audio and video with FFmpeg.
+    /// Scan executable paths and query Windows' codecs; call it off the UI thread.
     /// Never start an external process, download a payload or scan recursively.
     pub fn discover() -> Self {
         Self::discover_with(std::iter::empty())
@@ -211,6 +210,7 @@ impl Tools {
             PathBuf::from("/Applications/calibre.app/Contents/MacOS"),
         ]);
         let mut tools = Self::default();
+        tools.1 = system_codecs();
         tools.1.ocr = super::pages::ocr_available();
         for tool in Tool::ALL {
             let executable = format!("{}{}", tool.executable(), std::env::consts::EXE_SUFFIX);
@@ -231,4 +231,26 @@ impl Tools {
         }
         tools
     }
+}
+
+/// Which Windows encoders there are. On a thread of its own: Media Foundation needs a
+/// multithreaded COM apartment, which the caller's thread may not be.
+#[cfg(windows)]
+fn system_codecs() -> SystemAudio {
+    let probe = std::thread::Builder::new().spawn(super::media::audio_capabilities);
+    let Some(codecs) = probe.ok().and_then(|thread| thread.join().ok()) else {
+        return SystemAudio::default();
+    };
+    SystemAudio {
+        wave: codecs.wave,
+        mp3: codecs.mp3,
+        aac: codecs.aac,
+        h264: codecs.h264,
+        ocr: false,
+    }
+}
+
+#[cfg(not(windows))]
+fn system_codecs() -> SystemAudio {
+    SystemAudio::default()
 }

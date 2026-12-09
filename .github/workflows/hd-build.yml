@@ -47,6 +47,13 @@ jobs:
           path: target/release/arke.exe
           if-no-files-found: error
           retention-days: 7
+      # For committing a Cargo.lock without having cargo locally.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cargo-lock
+          path: Cargo.lock
+          retention-days: 7
       - name: sccache stats
         if: always()
         run: sccache --show-stats
