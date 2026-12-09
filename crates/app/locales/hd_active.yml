@@ -1,0 +1,80 @@
+_version: 2
+# UI text: the "Downloading" block of the HyperDownload page.
+
+hd_active.title:
+  en: Downloading
+  zh-TW: 下載中
+  zh-CN: 正在下载
+  de: Wird heruntergeladen
+  es: Descargando
+  pt-BR: Baixando
+  ja: ダウンロード中
+  ru: "Загружается"
+  fr: "Téléchargements en cours"
+  ko: "다운로드 중"
+hd_active.empty:
+  en: Nothing is downloading. Paste a link into any folder, or add one here.
+  zh-TW: 目前沒有下載項目。在任何資料夾貼上連結，或在這裡新增。
+  zh-CN: 当前没有下载任务。在任意文件夹中粘贴链接，或在此处添加。
+  de: Nichts wird heruntergeladen. Fügen Sie einen Link in einen beliebigen Ordner ein, oder fügen Sie ihn hier hinzu.
+  es: No se está descargando nada. Pegue un enlace en cualquier carpeta o añada uno aquí.
+  pt-BR: Nada está sendo baixado. Cole um link em qualquer pasta ou adicione um aqui.
+  ja: ダウンロード中の項目はありません。任意のフォルダーにリンクを貼り付けるか、ここで追加してください。
+  ru: "Ничего не загружается. Вставьте ссылку в любую папку или добавьте её здесь."
+  fr: "Aucun téléchargement en cours. Collez un lien dans un dossier ou ajoutez-en un ici."
+  ko: "다운로드 중인 항목이 없습니다. 아무 폴더에나 링크를 붙여넣거나 여기에서 추가하세요."
+hd_active.paused:
+  en: Paused
+  zh-TW: 已暫停
+  zh-CN: 已暂停
+  de: Angehalten
+  es: En pausa
+  pt-BR: Pausado
+  ja: 一時停止中
+  ru: "Приостановлено"
+  fr: "En pause"
+  ko: "일시 중지됨"
+hd_active.waiting:
+  en: Waiting
+  zh-TW: 等待中
+  zh-CN: 等待中
+  de: Wartet
+  es: En espera
+  pt-BR: Aguardando
+  ja: 待機中
+  ru: "Ожидание"
+  fr: "En attente"
+  ko: "대기 중"
+hd_active.pause:
+  en: Pause
+  zh-TW: 暫停
+  zh-CN: 暂停
+  de: Anhalten
+  es: Pausar
+  pt-BR: Pausar
+  ja: 一時停止
+  ru: "Приостановить"
+  fr: "Mettre en pause"
+  ko: "일시 중지"
+hd_active.resume:
+  en: Resume
+  zh-TW: 繼續
+  zh-CN: 继续
+  de: Fortsetzen
+  es: Reanudar
+  pt-BR: Retomar
+  ja: 再開
+  ru: "Продолжить"
+  fr: "Reprendre"
+  ko: "다시 시작"
+hd_active.cancel:
+  en: Cancel download
+  zh-TW: 取消下載
+  zh-CN: 取消下载
+  de: Download abbrechen
+  es: Cancelar descarga
+  pt-BR: Cancelar download
+  ja: ダウンロードを取り消す
+  ru: "Отменить загрузку"
+  fr: "Annuler le téléchargement"
+  ko: "다운로드 취소"
