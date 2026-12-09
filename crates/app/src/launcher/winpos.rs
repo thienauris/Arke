@@ -4,6 +4,9 @@
 //! Ported from Tinycast (owner's own project): top fifth of the work area of the screen the
 //! cursor is on, centred (`open` in `palette.go`).
 //!
+//! The size is GPUI's own `Window::resize` (it knows the frame's invisible borders, so the
+//! content is exactly the size asked for); the position and showing are here.
+//!
 //! Every call here is *deferred*: Win32 answers `SetWindowPos`/`ShowWindow` by sending
 //! `WM_SIZE`/`WM_MOVE` to the window at once, and GPUI handles those by borrowing the app
 //! mutably. Called while the app is already borrowed (from an update, a render or an async
@@ -57,13 +60,6 @@ impl Target {
             .detach();
     }
 
-    /// Changes the size, keeping the top-left corner.
-    pub(super) fn resize(self, cx: &App, width: f32, height: f32) {
-        cx.foreground_executor()
-            .spawn(async move { imp::resize(self.hwnd, self.scale, width, height) })
-            .detach();
-    }
-
     pub(super) fn hide(self, cx: &App) {
         cx.foreground_executor()
             .spawn(async move { imp::hide(self.hwnd) })
@@ -78,8 +74,7 @@ mod imp {
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-        SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow,
+        GetCursorPos, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow,
     };
 
     use super::Mode;
@@ -127,29 +122,13 @@ mod imp {
                     y,
                     w,
                     h,
-                    SWP_SHOWWINDOW | SWP_NOACTIVATE,
+                    SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE,
                 );
                 return;
             }
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW | SWP_NOSIZE);
             let _ = SetForegroundWindow(hwnd);
         }
-    }
-
-    pub(super) fn resize(hwnd: isize, scale: f32, width: f32, height: f32) {
-        let (w, h) = (device(scale, width), device(scale, height));
-        // SAFETY: a plain Win32 call on Arke's own window.
-        let _ = unsafe {
-            SetWindowPos(
-                handle(hwnd),
-                None,
-                0,
-                0,
-                w,
-                h,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-        };
     }
 
     pub(super) fn hide(hwnd: isize) {
@@ -162,6 +141,5 @@ mod imp {
 mod imp {
     use super::Mode;
     pub(super) fn show(_: isize, _: f32, _: f32, _: f32, _: Mode) {}
-    pub(super) fn resize(_: isize, _: f32, _: f32, _: f32) {}
     pub(super) fn hide(_: isize) {}
 }

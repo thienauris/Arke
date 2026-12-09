@@ -182,6 +182,8 @@ impl LauncherView {
         self.opened_at = Instant::now();
         self.applied = COLLAPSED_H;
         self.target = super::winpos::target(window);
+        // The size first: GPUI's resize and the show below run in this order, later.
+        window.resize(size(px(WIDTH), px(COLLAPSED_H)));
         if let Some(target) = self.target {
             target.show(cx, WIDTH, COLLAPSED_H, mode);
         }
@@ -221,7 +223,7 @@ impl LauncherView {
         // The next opening starts as the bar.
         if let Some(target) = super::winpos::target(window) {
             target.hide(cx);
-            target.resize(cx, WIDTH, COLLAPSED_H);
+            window.resize(size(px(WIDTH), px(COLLAPSED_H)));
         }
         self.applied = COLLAPSED_H;
     }
@@ -672,9 +674,7 @@ impl Render for LauncherView {
         let height = self.wanted_height();
         if self.visible && (height - self.applied).abs() > f32::EPSILON {
             self.applied = height;
-            if let Some(target) = self.target {
-                target.resize(cx, WIDTH, height);
-            }
+            window.resize(size(px(WIDTH), px(height)));
         }
         // Drawn means the window really has the height asked for: when the system's resize was
         // dropped the list lies outside the viewport and nothing of it shows.
