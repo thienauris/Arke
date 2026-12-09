@@ -4,7 +4,7 @@
 use super::{MonitorInfo, Region};
 
 #[cfg(windows)]
-pub(super) use imp::{active_window_region, grab, monitor_at_cursor, monitors};
+pub(super) use imp::{foreground_target, grab, monitor_at_cursor, monitors, window_region};
 
 #[cfg(not(windows))]
 pub(super) fn monitors() -> Vec<MonitorInfo> {
@@ -15,7 +15,11 @@ pub(super) fn monitor_at_cursor() -> Option<MonitorInfo> {
     None
 }
 #[cfg(not(windows))]
-pub(super) fn active_window_region() -> Option<Region> {
+pub(super) fn foreground_target() -> Option<isize> {
+    None
+}
+#[cfg(not(windows))]
+pub(super) fn window_region(_: isize) -> Option<Region> {
     None
 }
 #[cfg(not(windows))]
@@ -29,8 +33,8 @@ mod imp {
 
     use super::{MonitorInfo, Region};
 
-    use windows::Win32::Foundation::{LPARAM, POINT, RECT};
-    use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
     use windows::Win32::Graphics::Gdi::{
         BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
         DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetMonitorInfoW, HDC, HGDIOBJ, HMONITOR,
@@ -39,8 +43,9 @@ mod imp {
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetShellWindow, GetWindowRect,
-        GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        GA_ROOT, GWL_EXSTYLE, GW_CHILD, GW_HWNDNEXT, GetAncestor, GetClassNameW, GetCursorPos, GetDesktopWindow,
+        GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW,
     };
     use windows::core::BOOL;
 
@@ -91,30 +96,80 @@ mod imp {
         }
     }
 
-    /// `activeWindowRect`: the visible frame of the window in front, or `None`.
-    pub(in crate::shot) fn active_window_region() -> Option<Region> {
+    fn own_pid() -> u32 {
+        // SAFETY: no arguments, no failure.
+        unsafe { GetCurrentProcessId() }
+    }
+
+    /// Whether `hwnd` (a top-level window) is something to capture: shown, not minimised, not
+    /// cloaked (a suspended app's window), not the desktop or the taskbar, not one of Arke's.
+    fn capturable(hwnd: HWND) -> bool {
         // SAFETY: plain Win32 queries on a handle just read, out-parameters on the stack.
         unsafe {
-            let mut hwnd = GetForegroundWindow();
-            if hwnd.0.is_null() {
-                return None;
-            }
-            let root = GetAncestor(hwnd, GA_ROOT);
-            if !root.0.is_null() {
-                hwnd = root;
-            }
-            if hwnd == GetShellWindow() || IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
-                return None;
+            if hwnd.0.is_null()
+                || hwnd == GetShellWindow()
+                || hwnd == GetDesktopWindow()
+                || IsIconic(hwnd).as_bool()
+                || !IsWindowVisible(hwnd).as_bool()
+            {
+                return false;
             }
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == GetCurrentProcessId() {
-                return None;
+            if pid == own_pid() {
+                return false;
+            }
+            let mut cloaked = 0u32;
+            if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast::<c_void>(), 4).is_ok() && cloaked != 0 {
+                return false;
             }
             let mut cls = [0u16; 64];
             let n = GetClassNameW(hwnd, &mut cls).max(0) as usize;
             let name = String::from_utf16_lossy(&cls[..n.min(64)]);
-            if matches!(name.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            !matches!(name.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        }
+    }
+
+    /// The window Print should capture, read when the key arrives (before Arke shows anything):
+    /// the foreground window, or, when that is Arke's own window, the desktop or the taskbar, the
+    /// first window below it in the stacking order that can be captured. The handle, as a number.
+    pub(in crate::shot) fn foreground_target() -> Option<isize> {
+        // SAFETY: plain Win32 queries on handles just read.
+        unsafe {
+            let fg = GetForegroundWindow();
+            if !fg.0.is_null() {
+                let root = GetAncestor(fg, GA_ROOT);
+                let hwnd = if root.0.is_null() { fg } else { root };
+                if capturable(hwnd) {
+                    return Some(hwnd.0 as isize);
+                }
+            }
+            // From the top of the stacking order: the first real window.
+            let mut next = GetWindow(GetDesktopWindow(), GW_CHILD).ok();
+            let mut guard = 0;
+            while let Some(hwnd) = next {
+                guard += 1;
+                if guard > 500 {
+                    break;
+                }
+                let tool = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+                if !tool && capturable(hwnd) && window_region(hwnd.0 as isize).is_some() {
+                    return Some(hwnd.0 as isize);
+                }
+                next = GetWindow(hwnd, GW_HWNDNEXT).ok();
+            }
+            None
+        }
+    }
+
+    /// `activeWindowRect`: the visible frame of `target`, in physical pixels on the desktop.
+    pub(in crate::shot) fn window_region(target: isize) -> Option<Region> {
+        let hwnd = HWND(target as *mut c_void);
+        // SAFETY: plain Win32 queries on a handle that may be gone, out-parameters
+        // on the stack.
+        unsafe {
+            // A window that is gone is not visible either (a stale handle gives false).
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                 return None;
             }
             let mut r = RECT::default();

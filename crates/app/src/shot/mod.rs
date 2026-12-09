@@ -26,6 +26,7 @@ pub(crate) mod pin;
 mod st_pin;
 pub(crate) mod buttons;
 mod st_bar;
+mod st_dpi;
 pub(crate) mod clip;
 pub(crate) mod export;
 pub(crate) mod filename;
@@ -201,10 +202,21 @@ pub(crate) fn monitor_at_cursor() -> Option<MonitorInfo> {
     grab::monitor_at_cursor()
 }
 
-/// Physical bounds of the window in front (no invisible resize border), `None` for the
-/// desktop, the taskbar, a minimised window and Arke's own windows.
-pub(crate) fn active_window_region() -> Option<Region> {
-    grab::active_window_region()
+/// The window Print captures, read now: call it when the key arrives, before Arke shows
+/// anything. The foreground window, or the first one below it when that is Arke's own, the
+/// desktop or the taskbar. `None` when there is nothing to capture.
+pub(crate) fn foreground_target() -> Option<Target> {
+    grab::foreground_target().map(Target)
+}
+
+/// A window picked by [`foreground_target`] (its handle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Target(pub(crate) isize);
+
+/// Physical bounds of the window (no invisible resize border), `None` when it is gone or
+/// minimised.
+pub(crate) fn window_region(target: Target) -> Option<Region> {
+    grab::window_region(target.0)
 }
 
 /// Copies `region` of the virtual desktop (physical pixels) into an image. Slow on big areas:
@@ -213,9 +225,10 @@ pub(crate) fn grab_region(region: Region) -> Option<image::RgbaImage> {
     grab::grab(region)
 }
 
-/// Print: captures the window in front. Nothing opens; the result goes to the editor.
-pub(crate) fn capture_active_window() -> Option<Capture> {
-    let region = active_window_region()?;
+/// Print: captures `target`, the window that was in front when the key came. Nothing opens; the
+/// result goes to the editor.
+pub(crate) fn capture_window_of(target: Target) -> Option<Capture> {
+    let region = window_region(target)?;
     let monitors = monitors();
     let image = grab::grab(region)?;
     Some(Capture { image: Arc::new(image), region, monitors, source: Source::ActiveWindow })
@@ -236,9 +249,11 @@ pub(crate) fn start_region(cx: &mut gpui::App) {
 
 /// Print: captures the window in front on a background thread and hands it to the editor.
 pub(crate) fn start_active_window(cx: &mut gpui::App) {
+    // Picked here, on the key, not after the background thread has started.
+    let target = foreground_target();
     cx.background_executor()
-        .spawn(async {
-            match capture_active_window() {
+        .spawn(async move {
+            match target.and_then(capture_window_of) {
                 Some(capture) => {
                     if let Some(path) = open_editor(capture) {
                         log::info!("shot: saved to {}", path.display());

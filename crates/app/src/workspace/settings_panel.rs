@@ -424,6 +424,14 @@ impl Workspace {
         self.show_settings(window, cx);
     }
 
+    /// Opens Settings on the Shot page (the tray's and the palette's "Configuration", `shot config`).
+    pub(crate) fn open_settings_shot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some(page) = &self.pages.settings {
+            page.panel.update(cx, |panel, cx| panel.show_page(registry::PageId::Shot, cx));
+        }
+    }
+
     /// Draws the Settings page over the active tab, which was opened for it (a new tab, or one the
     /// last session had it in).
     pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -977,6 +985,13 @@ impl SettingsPanel {
             crate::keynav::next(window, cx);
         } else {
             window.focus(&self.nav_focus, cx);
+        }
+    }
+
+    /// Shows the category of page `id`.
+    fn show_page(&mut self, id: registry::PageId, cx: &mut Context<Self>) {
+        if let Some(ix) = PAGES.iter().position(|p| p.id == id) {
+            self.show_category(ix, cx);
         }
     }
 

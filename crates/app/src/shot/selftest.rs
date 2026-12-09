@@ -19,6 +19,7 @@ const PARTS: &[&str] = &[
     "pin",
     "buttons",
     "bar",
+    "dpi",
 ];
 
 pub(crate) fn is_arg(a: &str) -> bool {
@@ -43,6 +44,7 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
         "pin" => super::st_pin::run(report),
         "buttons" => super::st_buttons::run(args_from(report)),
         "bar" => super::st_bar::run(report),
+        "dpi" => super::st_dpi::run(report),
         other => {
             eprintln!("unknown Shot selftest part: {other}");
             ExitCode::FAILURE

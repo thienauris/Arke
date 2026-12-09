@@ -68,7 +68,7 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             }
         }
     }
-    match super::active_window_region() {
+    match super::foreground_target().and_then(super::window_region) {
         Some(r) => {
             let t = Instant::now();
             let got = super::grab_region(r);

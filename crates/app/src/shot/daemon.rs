@@ -22,6 +22,8 @@ struct Slot {
     key: Option<Box<dyn Any>>,
     /// Why it is not registered.
     problem: Option<String>,
+    /// The key and reason last written to the log, so the 30-second retries do not repeat it.
+    warned: Option<(String, String)>,
 }
 
 impl Slot {
@@ -30,6 +32,7 @@ impl Slot {
             chord: None,
             key: None,
             problem: None,
+            warned: None,
         }
     }
 }
@@ -179,10 +182,15 @@ fn update(slot: &mut Slot, wanted: Option<String>, tx: &flume::Sender<()>) {
     {
         Ok(key) => {
             slot.key = Some(key);
+            slot.warned = None;
             log::info!("shot: {chord} registered");
         }
         Err(err) => {
-            log::warn!("shot: {chord} not registered: {err}");
+            let again = (chord.clone(), err.to_string());
+            if slot.warned.as_ref() != Some(&again) {
+                log::warn!("shot: {chord} not registered: {err}");
+                slot.warned = Some(again);
+            }
             slot.problem = Some(explain(&chord, &err));
         }
     }

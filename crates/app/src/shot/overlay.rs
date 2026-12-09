@@ -203,6 +203,10 @@ pub(crate) struct Overlay {
     /// Logical size of the viewport, as last laid out.
     view: (f32, f32),
     renders: usize,
+    /// Logged once, at the first frame at the final size.
+    logged: bool,
+    /// The native window, for the self-test and the log.
+    native: Option<place::Target>,
     done: bool,
     /// The editor over the screenshot: made when the first selection is done.
     annot: Option<gpui::Entity<AnnotView>>,
@@ -254,6 +258,8 @@ impl Overlay {
             mouse: (0.0, 0.0),
             view: (0.0, 0.0),
             renders: 0,
+            logged: false,
+            native: None,
             done: false,
             annot: None,
             buttons: Vec::new(),
@@ -264,8 +270,11 @@ impl Overlay {
     /// Sizes the window (GPUI's resize), then places and shows it with Win32 once GPUI has
     /// released the app.
     fn present(&mut self, lw: f32, lh: f32, window: &mut Window, cx: &mut Context<Self>) {
-        window.resize(size(px(lw), px(lh)));
+        let _ = (lw, lh);
+        // The window is put on the monitor in physical pixels, size included (`place::show`), so
+        // that it covers it exactly whatever scale GPUI believes the window has.
         if let Some(target) = place::target(window) {
+            self.native = Some(target);
             target.show(cx, self.shot.monitor.bounds, self.mode);
         }
         if self.mode != Mode::Probe {
@@ -415,17 +424,37 @@ impl Overlay {
     // ------------------------------------------------------------- ending
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.done {
+            return;
+        }
         self.done = true;
-        window.remove_window();
-        // The other monitors' overlays go too, once GPUI has released this window.
-        if let Some(group) = self.group.take() {
-            cx.defer(move |cx| {
-                let handles = group.lock().map(|g| g.clone()).unwrap_or_default();
+        // Every overlay of this capture goes. Each is hidden with Win32 first, then removed from
+        // GPUI: a window that is only removed lives on until GPUI is done with its callback, and
+        // the mouse and activation messages that arrive meanwhile are "dispatched" to a window
+        // GPUI no longer has ("window not found"). Both steps wait until GPUI has released this
+        // window, as `place` does.
+        let mut handles = self.group.take().map(|g| g.lock().map(|g| g.clone()).unwrap_or_default()).unwrap_or_default();
+        let me = window.window_handle();
+        if !handles.iter().any(|h| h.window_id() == me.window_id()) {
+            handles.push(me);
+        }
+        cx.spawn(async move |_, cx| {
+            let targets: Vec<place::Target> = cx.update(|cx| {
+                handles
+                    .iter()
+                    .filter_map(|h| h.update(cx, |_, window, _| place::target(window)).ok().flatten())
+                    .collect()
+            });
+            for t in targets {
+                t.hide();
+            }
+            cx.update(|cx| {
                 for h in handles {
                     let _ = h.update(cx, |_, window, _| window.remove_window());
                 }
             });
-        }
+        })
+        .detach();
     }
 
     /// Keeps the selection (or the whole monitor): crops in the background and hands the
@@ -640,6 +669,11 @@ impl Overlay {
         cx.notify();
     }
 
+    /// The native window's rectangle on the desktop, in physical pixels (self-test).
+    pub(crate) fn native_rect(&self) -> Option<Region> {
+        self.native.and_then(place::Target::rect)
+    }
+
     pub(crate) fn has_selection(&self) -> bool {
         self.has_sel
     }
@@ -716,6 +750,19 @@ impl Render for Overlay {
         let vp = window.viewport_size();
         self.view = (f32::from(vp.width), f32::from(vp.height));
         self.renders += 1;
+        if !self.logged && self.mode != Mode::Probe && self.view.0 > 0.0 {
+            let native = self.native.and_then(place::Target::rect);
+            let want = self.shot.monitor.bounds;
+            // The window covers the monitor: from then on the numbers are final.
+            if native.is_some_and(|r| r == want) {
+                self.logged = true;
+                log::info!(
+                    "shot: overlay {}x{} logical, scale {}, window {:?}, monitor {:?} (dpi {}), picture {}x{}",
+                    self.view.0, self.view.1, window.scale_factor(), native, want, self.shot.monitor.dpi,
+                    self.shot.image.width(), self.shot.image.height()
+                );
+            }
+        }
         self.ensure_editor(window, cx);
         let (w, h) = self.view;
         let look = self.look;
@@ -900,7 +947,7 @@ mod place {
     use super::Mode;
     use crate::shot::Region;
 
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug)]
     pub(super) struct Target {
         #[cfg_attr(not(windows), allow(dead_code))]
         hwnd: isize,
@@ -923,21 +970,46 @@ mod place {
     }
 
     impl Target {
-        /// Puts the window at the monitor's top-left (a sliver at its bottom-right corner in
-        /// the self-test), on top. Its size is GPUI's.
+        /// Puts the window over the monitor (physical pixels, position and size; a sliver at its
+        /// bottom-right corner in the self-test), on top.
         pub(super) fn show(self, cx: &App, monitor: Region, mode: Mode) {
             cx.foreground_executor()
                 .spawn(async move { imp::show(self.hwnd, monitor, mode) })
                 .detach();
         }
+
+        /// Hides the window. Not while GPUI holds it: call it from an async task.
+        pub(super) fn hide(self) {
+            imp::hide(self.hwnd);
+        }
+
+        /// Where the window is on the desktop, in physical pixels.
+        pub(super) fn rect(self) -> Option<Region> {
+            imp::rect(self.hwnd)
+        }
     }
 
     #[cfg(windows)]
     mod imp {
-        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Foundation::{HWND, RECT};
         use windows::Win32::UI::WindowsAndMessaging::{
-            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+            GetWindowRect, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+            ShowWindow,
         };
+
+        pub(super) fn hide(hwnd: isize) {
+            // SAFETY: plain Win32 call on Arke's own window (a stale handle only fails).
+            unsafe {
+                let _ = ShowWindow(HWND(hwnd as *mut _), SW_HIDE);
+            }
+        }
+
+        pub(super) fn rect(hwnd: isize) -> Option<Region> {
+            let mut r = RECT::default();
+            // SAFETY: `r` is a live out-parameter.
+            unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut r) }.ok()?;
+            Some(Region::new(r.left, r.top, r.right - r.left, r.bottom - r.top))
+        }
 
         use super::{Mode, Region};
 
@@ -946,7 +1018,7 @@ mod place {
             // SAFETY: plain Win32 calls on Arke's own window.
             unsafe {
                 if mode == Mode::Secondary {
-                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), monitor.x, monitor.y, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE);
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), monitor.x, monitor.y, monitor.w, monitor.h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
                     return;
                 }
                 if mode == Mode::Probe {
@@ -957,13 +1029,13 @@ mod place {
                         Some(HWND_TOPMOST),
                         monitor.right() - 24,
                         monitor.bottom() - 24,
-                        0,
-                        0,
-                        SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE,
+                        monitor.w,
+                        monitor.h,
+                        SWP_SHOWWINDOW | SWP_NOACTIVATE,
                     );
                     return;
                 }
-                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), monitor.x, monitor.y, 0, 0, SWP_SHOWWINDOW | SWP_NOSIZE);
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), monitor.x, monitor.y, monitor.w, monitor.h, SWP_SHOWWINDOW);
                 let _ = SetForegroundWindow(hwnd);
             }
         }
@@ -973,5 +1045,9 @@ mod place {
     mod imp {
         use super::{Mode, Region};
         pub(super) fn show(_: isize, _: Region, _: Mode) {}
+        pub(super) fn hide(_: isize) {}
+        pub(super) fn rect(_: isize) -> Option<Region> {
+            None
+        }
     }
 }

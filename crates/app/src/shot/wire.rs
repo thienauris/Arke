@@ -80,8 +80,11 @@ pub(crate) fn install_headless(cx: &mut App) {
     });
 }
 
-fn open_settings(_cx: &mut App) {
-    log::info!("shot: open the Shot page in Arke's settings (use Settings > Shot)");
+fn open_settings(cx: &mut App) {
+    match super::services() {
+        Some(services) => crate::api_host::open_shot_settings(cx, services),
+        None => log::warn!("shot: Arke's services are not up yet, the Shot settings cannot open"),
+    }
 }
 
 pub(super) fn set_pending(request: &Request) {
@@ -91,6 +94,8 @@ pub(super) fn set_pending(request: &Request) {
 /// Starts what `request` asks. UI thread; the grabbing is done in the background.
 fn on_request(request: Request, cx: &mut App) {
     set_pending(&request);
+    // Print: the window in front is the one the key was pressed over, whatever the delay.
+    let target = matches!(request.mode, Mode::ActiveWindow).then(super::foreground_target).flatten();
     let delay = std::time::Duration::from_millis(request.delay_ms);
     cx.spawn(async move |cx| {
         if !delay.is_zero() {
@@ -104,7 +109,7 @@ fn on_request(request: Request, cx: &mut App) {
             Mode::ActiveWindow | Mode::Screen(_) | Mode::Full => {
                 let capture = cx
                     .background_executor()
-                    .spawn(async move { capture_for(mode) })
+                    .spawn(async move { capture_for(mode, target) })
                     .await;
                 match capture {
                     Some(capture) if matches!(mode, Mode::ActiveWindow) => {
@@ -118,7 +123,7 @@ fn on_request(request: Request, cx: &mut App) {
                         at: (capture.region.x, capture.region.y),
                         request: pending(),
                     }),
-                    None => log::info!("shot: nothing to capture for {mode:?}"),
+                    None => log::info!("shot: nothing to capture for {mode:?} (no usable window, or it closed)"),
                 }
             }
         }
@@ -126,9 +131,9 @@ fn on_request(request: Request, cx: &mut App) {
     .detach();
 }
 
-fn capture_for(mode: Mode) -> Option<Capture> {
+fn capture_for(mode: Mode, target: Option<super::Target>) -> Option<Capture> {
     match mode {
-        Mode::ActiveWindow => super::capture_active_window(),
+        Mode::ActiveWindow => super::capture_window_of(target?),
         Mode::Screen(None) => super::capture_monitor(),
         Mode::Screen(Some(n)) => {
             let monitors = super::monitors();

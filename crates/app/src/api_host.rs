@@ -169,3 +169,24 @@ fn start_background_arke() -> bool {
         .spawn()
         .is_ok()
 }
+
+/// Shot's "Configuration" (tray, palette, `shot config`): Settings on the Shot page, in the last
+/// used window (one is opened when only the notification area icon is there).
+pub(crate) fn open_shot_settings(cx: &mut App, services: &Services) {
+    let host = last_window(cx).or_else(|| {
+        open_fresh(cx, services, Instant::now())
+            .then(|| last_window(cx))
+            .flatten()
+    });
+    if let Some(host) = host {
+        let shown = host.update(cx, |workspace, window, cx| {
+            bring_to_front(window, None);
+            workspace.open_settings_shot(window, cx);
+        });
+        if shown.is_ok() {
+            cx.activate(true);
+        }
+    } else {
+        log::warn!("shot: no window to show the Shot settings in");
+    }
+}
