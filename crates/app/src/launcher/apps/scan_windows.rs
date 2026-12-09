@@ -64,7 +64,7 @@ fn display_name(item: &IShellItem, sigdn: windows::Win32::UI::Shell::SIGDN) -> S
         match item.GetDisplayName(sigdn) {
             Ok(p) => {
                 let s = p.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(p.0.cast()));
+                CoTaskMemFree(Some(p.0.cast_const().cast()));
                 s
             }
             Err(_) => String::new(),
@@ -150,8 +150,8 @@ pub(super) fn open(id: &str) {
             Some(HWND::default()),
             w!("open"),
             PCWSTR(target.as_ptr()),
-            None,
-            None,
+            PCWSTR::null(),
+            PCWSTR::null(),
             SW_SHOWNORMAL,
         );
     }
