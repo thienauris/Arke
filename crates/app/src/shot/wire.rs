@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::App;
 
-use super::{Capture, Handlers, Mode, Request, export, ini, pin};
+use super::{Capture, Handlers, Mode, Request, config, export, pin};
 
 static PENDING: Mutex<Option<Request>> = Mutex::new(None);
 static JOBS: OnceLock<flume::Sender<(Capture, Request)>> = OnceLock::new();
@@ -142,6 +142,6 @@ fn finish(capture: Capture, request: &Request, cx: &mut App) {
 }
 
 fn export_settings() -> export::ExportSettings {
-    let ini = ini::Ini::load(&ini::config_path());
-    export::ExportSettings::from_ini(|k| ini.get(k))
+    let cfg = config::Config::load(&config::config_path());
+    export::ExportSettings::from_ini(|k| cfg.get(k).map(str::to_owned))
 }

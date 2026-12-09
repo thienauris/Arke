@@ -1,188 +1,146 @@
-//! `arke.exe --shot-selftest [report-file]`: checks Shot's part without a screen, a focus
-//! grab or the user's keys. It reads `flameshot.ini` samples, the command line, the API
-//! round trip, the Print Screen registry value (read only), and runs the real daemon on a
-//! temporary ini whose keys are Ctrl+Alt+Shift+F23/F22: the keys are registered with the
-//! system, pressed with injected key events and must reach the capture handler, as a region
-//! and a window request. Prints the result, writes it to the report file when one is named,
-//! exits 0 (pass) or 1 (fail).
-//!
-//! Run it with its own `LOCALAPPDATA` and `APPDATA` so it touches none of the running Arke's
-//! data.
+//! `arke.exe --shot-selftest [report-file]`: checks Shot's configuration, keys and command line in this process, with no
+//! window, no focus and no resident Arke. It reads and writes a temporary `flameshot.ini` (never
+//! the owner's), then prints the result, writes it to the report file when one is named and exits
+//! 0 (pass) or 1 (fail). The Print-key probe only tells; it fails nothing.
 
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
 
-use gpui::App;
-use gpui_platform::application;
-
-use super::{Handlers, Mode, Request, cli, ini as keys};
-use crate::platform::hotkey::Chord;
-use arke_platform::hotkey::virtual_key;
+use super::config::{self, Config};
 
 pub(crate) const ARG: &str = "--shot-selftest-daemon";
 
-static PASSED: AtomicBool = AtomicBool::new(false);
-static REGIONS: AtomicUsize = AtomicUsize::new(0);
-static WINDOWS: AtomicUsize = AtomicUsize::new(0);
-static OTHER: AtomicUsize = AtomicUsize::new(0);
-static SETTINGS: AtomicUsize = AtomicUsize::new(0);
-
-fn on_capture(req: Request, _: &mut App) {
-    match req.mode {
-        Mode::Region => REGIONS.fetch_add(1, Ordering::SeqCst),
-        Mode::ActiveWindow => WINDOWS.fetch_add(1, Ordering::SeqCst),
-        _ => OTHER.fetch_add(1, Ordering::SeqCst),
-    };
-}
-
-fn on_settings(_: &mut App) {
-    SETTINGS.fetch_add(1, Ordering::SeqCst);
-}
-
-/// Checks that need no event loop; each line is `ok` or `FAIL`.
-fn static_checks(lines: &mut Vec<String>) -> bool {
-    let mut ok = true;
-    let mut check = |name: &str, pass: bool| {
-        lines.push(format!("{name}: {}", if pass { "ok" } else { "FAIL" }));
-        ok &= pass;
-    };
-    let ini = keys::Ini::parse("[Shortcuts]\r\nTAKE_REGION_SCREENSHOT=Ctrl+Alt+S\r\n");
-    check("ini: default window key is Print", ini.shortcut(keys::KEY_WINDOW) == "Print");
-    check("ini: region key read", ini.shortcut(keys::KEY_REGION) == "Ctrl+Alt+S");
-    check("chord Print", keys::chord_of("Print").as_deref() == Some("print"));
-    check("chord Ctrl+Print", keys::chord_of("Ctrl+Print").as_deref() == Some("ctrl-print"));
-    check("Print is VK_SNAPSHOT", virtual_key("print") == Some(0x2C));
-    check("Print alone parses without a modifier", Chord::parse("print").is_some_and(|c| !c.has_command_modifier()));
-    let parsed = |s: &str| cli::parse(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
-    check("cli: gui -c", matches!(parsed("gui -c"), Ok(cli::Command::Capture(r)) if r.clipboard && r.mode == Mode::Region));
-    check("cli: screen saves", matches!(parsed("screen -n 1"), Ok(cli::Command::Capture(r)) if r.save && r.mode == Mode::Screen(Some(1))));
-    check("cli: bad delay refused", parsed("gui -d -1").is_err());
-    check("cli: unknown refused", parsed("nope").is_err());
-    // The API request the command line sends, through the real parser and answer.
-    let json = serde_json::json!({ "v": 1, "cmd": "shot", "args": ["gui", "-c"] }).to_string();
-    let answer = crate::api::answer(json.as_bytes(), crate::api::Target::LastUsed, &crate::api::NotRunning);
-    check(
-        "api: shot request becomes an action",
-        matches!(&answer.action, Some(crate::api::Action::Shot { args }) if args == &["gui", "-c"]),
-    );
-    let bad = serde_json::json!({ "v": 1, "cmd": "shot", "args": ["gui", "--bogus"] }).to_string();
-    let answer = crate::api::answer(bad.as_bytes(), crate::api::Target::LastUsed, &crate::api::NotRunning);
-    check("api: bad shot args refused", answer.action.is_none());
-    lines.push(format!(
-        "info: Windows keeps Print for the Snipping Tool: {}",
-        super::daemon::windows_keeps_print()
-    ));
-    ok
-}
+/// A file as FlameSharp (or Flameshot) leaves it.
+const SAMPLE: &str = "[General]\r\nbuttons=0, 1, 2, 10, 11\r\nuiColor=#ff8800\r\ncontrastOpacity=100\r\n\
+savePath=\"C:\\\\nowhere\"\r\nsaveAsFileExtension=jpg\r\ncopyOnDoubleClick=false\r\n\
+userColors=picker, #800000, red, #00ff00\r\n\r\n[Shortcuts]\r\nTYPE_PENCIL=Ctrl+P\r\nTYPE_EXIT=\r\n\
+TAKE_SCREENSHOT=Print\r\n";
 
 pub(crate) fn run(report: Option<String>) -> ExitCode {
-    let report = report.map(std::path::PathBuf::from);
     let mut lines = Vec::new();
-    let static_ok = static_checks(&mut lines);
-    // The daemon runs on its own ini, in the temp folder.
-    let ini = std::env::temp_dir().join(format!("arke-shot-selftest-{}.ini", std::process::id()));
-    let _ = std::fs::write(
-        &ini,
-        "[Shortcuts]\r\nTAKE_SCREENSHOT=Ctrl+Alt+Shift+F22\r\nTAKE_REGION_SCREENSHOT=Ctrl+Alt+Shift+F23\r\n",
+    let mut ok = true;
+    let mut check = |name: &str, pass: bool, detail: String| {
+        ok &= pass;
+        lines.push(format!("{}: {name}{}", if pass { "PASS" } else { "FAIL" }, detail));
+    };
+
+    let dir = std::env::temp_dir().join(format!("arke-shot-selftest-{}", std::process::id()));
+    let path = dir.join("flameshot.ini");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&path, SAMPLE);
+
+    let mut c = Config::load(&path);
+    check("reads buttons", c.buttons() == [0, 1, 2, 10, 11], format!(" {:?}", c.buttons()));
+    check("reads colour", c.color("uiColor", "#000000") == "#ff8800", String::new());
+    check("reads opacity", c.opacity() == 100, String::new());
+    check("reads the extension", c.save_ext() == "jpg", String::new());
+    check("reads a flag", !c.flag("copyOnDoubleClick", true), String::new());
+    check("a flag not stored takes its default", c.flag("saveLastRegion", true), String::new());
+    check(
+        "palette keeps picker and colours, drops what is not one",
+        c.user_colors() == ["picker", "#800000", "red", "#00ff00"],
+        format!(" {:?}", c.user_colors()),
     );
-    // SAFETY: single-threaded at this point (no GPUI app yet), nothing else reads the environment.
-    unsafe { std::env::set_var("ARKE_SHOT_INI", &ini) };
-    super::set_handlers(Handlers {
-        capture: on_capture,
-        open_settings: on_settings,
+    check("reads a shortcut", c.shortcut("TYPE_PENCIL") == "Ctrl+P", String::new());
+    check("an emptied shortcut stays empty", c.shortcut("TYPE_EXIT").is_empty(), String::new());
+    check("a shortcut not stored is the default", c.shortcut("TYPE_UNDO") == "Ctrl+Z", String::new());
+    check("Print and Ctrl+Print", c.shortcut("TAKE_SCREENSHOT") == "Print" && c.shortcut("TAKE_REGION_SCREENSHOT") == "Ctrl+Print", String::new());
+    check("a conflict is found", c.holder("Ctrl+Z", "TYPE_PENCIL") == Some("TYPE_UNDO"), String::new());
+
+    // Writing, then reading again, keeps everything (and the groups).
+    c.set_flag("antialiasingPinZoom", false);
+    c.set_int("jpegQuality", 90);
+    c.set_button(20, true);
+    c.set_button(1, false);
+    c.set_shortcut("TYPE_ARROW", "Ctrl+Alt+A");
+    c.set("filenamePattern", "%Y%m%d_%H%M%S");
+    let again = Config::load(&path);
+    check("saved and read again", again == c, String::new());
+    check("button toggled", again.buttons() == [0, 2, 10, 11, 20], format!(" {:?}", again.buttons()));
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    check(
+        "file keeps [General] then [Shortcuts], CRLF",
+        text.starts_with("[General]\r\n") && text.contains("[Shortcuts]\r\n"),
+        String::new(),
+    );
+    let mut r = again.clone();
+    r.reset_options();
+    check(
+        "reset keeps the shortcuts only",
+        r.get("uiColor").is_none() && r.shortcut("TYPE_ARROW") == "Ctrl+Alt+A",
+        String::new(),
+    );
+    let mut r = Config::load(&path);
+    r.reset_shortcut("TYPE_ARROW");
+    check("one shortcut back to default", r.shortcut("TYPE_ARROW") == "A", String::new());
+
+    // Colours.
+    check(
+        "colours",
+        config::parse_color("#f80") == Some([255, 136, 0, 255])
+            && config::parse_color("#11223344") == Some([0x11, 0x22, 0x33, 0x44])
+            && config::parse_color("nope").is_none()
+            && config::hex([1, 2, 255, 0]) == "#0102ff",
+        String::new(),
+    );
+
+    // Keys: GPUI's names to Qt's text and to the app's chord.
+    check(
+        "key text",
+        config::shortcut_text((true, false, true, false), "z").as_deref() == Some("Ctrl+Shift+Z")
+            && config::shortcut_text((false, false, false, false), "enter").as_deref() == Some("Return")
+            && config::shortcut_text((false, true, false, false), "f5").as_deref() == Some("Alt+F5")
+            && config::shortcut_text((true, false, false, false), "print").as_deref() == Some("Ctrl+Print")
+            && config::shortcut_text((false, false, false, false), "shift").is_none(),
+        String::new(),
+    );
+    check(
+        "global chord",
+        config::to_chord("Ctrl+Print").as_deref() == Some("ctrl-print")
+            && crate::platform::hotkey::Chord::parse("print").is_some(),
+        String::new(),
+    );
+
+    // File names.
+    let t = 1_709_644_029; // 2024-03-05 13:07:09 (a Tuesday, ISO week 10)
+    check(
+        "file name pattern",
+        config::strftime("%Y-%m-%d_%H-%M-%S %a %b %j %V %u %I", t) == "2024-03-05_13-07-09 Tue Mar 065 10 2 01"
+            && config::strftime("%V %u %j", 1_609_459_200) == "53 5 001"
+            && config::strftime("%V", 1_735_534_800) == "01"
+            && config::parsed_pattern("a:b?%F%", t) == "a-b_2024-03-05",
+        format!(" {}", config::strftime("%F_%H-%M", t)),
+    );
+
+    // Pausing the global keys while a shortcut is recorded.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    super::keys::set_pause_hook(|_| {
+        CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     });
-    let lines = std::sync::Arc::new(parking_lot::Mutex::new(lines));
-    let for_app = std::sync::Arc::clone(&lines);
-    application().run(move |cx: &mut App| {
-        super::init(cx);
-        let lines = for_app;
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(Duration::from_millis(800)).await;
-            let status = cx.update(|cx| super::status(cx));
-            let mut ok = static_ok;
-            let mut out = lines.lock().clone();
-            out.push(format!(
-                "daemon: keys registered: {}",
-                if status.is_none() { "ok" } else { "FAIL" }
-            ));
-            ok &= status.is_none();
-            if let Some(s) = status {
-                out.push(format!("  status: {s}"));
-            }
-            press(0x7E); // F23: region
-            press(0x7D); // F22: window
-            run_args(&cx);
-            cx.background_executor().timer(Duration::from_millis(1200)).await;
-            let (r, w, o, s) = (
-                REGIONS.load(Ordering::SeqCst),
-                WINDOWS.load(Ordering::SeqCst),
-                OTHER.load(Ordering::SeqCst),
-                SETTINGS.load(Ordering::SeqCst),
-            );
-            out.push(format!("handler: region {r}, window {w}, other {o}, settings {s}"));
-            ok &= r == 1 && w == 1 && o == 1 && s == 1;
-            let text = format!(
-                "shot selftest: {}\n{}\n",
-                if ok { "PASS" } else { "FAIL" },
-                out.join("\n")
-            );
-            crate::bench_index::console::stdout(&text);
-            if let Some(path) = &report {
-                let _ = std::fs::write(path, &text);
-            }
-            PASSED.store(ok, Ordering::SeqCst);
-            cx.update(|cx| cx.quit());
-        })
-        .detach();
-    });
-    let _ = std::fs::remove_file(&ini);
-    if PASSED.load(Ordering::SeqCst) {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    super::keys::pause(true);
+    super::keys::pause(true);
+    let held = super::keys::paused();
+    super::keys::pause(false);
+    check(
+        "pause hook runs once per change",
+        held && !super::keys::paused() && CALLS.load(std::sync::atomic::Ordering::SeqCst) == 2,
+        String::new(),
+    );
+
+    // Only reported: whether another program holds Print on this machine.
+    lines.push(format!(
+        "INFO: Print held by another program: {}",
+        super::keys::print_taken_by_other()
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    // Keys, command line and the hooks into the capture part (`daemon_check.rs`).
+    let (daemon_lines, daemon_ok) = super::daemon_check::run();
+    lines.extend(daemon_lines);
+    ok &= daemon_ok;
+    let text = lines.join("\n");
+    println!("{text}\n{}", if ok { "shot selftest: PASS" } else { "shot selftest: FAIL" });
+    if let Some(report) = report {
+        let _ = std::fs::write(report, format!("{text}\n"));
     }
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
-
-/// `screen` (an "other" request) and `config` (settings), through the same entry the API uses.
-fn run_args(cx: &gpui::AsyncApp) {
-    cx.update(|cx| {
-        super::run_args(cx, &["screen".to_owned(), "-c".to_owned()]);
-        super::run_args(cx, &["config".to_owned()]);
-    });
-}
-
-/// Presses and releases Ctrl+Alt+Shift+`vk`.
-#[cfg(windows)]
-fn press(vk: u16) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-        VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
-    };
-    let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
-                ..Default::default()
-            },
-        },
-    };
-    let f = VIRTUAL_KEY(vk);
-    let events = [
-        key(VK_CONTROL, false),
-        key(VK_MENU, false),
-        key(VK_SHIFT, false),
-        key(f, false),
-        key(f, true),
-        key(VK_SHIFT, true),
-        key(VK_MENU, true),
-        key(VK_CONTROL, true),
-    ];
-    // SAFETY: a slice of fully initialised INPUT structs and their size.
-    unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
-}
-
-#[cfg(not(windows))]
-fn press(_: u16) {}

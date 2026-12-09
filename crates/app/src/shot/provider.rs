@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::App;
 use parking_lot::Mutex;
 
-use super::ini::{self as keys, Ini};
 use crate::launcher::fold::fold;
 use crate::launcher::{Icon, Item, Outcome, Provider, chips};
 
@@ -14,10 +13,10 @@ static SNIPPING: AtomicBool = AtomicBool::new(false);
 /// The keys as the user set them (window, region), for the chips.
 static KEYS: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
 
-/// Called by the daemon when it reads the ini.
-pub(super) fn publish(snipping: bool, ini: &Ini) {
+/// Called by the daemon when it reads the keys.
+pub(super) fn publish(snipping: bool, window: String, region: String) {
     SNIPPING.store(snipping, Ordering::Relaxed);
-    *KEYS.lock() = (ini.shortcut(keys::KEY_WINDOW), ini.shortcut(keys::KEY_REGION));
+    *KEYS.lock() = (window, region);
 }
 
 /// The palette source.

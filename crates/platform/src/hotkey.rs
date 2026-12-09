@@ -92,7 +92,6 @@ pub fn virtual_key(key: &str) -> Option<u32> {
         "escape" => 0x1B,
         "backspace" => 0x08,
         "delete" => 0x2E,
-        "print" => 0x2C,
         "insert" => 0x2D,
         "home" => 0x24,
         "end" => 0x23,

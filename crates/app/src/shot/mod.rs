@@ -16,13 +16,12 @@ pub(crate) mod annot;
 
 pub(crate) mod cli;
 mod daemon;
-mod ini;
+mod daemon_check;
 mod provider;
 mod wire;
 
 pub(crate) mod config;
 pub(crate) mod keys;
-mod st_config;
 pub(crate) mod pin;
 mod st_pin;
 pub(crate) mod buttons;
@@ -43,9 +42,7 @@ use std::sync::{Arc, OnceLock};
 
 use gpui::App;
 
-pub(crate) use daemon::{
-    init, observe_status, reload_keys, snipping_warning, status, turn_off_snipping,
-};
+pub(crate) use daemon::{init, observe_status, snipping_warning, status, turn_off_snipping};
 pub(crate) use provider::ShotProvider;
 pub(crate) use wire::install as wire_up;
 

@@ -623,6 +623,22 @@ pub(super) fn keys_note(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEle
             }),
         ));
     }
+    // The daemon's warnings (`shot/daemon.rs`): a key another program holds, and Windows
+    // keeping Print Screen for the Snipping Tool. Lines, never a pop-up.
+    if let Some(problem) = crate::shot::status(cx) {
+        items.push(row(Icon::Info, SharedString::from(problem), None, div().into_any_element()));
+    }
+    if let Some(warning) = crate::shot::snipping_warning(cx) {
+        items.push(row(
+            Icon::Info,
+            SharedString::from(warning),
+            None,
+            button("shot-snipping-off", SharedString::from("Tắt Snipping Tool"), |_, _, cx| {
+                crate::shot::turn_off_snipping(cx);
+                changed(cx);
+            }),
+        ));
+    }
     if let Some(note) = p.panel.shot.note.clone() {
         items.push(row(Icon::Info, SharedString::from(note), None, div().into_any_element()));
     }

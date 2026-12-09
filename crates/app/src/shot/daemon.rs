@@ -11,10 +11,9 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{App, Global, Subscription};
 
-use super::ini::{self as keys, Ini};
+use super::{config, keys};
 use crate::global_hotkey::{Backend, SystemBackend};
 use crate::platform::hotkey::{Chord, HotkeyError};
-
 
 /// One of the two keys.
 struct Slot {
@@ -48,15 +47,27 @@ struct State {
 
 impl Global for State {}
 
-/// How often the ini's date is looked at (a Configuration save takes effect within this).
+/// How often the configuration is looked at (a Configuration save takes effect within this).
 const POLL: Duration = Duration::from_secs(3);
 /// Every this many polls a key that failed is tried again.
 const RETRY_EVERY: u32 = 10;
 
-/// Registers the keys and keeps them in step with the ini. Once per process, UI thread.
+/// Pause (`true`) and resume (`false`) from `keys::pause`, which has no `App` to hand.
+static PAUSES: std::sync::OnceLock<flume::Sender<bool>> = std::sync::OnceLock::new();
+
+fn on_pause(paused: bool) {
+    if let Some(tx) = PAUSES.get() {
+        let _ = tx.try_send(paused);
+    }
+}
+
+/// Registers the keys and keeps them in step with the configuration. Once per process, UI thread.
 pub(crate) fn init(cx: &mut App) {
     let (win_tx, win_rx) = flume::bounded::<()>(4);
     let (reg_tx, reg_rx) = flume::bounded::<()>(4);
+    let (pause_tx, pause_rx) = flume::bounded::<bool>(8);
+    let _ = PAUSES.set(pause_tx);
+    keys::set_pause_hook(on_pause);
     cx.set_global(State {
         window: Slot::new(),
         region: Slot::new(),
@@ -76,7 +87,15 @@ pub(crate) fn init(cx: &mut App) {
         }
     })
     .detach();
-    sync(true, cx);
+    // Recording a shortcut in Settings gives the keys back at once (the key being pressed
+    // would fire a capture), and takes them again afterwards.
+    cx.spawn(async move |cx| {
+        while pause_rx.recv_async().await.is_ok() {
+            cx.update(|cx| sync(cx));
+        }
+    })
+    .detach();
+    sync(cx);
     cx.spawn(async move |cx| {
         let mut turn = 0u32;
         loop {
@@ -85,10 +104,19 @@ pub(crate) fn init(cx: &mut App) {
             cx.update(|cx| {
                 let stamp = modified();
                 let state = cx.global::<State>();
+                if state.stamp != stamp {
+                    // Another program (or the command line) wrote the file.
+                    config::reload();
+                }
+                let (window, region) = wanted();
                 let retry = turn % RETRY_EVERY == 0
                     && (state.window.problem.is_some() || state.region.problem.is_some());
-                if retry || state.stamp != stamp {
-                    sync(false, cx);
+                if retry
+                    || state.stamp != stamp
+                    || state.window.chord != window
+                    || state.region.chord != region
+                {
+                    sync(cx);
                 }
             });
         }
@@ -96,37 +124,42 @@ pub(crate) fn init(cx: &mut App) {
     .detach();
 }
 
-/// Re-reads the keys now (the Configuration window saved them).
-pub(crate) fn reload_keys(cx: &mut App) {
-    if cx.has_global::<State>() {
-        sync(false, cx);
-    }
-}
-
 fn modified() -> Option<SystemTime> {
-    std::fs::metadata(keys::config_path())
+    std::fs::metadata(config::config_path())
         .and_then(|m| m.modified())
         .ok()
 }
 
-fn sync(first: bool, cx: &mut App) {
-    let ini = Ini::load(&keys::config_path());
-    let wanted_window = keys::chord_of(&ini.shortcut(keys::KEY_WINDOW));
-    let wanted_region = keys::chord_of(&ini.shortcut(keys::KEY_REGION));
-    let snipping = wanted_window.as_deref() == Some("print")
-        && !ini.bool("ignorePrntScrForcesSnipping", false)
+/// The keys the configuration asks for now, as stored spellings; none while paused.
+fn wanted() -> (Option<String>, Option<String>) {
+    if keys::paused() {
+        return (None, None);
+    }
+    config::with(|c| {
+        let chord = |name: &str| {
+            config::to_chord(&c.shortcut(name)).filter(|chord| Chord::parse(chord).is_some())
+        };
+        (chord(config::GLOBAL_KEYS[0]), chord(config::GLOBAL_KEYS[1]))
+    })
+}
+
+fn sync(cx: &mut App) {
+    let (window, region) = wanted();
+    let (shown_window, shown_region) =
+        config::with(|c| (c.shortcut(config::GLOBAL_KEYS[0]), c.shortcut(config::GLOBAL_KEYS[1])));
+    let snipping = window.as_deref() == Some("print")
+        && !config::with(|c| c.flag("ignorePrntScrForcesSnipping", false))
         && windows_keeps_print();
     let stamp = modified();
     let state = cx.global_mut::<State>();
     state.stamp = stamp;
     state.snipping = snipping;
-    super::provider::publish(snipping, &ini);
     let (win_tx, reg_tx) = state.tx.clone();
-    update(&mut state.window, wanted_window, &win_tx);
-    update(&mut state.region, wanted_region, &reg_tx);
-    if first {
-        log::info!("shot: keys read from {}", keys::config_path().display());
-    }
+    update(&mut state.window, window, &win_tx);
+    update(&mut state.region, region, &reg_tx);
+    // Tells the Settings page whether this process holds Print itself, so it does not probe.
+    keys::set_own_print(state.window.key.is_some() && state.window.chord.as_deref() == Some("print"));
+    super::provider::publish(snipping, shown_window, shown_region);
 }
 
 /// Brings one slot to `wanted`. A key that works is left alone; one that failed is tried again.

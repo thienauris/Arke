@@ -15,7 +15,6 @@ const PARTS: &[&str] = &[
     "annot",
     "e2e",
     "daemon",
-    "config",
     "pin",
     "buttons",
 ];
@@ -38,7 +37,6 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
         "annot" => super::annot::selftest::run(report),
         "e2e" => super::st_e2e::run(report),
         "daemon" => super::st_daemon::run(report),
-        "config" => super::st_config::run(report),
         "pin" => super::st_pin::run(report),
         "buttons" => super::st_buttons::run(args_from(report)),
         other => {
