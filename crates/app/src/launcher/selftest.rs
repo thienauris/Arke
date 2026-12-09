@@ -91,7 +91,9 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             let _ = handle.update(cx, |view, window, cx| view.hide(window, cx));
             cx.background_executor().timer(Duration::from_millis(300)).await;
             crate::crashlog::flush(Duration::from_millis(500));
-            let log = std::fs::read_to_string(crate::paths::log_file()).unwrap_or_default();
+            let log = crate::paths::log_file()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .unwrap_or_default();
             let borrowed = log.lines().filter(|l| l.contains("already borrowed")).count();
             lines.push(format!("log: {borrowed} lines with \"already borrowed\""));
             if borrowed > 0 {
