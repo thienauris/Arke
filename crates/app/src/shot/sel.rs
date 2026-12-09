@@ -123,6 +123,19 @@ pub(crate) fn geometry_text(sel: Rect, scale: f32) -> String {
     )
 }
 
+/// Top-left of the size badge (`w` x `h`) for FlameSharp's `showSelectionGeometry`:
+/// 1 top-left, 2 bottom-left, 3 top-right, 4 bottom-right (default), 5 centre; 0 shows none.
+pub(crate) fn badge_origin(mode: i32, s: Rect, w: f32, h: f32) -> Option<(f32, f32)> {
+    Some(match mode {
+        0 => return None,
+        1 => (s.x, s.y),
+        2 => (s.x, s.y + s.h - h),
+        3 => (s.x + s.w - w, s.y),
+        4 => (s.x + s.w - w, s.y + s.h - h),
+        _ => (s.x + (s.w - w) / 2.0, s.y + (s.h - h) / 2.0),
+    })
+}
+
 /// The selection in physical pixels (rounded outwards so no edge pixel is lost).
 pub(crate) fn to_physical(sel: Rect, scale: f32) -> super::Region {
     let x0 = (sel.x * scale).floor() as i32;
@@ -170,6 +183,15 @@ mod tests {
         assert_eq!(translate(s, (500.0, 500.0), SCREEN), Rect::new(920.0, 520.0, 80.0, 80.0));
         let r = resize(s, SIDE_RIGHT | SIDE_BOTTOM, (980.0, 580.0), (1500.0, 900.0), false, SCREEN);
         assert_eq!(r, Rect::new(900.0, 500.0, 100.0, 100.0));
+    }
+
+    #[test]
+    fn badge_places() {
+        let s = Rect::new(10.0, 20.0, 100.0, 50.0);
+        assert_eq!(badge_origin(0, s, 40.0, 20.0), None);
+        assert_eq!(badge_origin(1, s, 40.0, 20.0), Some((10.0, 20.0)));
+        assert_eq!(badge_origin(4, s, 40.0, 20.0), Some((70.0, 50.0)));
+        assert_eq!(badge_origin(5, s, 40.0, 20.0), Some((40.0, 35.0)));
     }
 
     #[test]
