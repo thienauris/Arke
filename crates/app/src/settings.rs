@@ -1084,6 +1084,10 @@ pub(crate) struct Settings {
     /// (`external.rs`). Empty: off. Before 0.10 `use_teracopy` (see
     /// `legacy_tools::migrate`).
     pub(crate) external_copy: String,
+    /// The HyperDownload program to start. Empty: `%LOCALAPPDATA%\HyperDownload\hyperdownload.exe`.
+    pub(crate) hyperdownload_exe: String,
+    /// The folder HyperDownload saves to by default. Empty: the Downloads folder.
+    pub(crate) hyperdownload_downloads: String,
     /// Double click on empty list space goes up one level.
     pub(crate) double_click_up: bool,
     /// Compute folder sizes in the background (local disks only).
@@ -1326,6 +1330,8 @@ impl Default for Settings {
             queue_same_drive: true,
             verify_copies: false,
             external_copy: String::new(),
+            hyperdownload_exe: String::new(),
+            hyperdownload_downloads: String::new(),
             double_click_up: false,
             folder_sizes: true,
             hide_dotfiles: false,

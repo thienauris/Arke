@@ -336,6 +336,34 @@ pub(super) fn external_copy(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> An
     )
 }
 
+// Integration > HyperDownload.
+
+/// What the empty fields show: where HyperDownload is looked for and saves to by default.
+pub(super) const HD_EXE_PLACEHOLDER: &str = r"%LOCALAPPDATA%\HyperDownload\hyperdownload.exe";
+pub(super) const HD_DOWNLOADS_PLACEHOLDER: &str = r"%USERPROFILE%\Downloads";
+
+pub(super) fn hyperdownload_exe(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let input = &p.panel.hd_exe_input;
+    let focused = input.focus_handle(cx).is_focused(p.window);
+    card(
+        Icon::Bolt,
+        t!("settings.hyperdownload_exe"),
+        Some(t!("settings.hyperdownload_exe_desc")),
+        command_field((input, focused)),
+    )
+}
+
+pub(super) fn hyperdownload_downloads(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let input = &p.panel.hd_downloads_input;
+    let focused = input.focus_handle(cx).is_focused(p.window);
+    card(
+        Icon::Folder,
+        t!("settings.hyperdownload_downloads"),
+        Some(t!("settings.hyperdownload_downloads_desc")),
+        command_field((input, focused)),
+    )
+}
+
 impl SettingsPanel {
     /// An external program's command line: saved as typed (it is only read when a copy starts or
     /// Space is pressed); Enter and Esc return to the page.
@@ -362,13 +390,15 @@ impl SettingsPanel {
     /// The command lines and the download route follow the settings changed elsewhere (a
     /// reset, its undo, an import), while they don't have the keyboard.
     pub(super) fn sync_text_boxes(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (copy, preview, switch, route) = {
+        let (copy, preview, switch, route, hd_exe, hd_downloads) = {
             let s = &SettingsStore::global(cx).read(cx).settings;
             (
                 s.external_copy.clone(),
                 s.external_preview.clone(),
                 s.external_preview_switch.clone(),
                 s.update_route.clone(),
+                s.hyperdownload_exe.clone(),
+                s.hyperdownload_downloads.clone(),
             )
         };
         for (input, text) in [
@@ -376,6 +406,8 @@ impl SettingsPanel {
             (self.preview_input.clone(), preview),
             (self.switch_input.clone(), switch),
             (self.route_input.clone(), route),
+            (self.hd_exe_input.clone(), hd_exe),
+            (self.hd_downloads_input.clone(), hd_downloads),
         ] {
             if input.focus_handle(cx).is_focused(window) {
                 continue;
