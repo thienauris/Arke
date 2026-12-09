@@ -92,8 +92,8 @@ pub(super) fn run() -> (Vec<String>, bool) {
         cx.spawn(async move |cx| {
             cx.background_executor().timer(Duration::from_millis(800)).await;
             let status = cx.update(|cx| super::status(cx));
-            press(0x7E); // F23: region
-            press(0x7D); // F22: window
+            press(0x86); // F23: region
+            press(0x85); // F22: window
             cx.update(|cx| {
                 super::run_args(cx, &["screen".to_owned(), "-c".to_owned()]);
                 super::run_args(cx, &["config".to_owned()]);
