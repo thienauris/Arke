@@ -14,10 +14,14 @@ calamine = "0.39"
 flate2.workspace = true
 flume.workspace = true
 image.workspace = true
+md-5 = "0.11"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
 parking_lot.workspace = true
 pulldown-cmark = { workspace = true, features = ["html"] }
+# The version GPUI already builds
+resvg = "0.46"
 roxmltree = "0.20"
+sha2.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 tempfile.workspace = true
@@ -25,6 +29,19 @@ toml = "1"
 url = "2"
 walkdir = "2"
 zip.workspace = true
+
+# PDF pages and their OCR are Windows' own (`pages.rs`)
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = [
+    "Data_Pdf",
+    "Foundation",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage",
+    "Storage_Streams",
+    "Win32_Storage_FileSystem",
+]
 
 [lints]
 workspace = true
