@@ -1047,6 +1047,9 @@ pub(crate) struct Settings {
     pub(crate) remember_folder_views: bool,
     /// Keep running in the background after the last window closes, for faster reopening.
     pub(crate) keep_running: bool,
+    /// The key that opens the command palette from any program (`launcher/`), in the stored
+    /// spelling (`alt-space`); empty turns it off. Tinycast's default.
+    pub(crate) launcher_hotkey: String,
     /// Show folders opened from anywhere in Arke instead of File Explorer (`platform/src/windows/takeover.rs`).
     /// Only while Arke runs in the background; needs `keep_running`.
     pub(crate) open_folders_in_arke: bool,
@@ -1329,6 +1332,7 @@ impl Default for Settings {
             default_icon_size: IconSize::default(),
             remember_folder_views: true,
             keep_running: true,
+            launcher_hotkey: "alt-space".to_owned(),
             open_folders_in_arke: false,
             win_e_opens_arke: false,
             single_window: true,
@@ -1746,7 +1750,7 @@ impl SettingsStore {
                     let (mut settings, first_run) = read_at_start(&path);
                     // Tinycast's settings and usage are taken once, the first time with the launcher.
                     if let Some(dir) = path.parent()
-                        && crate::launcher::import::first_run(&mut settings.launcher, dir)
+                        && crate::launcher::import::first_run(&mut settings, dir)
                         && let Err(err) = save(&path, &settings)
                     {
                         log::warn!("saving the launcher settings imported from Tinycast: {err}");

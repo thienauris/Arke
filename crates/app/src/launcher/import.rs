@@ -87,8 +87,10 @@ impl Default for TcAi {
 }
 
 /// What an import found.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Imported {
+    /// Tinycast's key for the bar, in the spelling Arke stores keys in (`alt-space`).
+    pub(crate) hotkey: Option<String>,
     /// Tinycast's `settings.json` was there and read.
     pub(crate) settings: bool,
     /// Its `usage.json` was copied.
@@ -100,16 +102,16 @@ pub(crate) fn tinycast_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("TinycastWin"))
 }
 
-/// Reads Tinycast's settings from `text` into `to`, which keeps what Tinycast doesn't say. `false`
-/// if the text isn't Tinycast's settings.
-pub(crate) fn apply(text: &str, to: &mut LauncherSettings) -> bool {
+/// Reads Tinycast's settings from `text` into `to`, which keeps what Tinycast doesn't say; the key
+/// for the bar is returned in Arke's spelling, as it isn't one of `to`'s. `None` if the text isn't
+/// Tinycast's settings.
+pub(crate) fn apply(text: &str, to: &mut LauncherSettings) -> Option<Option<String>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let Ok(tc) = serde_json::from_str::<TinycastSettings>(text) else {
-        return false;
-    };
-    if let Some(key) = tc.hotkey.filter(|k| !k.trim().is_empty()) {
-        to.hotkey = key.trim().to_owned();
-    }
+    let tc = serde_json::from_str::<TinycastSettings>(text).ok()?;
+    let hotkey = tc
+        .hotkey
+        .map(|k| super::settings::to_arke_key(&k))
+        .filter(|k| !k.is_empty());
     if let Some(keys) = tc.window_hotkeys {
         for (name, key) in keys {
             // A name this version of the launcher doesn't know is left out.
@@ -169,7 +171,7 @@ pub(crate) fn apply(text: &str, to: &mut LauncherSettings) -> bool {
         }
         to.ai_images = ai.images;
     }
-    true
+    Some(hotkey)
 }
 
 /// Imports from `from` (Tinycast's folder) into `to`, copying `usage.json` into `arke_dir` unless Arke
@@ -177,7 +179,10 @@ pub(crate) fn apply(text: &str, to: &mut LauncherSettings) -> bool {
 pub(crate) fn import_from(from: &Path, arke_dir: &Path, to: &mut LauncherSettings) -> Imported {
     let mut found = Imported::default();
     if let Ok(bytes) = std::fs::read(from.join("settings.json")) {
-        found.settings = apply(&String::from_utf8_lossy(&bytes), to);
+        if let Some(hotkey) = apply(&String::from_utf8_lossy(&bytes), to) {
+            found.settings = true;
+            found.hotkey = hotkey;
+        }
     }
     let target = arke_dir.join(USAGE_FILE);
     if !target.exists()
@@ -191,16 +196,19 @@ pub(crate) fn import_from(from: &Path, arke_dir: &Path, to: &mut LauncherSetting
 
 /// The first-run import: once per settings file, from `%APPDATA%\TinycastWin`. Whatever is found
 /// (or not) the launcher is marked as imported, so the next start doesn't look again and what the
-/// user then changes isn't overwritten. `true` if `launcher` changed and wants saving.
-pub(crate) fn first_run(launcher: &mut LauncherSettings, arke_dir: &Path) -> bool {
-    if launcher.imported {
+/// user then changes isn't overwritten. `true` if the settings changed and want saving.
+pub(crate) fn first_run(settings: &mut crate::settings::Settings, arke_dir: &Path) -> bool {
+    if settings.launcher.imported {
         return false;
     }
     if let Some(dir) = tinycast_dir() {
-        let found = import_from(&dir, arke_dir, launcher);
+        let found = import_from(&dir, arke_dir, &mut settings.launcher);
         log::info!("launcher: Tinycast import from {}: {found:?}", dir.display());
+        if let Some(key) = found.hotkey {
+            settings.launcher_hotkey = key;
+        }
     }
-    launcher.imported = true;
+    settings.launcher.imported = true;
     true
 }
 
@@ -213,8 +221,7 @@ mod tests {
     #[test]
     fn a_tinycast_file_is_taken() {
         let mut l = LauncherSettings::default();
-        assert!(apply(SAMPLE, &mut l));
-        assert_eq!(l.hotkey, "Ctrl+Space");
+        assert_eq!(apply(SAMPLE, &mut l), Some(Some("ctrl-space".to_owned())));
         assert_eq!(l.window_hotkey("LeftHalf"), "Ctrl+Alt+H");
         assert_eq!(l.window_hotkeys.len(), 1, "a default key isn't stored, nor a bogus name");
         assert_eq!(l.quicklinks.len(), 1);
@@ -229,7 +236,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_json_changes_nothing() {
         let mut l = LauncherSettings::default();
-        assert!(!apply("{ nope", &mut l));
+        assert_eq!(apply("{ nope", &mut l), None);
         assert_eq!(l, LauncherSettings::default());
     }
 
@@ -243,7 +250,14 @@ mod tests {
         std::fs::write(from.join("usage.json"), r#"{"Chrome": 4}"#).unwrap();
         let mut l = LauncherSettings::default();
         let found = import_from(&from, &to, &mut l);
-        assert_eq!(found, Imported { settings: true, usage: true });
+        assert_eq!(
+            found,
+            Imported {
+                hotkey: Some("ctrl-space".to_owned()),
+                settings: true,
+                usage: true
+            }
+        );
         assert!(to.join(USAGE_FILE).exists());
         // Arke's own usage is kept.
         std::fs::write(from.join("usage.json"), r#"{"Chrome": 9}"#).unwrap();

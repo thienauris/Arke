@@ -1392,27 +1392,15 @@ pub(super) static ROWS: &[Row] = &[
     // Launcher.
     Row::new(
         (P::Launcher, G::LauncherMain, 10),
-        "launcher-enabled",
-        "launcher.enabled",
-        launcher_page::enabled,
-    )
-    .words(&["tinycast", "command bar", "palette", "bảng lệnh"])
-    .holds(Holds::Value(Value {
-        differs: |s, d| s.launcher.enabled != d.launcher.enabled,
-        copy: |to, from| to.launcher.enabled = from.launcher.enabled,
-        words: |s| on_off(s.launcher.enabled),
-    })),
-    Row::new(
-        (P::Launcher, G::LauncherMain, 20),
         "launcher-hotkey",
         "launcher.hotkey",
         launcher_page::hotkey,
     )
     .words(&["shortcut", "alt+space", "phím tắt"])
     .holds(Holds::Value(Value {
-        differs: |s, d| s.launcher.hotkey != d.launcher.hotkey,
-        copy: |to, from| to.launcher.hotkey.clone_from(&from.launcher.hotkey),
-        words: |s| Cow::Owned(s.launcher.hotkey.clone()),
+        differs: |s, d| s.launcher_hotkey != d.launcher_hotkey,
+        copy: |to, from| to.launcher_hotkey.clone_from(&from.launcher_hotkey),
+        words: |s| command_words(&s.launcher_hotkey),
     })),
     Row::new(
         (P::Launcher, G::LauncherSources, 10),

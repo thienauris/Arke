@@ -10,8 +10,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// The key that opens and closes the bar, as Tinycast writes keys (`Ctrl+Alt+Left`).
-pub(crate) const DEFAULT_HOTKEY: &str = "Alt+Space";
 /// The AI model Tinycast starts with.
 pub(crate) const DEFAULT_AI_MODEL: &str = "gemini-flash-lite-latest";
 
@@ -94,9 +92,6 @@ pub(crate) const SOURCES: [&str; 10] = [
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct LauncherSettings {
-    /// The bar is on: its key is registered and Arke stays in the background for it.
-    pub(crate) enabled: bool,
-    pub(crate) hotkey: String,
     /// Keys of the window actions that differ from [`WINDOW_ACTIONS`]' defaults (a name, then its key;
     /// an empty key turns the action's key off).
     pub(crate) window_hotkeys: BTreeMap<String, String>,
@@ -121,8 +116,6 @@ pub(crate) struct LauncherSettings {
 impl Default for LauncherSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
-            hotkey: DEFAULT_HOTKEY.to_owned(),
             window_hotkeys: BTreeMap::new(),
             quicklinks: default_quicklinks(),
             snippets: default_snippets(),
@@ -208,16 +201,6 @@ impl LauncherSettings {
     /// Whether the bar uses `source` (a [`SOURCES`] name).
     pub(crate) fn source_on(&self, source: &str) -> bool {
         !self.sources_off.iter().any(|s| s == source)
-    }
-
-    /// The key that opens the bar in the spelling keys are stored in (`alt-space`); empty while the bar
-    /// is off, so no key is registered.
-    pub(crate) fn arke_key(&self) -> String {
-        if self.enabled {
-            to_arke_key(&self.hotkey)
-        } else {
-            String::new()
-        }
     }
 
     pub(crate) fn set_source(&mut self, source: &str, on: bool) {
@@ -351,7 +334,6 @@ mod tests {
     #[test]
     fn defaults_are_tinycast_defaults() {
         let s = LauncherSettings::default();
-        assert_eq!(s.hotkey, "Alt+Space");
         assert_eq!(s.quicklinks.len(), 7);
         assert_eq!(s.window_hotkey("LeftHalf"), "Ctrl+Alt+Left");
         assert_eq!(s.window_hotkey("AlmostMaximize"), "");
@@ -360,8 +342,8 @@ mod tests {
 
     #[test]
     fn a_missing_launcher_key_reads_as_defaults() {
-        let s: LauncherSettings = serde_json::from_str(r#"{"hotkey":"Ctrl+Space"}"#).unwrap();
-        assert_eq!(s.hotkey, "Ctrl+Space");
+        let s: LauncherSettings = serde_json::from_str(r#"{"ai_key":"k"}"#).unwrap();
+        assert_eq!(s.ai_key, "k");
         assert_eq!(s.quicklinks, default_quicklinks());
     }
 
@@ -404,10 +386,6 @@ mod tests {
     fn keys_are_respelled_for_arke() {
         assert_eq!(to_arke_key("Alt+Space"), "alt-space");
         assert_eq!(to_arke_key(" Ctrl + Alt+Win+Right "), "ctrl-alt-win-right");
-        let mut s = LauncherSettings::default();
-        assert_eq!(s.arke_key(), "alt-space");
-        s.enabled = false;
-        assert_eq!(s.arke_key(), "");
     }
 
     #[test]

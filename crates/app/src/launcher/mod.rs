@@ -120,7 +120,7 @@ struct Launcher {
 
 impl Global for Launcher {}
 
-/// Registers the providers and keeps the key in step with `launcher.hotkey`. Once per
+/// Registers the providers and keeps the key in step with `launcher_hotkey`. Once per
 /// process, UI thread, in the resident Arke.
 pub(crate) fn init(cx: &mut App) {
     view::bind_keys(cx);
@@ -139,7 +139,7 @@ pub(crate) fn init(cx: &mut App) {
     .detach();
     let store = SettingsStore::global(cx);
     let sync = move |store: &Entity<SettingsStore>, cx: &mut App| {
-        let wanted = canonical(&store.read(cx).settings.launcher.arke_key());
+        let wanted = canonical(&store.read(cx).settings.launcher_hotkey);
         if cx.global::<Launcher>().chord == wanted {
             return;
         }

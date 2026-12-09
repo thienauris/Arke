@@ -40,7 +40,7 @@ const FIELDS: usize = 9;
 
 fn placeholder(ix: usize) -> String {
     match ix {
-        HOTKEY => ls::DEFAULT_HOTKEY.to_owned(),
+        HOTKEY => "alt-space".to_owned(),
         FOLDERS | CONTENT => r"%USERPROFILE%; D:\dev".to_owned(),
         AI_KEY => t!("launcher.ai_key_ph").into_owned(),
         AI_MODEL => ls::DEFAULT_AI_MODEL.to_owned(),
@@ -52,9 +52,10 @@ fn placeholder(ix: usize) -> String {
 }
 
 /// What the box of `ix` holds while the setting is as `l` says.
-fn text_of(l: &LauncherSettings, ix: usize) -> String {
+fn text_of(s: &Settings, ix: usize) -> String {
+    let l = &s.launcher;
     match ix {
-        HOTKEY => l.hotkey.clone(),
+        HOTKEY => s.launcher_hotkey.clone(),
         FOLDERS => ls::folders_to_line(&l.file_folders),
         CONTENT => ls::folders_to_line(&l.content_folders),
         AI_KEY => l.ai_key.clone(),
@@ -64,12 +65,16 @@ fn text_of(l: &LauncherSettings, ix: usize) -> String {
 }
 
 /// Puts what was typed in box `ix` into the setting.
-fn commit(l: &mut LauncherSettings, ix: usize, text: &str) {
+fn commit(s: &mut Settings, ix: usize, text: &str) {
+    let l = &mut s.launcher;
     match ix {
         HOTKEY => {
-            // An empty key would leave the bar with no way in: the default stays.
-            let key = if text.is_empty() { ls::DEFAULT_HOTKEY } else { text };
-            l.hotkey = key.to_owned();
+            // Empty turns the launcher's key off; what isn't a single key stays as it was.
+            if text.is_empty() {
+                s.launcher_hotkey.clear();
+            } else if let Some(key) = crate::commands::canonical(&ls::to_arke_key(text)) {
+                s.launcher_hotkey = key;
+            }
         }
         FOLDERS => l.file_folders = ls::folders_from_line(text),
         CONTENT => l.content_folders = ls::folders_from_line(text),
@@ -106,7 +111,7 @@ pub(super) fn new_inputs(
         .map(|ix| {
             let input = cx.new(|cx| {
                 let mut input = TextInput::new(placeholder(ix), cx).key_stop();
-                input.set_text(text_of(&settings.launcher, ix), cx);
+                input.set_text(text_of(settings, ix), cx);
                 if ix == AI_KEY {
                     input.set_masked(true, cx);
                 }
@@ -135,7 +140,7 @@ impl SettingsPanel {
     ) {
         let text = input.read(cx).committed_text().trim().to_owned();
         if ix < ADD_LINK {
-            set(cx, move |s| commit(&mut s.launcher, ix, &text));
+            set(cx, move |s| commit(s, ix, &text));
         } else if matches!(event, InputEvent::Confirm) && !text.is_empty() {
             let added = Rc::new(Cell::new(false));
             let flag = added.clone();
@@ -152,15 +157,17 @@ impl SettingsPanel {
     /// The boxes follow the settings changed elsewhere (a reset, an import), while they don't have
     /// the keyboard.
     pub(super) fn sync_launcher_inputs(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let launcher = SettingsStore::global(cx).read(cx).settings.launcher.clone();
-        for ix in 0..ADD_LINK {
+        let texts: Vec<String> = {
+            let s = &SettingsStore::global(cx).read(cx).settings;
+            (0..ADD_LINK).map(|ix| text_of(s, ix)).collect()
+        };
+        for (ix, text) in texts.into_iter().enumerate() {
             let Some(input) = self.launcher_inputs.get(ix).cloned() else {
                 continue;
             };
             if input.focus_handle(cx).is_focused(window) {
                 continue;
             }
-            let text = text_of(&launcher, ix);
             input.update(cx, |input, cx| {
                 if input.text() != text {
                     input.set_text(text, cx);
@@ -184,21 +191,6 @@ fn wide(p: &Page<'_>, ix: usize, cx: &Context<SettingsPanel>) -> AnyElement {
         .w(theme::scaled_px(420.))
         .child(input.clone())
         .into_any_element()
-}
-
-pub(super) fn enabled(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    card(
-        Icon::Bolt,
-        t!("launcher.enabled"),
-        Some(t!("launcher.enabled_desc")),
-        switch("launcher-enabled", p.s.launcher.enabled, |st| {
-            st.launcher.enabled = !st.launcher.enabled;
-            // The key only works while Arke stays in the background.
-            if st.launcher.enabled {
-                st.keep_running = true;
-            }
-        }),
-    )
 }
 
 pub(super) fn hotkey(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
@@ -462,10 +454,13 @@ pub(super) fn import(_: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement
             let found = crate::launcher::import::tinycast_dir()
                 .zip(dir)
                 .map(|(from, to)| crate::launcher::import::import_from(&from, &to, &mut taken));
-            if found.is_some_and(|f| f.settings) {
+            if let Some(found) = found.filter(|f| f.settings) {
                 set(cx, move |s| {
                     taken.imported = true;
                     s.launcher = taken;
+                    if let Some(key) = found.hotkey {
+                        s.launcher_hotkey = key;
+                    }
                 });
             }
         }),
