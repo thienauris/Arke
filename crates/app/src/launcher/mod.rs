@@ -10,6 +10,8 @@
 
 pub(crate) mod ai;
 mod ask;
+mod native;
+mod quick;
 mod providers;
 mod view;
 
@@ -68,6 +70,8 @@ pub(crate) enum Outcome {
     KeepOpen,
     /// Put this text in the search box instead (Tinycast's `Fill`: "yt ", "= ").
     Fill(String),
+    /// Run quick action `n` (`ai::QUICK_ACTIONS`) on the text selected in the previous window.
+    Quick(usize),
     /// Ask the AI this question; the answer replaces the list (see `ask.rs`).
     Ask(String),
     /// Show a message (title, text) in the answer panel.
@@ -85,6 +89,11 @@ pub(crate) trait Provider: Send + Sync {
     /// Enter on one of this provider's rows.
     fn run(&self, item: &Item, cx: &mut App) -> Outcome;
     /// Ctrl+Enter on a row that has an `alt_action`.
+    /// A prefix that makes this provider the only one asked ("?": the AI, as in Tinycast, so
+    /// no file search runs for a question).
+    fn exclusive_prefix(&self) -> Option<char> {
+        None
+    }
     fn run_alt(&self, _item: &Item, _cx: &mut App) -> Outcome {
         Outcome::Close
     }
@@ -122,6 +131,8 @@ struct Launcher {
     chord: Option<String>,
     /// The user was told the key failed (once per key, until it works).
     warned: bool,
+    /// The window that was in front when the key was pressed (quick actions act on it).
+    previous: usize,
 }
 
 impl Global for Launcher {}
@@ -137,6 +148,7 @@ pub(crate) fn init(cx: &mut App) {
         key: None,
         chord: None,
         warned: false,
+        previous: 0,
     });
     cx.spawn(async move |cx| {
         while rx.recv_async().await.is_ok() {
@@ -248,8 +260,36 @@ pub(crate) fn toggle(cx: &mut App) {
         return;
     }
     let providers = cx.global::<Launcher>().providers.clone();
+    cx.global_mut::<Launcher>().previous = native::foreground();
     let window = view::open(providers, cx);
     cx.global_mut::<Launcher>().window = window;
+}
+
+/// The window that was in front before the palette opened.
+pub(crate) fn previous_window(cx: &App) -> usize {
+    cx.global::<Launcher>().previous
+}
+
+/// Opens the palette already showing `answer` (a quick action's result).
+fn open_with_answer(answer: ask::Answer, cx: &mut App) {
+    let providers = cx.global::<Launcher>().providers.clone();
+    let Some(handle) = view::open(providers, cx) else {
+        return;
+    };
+    let _ = handle.update(cx, |view, _, cx| view.show_answer(answer, cx));
+    cx.global_mut::<Launcher>().window = Some(handle);
+}
+
+/// The providers to ask for `query`: all, unless it starts with a provider's exclusive prefix.
+pub(crate) fn searchable(providers: &[Arc<dyn Provider>], query: &str) -> Vec<usize> {
+    let first = query.chars().next();
+    let only = providers
+        .iter()
+        .position(|p| first.is_some() && p.exclusive_prefix() == first);
+    match only {
+        Some(i) => vec![i],
+        None => (0..providers.len()).collect(),
+    }
 }
 
 /// Closes the window if there is one; whether there was.

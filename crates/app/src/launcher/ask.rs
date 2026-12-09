@@ -11,10 +11,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::{App, ClipboardItem, IntoElement, Rgba, div, img, prelude::*, px, rgba};
 
 use super::ai::gemini::Gemini;
-use super::ai::{self, AiEvent, AiProvider, AiRequest, AskHandle, key};
+use super::ai::{self, AiEvent, AiProvider, AiRequest, AskHandle, QUICK_ACTIONS, key};
+use super::native;
 use super::{Icon, Item, Outcome, Provider};
 
 const ASK: &str = "ask:";
+const QUICK: &str = "quick:";
 const KEY_SET: &str = "key-set";
 const KEY_CLEAR: &str = "key-clear";
 /// Segoe Fluent Icons: Chat bubbles.
@@ -85,12 +87,36 @@ impl Provider for AskProvider {
                 });
             }
         }
+        if typed.chars().count() >= 2 {
+            let words: Vec<&str> = lower.split_whitespace().collect();
+            for (n, action) in QUICK_ACTIONS.iter().enumerate() {
+                let hay = format!("ai {} {}", action.title.to_lowercase(), action.keywords);
+                if words.iter().all(|w| hay.contains(w)) {
+                    items.push(Item {
+                        id: format!("{QUICK}{n}"),
+                        title: action.title.to_owned(),
+                        subtitle: "AI  ·  chữ đang bôi đen".to_owned(),
+                        icon: Icon::Glyph(GLYPH_ASK.to_owned()),
+                        action: "Chạy trên chữ đang bôi đen".to_owned(),
+                        score: 800,
+                        ..Item::default()
+                    });
+                }
+            }
+        }
         // Always last: ask the AI exactly what was typed.
         items.push(Self::ask_item(typed, -1000));
         items
     }
 
+    fn exclusive_prefix(&self) -> Option<char> {
+        Some(ai::ASK_PREFIX)
+    }
+
     fn run(&self, item: &Item, cx: &mut App) -> Outcome {
+        if let Some(n) = item.id.strip_prefix(QUICK).and_then(|n| n.parse().ok()) {
+            return Outcome::Quick(n);
+        }
         match item.id.as_str() {
             KEY_SET => {
                 let text = cx
@@ -136,6 +162,10 @@ pub(super) struct Answer {
     done: bool,
     /// Picture file (a temp file) with the article it came from and the caption.
     image: Option<(PathBuf, String, String)>,
+    /// Window to paste the result into on Enter (quick actions that replace the selection).
+    replace: Option<usize>,
+    /// Events not yet taken by the view (a quick action opens its window after starting).
+    pub(super) events: Option<flume::Receiver<AiEvent>>,
     /// Dropping it stops the request.
     _handle: Option<AskHandle>,
 }
@@ -143,16 +173,39 @@ pub(super) struct Answer {
 impl Answer {
     /// Starts asking; the receiver gets the events for [`Answer::apply`].
     pub(super) fn start(question: &str) -> (Self, flume::Receiver<AiEvent>) {
+        let title = format!("{}  ·  {question}", provider().name());
+        Self::run(title, AiRequest::question(question, true), None)
+    }
+
+    /// A quick action on `selection`; Enter pastes the result over it in window `replace`.
+    pub(super) fn quick(
+        title: &str,
+        instruction: &str,
+        selection: &str,
+        replace: Option<usize>,
+    ) -> Self {
+        let short: String = selection.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+        let request = AiRequest {
+            system: instruction.to_owned(),
+            prompt: selection.to_owned(),
+            with_image: false,
+        };
+        let (mut answer, events) = Self::run(format!("{title}  ·  {short}"), request, replace);
+        answer.events = Some(events);
+        answer
+    }
+
+    fn run(title: String, request: AiRequest, replace: Option<usize>) -> (Self, flume::Receiver<AiEvent>) {
         let (tx, rx) = flume::unbounded();
-        let provider = provider();
-        let title = format!("{}  ·  {question}", provider.name());
-        let handle = ai::ask(provider, AiRequest::question(question, true), tx);
+        let handle = ai::ask(provider(), request, tx);
         let answer = Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             title,
             text: format!("Đang hỏi {}…", "Gemini"),
             done: false,
             image: None,
+            replace,
+            events: None,
             _handle: Some(handle),
         };
         (answer, rx)
@@ -166,6 +219,8 @@ impl Answer {
             text,
             done: true,
             image: None,
+            replace: None,
+            events: None,
             _handle: None,
         }
     }
@@ -192,18 +247,26 @@ impl Answer {
         true
     }
 
-    /// Enter: copies the answer. `None` while it is still arriving.
-    pub(super) fn copy(&self, cx: &mut App) -> bool {
+    /// Enter: copies the answer, or pastes it over the selection for a replacing quick action
+    /// (`copy_only`, Ctrl+Enter, copies). `false` while it is still arriving.
+    pub(super) fn enter(&self, copy_only: bool, cx: &mut App) -> bool {
         if !self.done || self.text.trim().is_empty() {
             return false;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(self.text.trim().to_owned()));
+        if let (Some(target), false) = (self.replace, copy_only) {
+            std::thread::spawn(move || native::paste_into(target));
+        }
         true
     }
 
     /// Footer hint.
     pub(super) fn hint(&self) -> &'static str {
-        if self.done { "Enter: copy  ·  Esc: đóng" } else { "Esc để huỷ" }
+        match (self.done, self.replace) {
+            (false, _) => "Esc để huỷ",
+            (true, Some(_)) => "Enter: thay chữ đang bôi đen  ·  Ctrl+Enter: chỉ copy  ·  Esc: bỏ",
+            (true, None) => "Enter: copy  ·  Esc: đóng",
+        }
     }
 
     /// The panel that takes the list's place.
