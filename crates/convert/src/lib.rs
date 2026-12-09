@@ -14,6 +14,8 @@ pub mod actions;
 mod books;
 mod catalog;
 mod contacts;
+pub mod engines;
+pub mod extensions;
 mod flac;
 mod job;
 #[cfg(windows)]
@@ -31,7 +33,7 @@ pub use catalog::{
     Backend, ConversionOption, FORMATS, Format, extension, locked_engines, native_options, options,
     route, targets, wheel_options,
 };
-pub use job::{Event, Job, spawn, spawn_action};
+pub use job::{Event, Job, spawn, spawn_action, spawn_command};
 pub use tools::{SystemAudio, Tool, Tools};
 
 use anyhow::{Context, Result, bail};

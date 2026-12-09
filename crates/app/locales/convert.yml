@@ -1,6 +1,22 @@
 _version: 2
 # UI text: the "Convert files" panel. Wording ported from Atlas File Manager (AGPL-3.0).
 
+settings.group_convert:
+  en: Convert files
+settings.convert_open:
+  en: Open on
+settings.convert_open_desc:
+  en: Which side of "Convert files" shows first. It falls back to the other when this one has nothing to offer.
+settings.convert_edge:
+  en: Resize to
+settings.convert_edge_desc:
+  en: The longest edge the Resize action scales images down to.
+settings.convert_quality:
+  en: Compress quality
+settings.convert_quality_desc:
+  en: The JPEG quality the Compress action re-encodes at. PNG is always recompressed without loss.
+settings.convert_show_desc:
+  en: Offer this action on the Actions side.
 convert.close:
   en: Close
 convert.files:
@@ -163,3 +179,33 @@ convert.note_opus:
   en: Lossy audio at 48 kHz; up to 8 channels. Tags and cover art are omitted.
 convert.note_svg_pdf:
   en: PDF contains a raster image of the SVG; vector paths are not preserved.
+convert.back:
+  en: Back
+convert.install_package:
+  en: "Install %{engine} · %{size} · Alt+I"
+convert.install_to:
+  en: "Installs to %{folder}"
+convert.package_disk:
+  en: "Disk space after installation: %{size}"
+convert.package_downloading:
+  en: "Downloading %{engine} · %{amount}"
+convert.package_extracting:
+  en: Verifying and installing %{engine}…
+convert.package_cancel_download:
+  en: Cancel download
+convert.package_cancel_install:
+  en: Cancel installation
+convert.package_cancelling:
+  en: Canceling installation…
+convert.more_formats:
+  en: "%{engine} adds more formats for this selection."
+convert.unlock_package:
+  en: "Install %{engine} · %{size}"
+convert.desc_extension:
+  en: Command provided by an extension; it may ask for values before running.
+convert.action_done:
+  en: Done
+convert.action_done_single:
+  en: "Done: %{name}"
+convert.action_done_multi:
+  en: "Done: %{count} files"

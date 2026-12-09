@@ -1,7 +1,9 @@
 //! Runs a conversion or an action on a background thread, for a UI to follow.
 
 use super::actions::{self, Action, ActionSettings};
+use super::extensions::{self, ExtensionCommand};
 use super::{Plan, Report, Tools, execute};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -80,6 +82,19 @@ fn report_progress(sender: &flume::Sender<Event>, done: usize, total: usize, sou
 pub fn spawn(plan: Plan) -> std::io::Result<Job> {
     start(move |cancel, sender| {
         execute(&plan, cancel, |done, total, source| {
+            report_progress(sender, done, total, source.to_path_buf());
+        })
+    })
+}
+
+/// [`extensions::run`] on a background thread.
+pub fn spawn_command(
+    command: ExtensionCommand,
+    paths: Vec<PathBuf>,
+    answers: HashMap<String, String>,
+) -> std::io::Result<Job> {
+    start(move |cancel, sender| {
+        extensions::run(&command, &paths, &answers, cancel, |done, total, source| {
             report_progress(sender, done, total, source.to_path_buf());
         })
     })

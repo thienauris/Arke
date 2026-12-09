@@ -33,6 +33,12 @@ Also ported, from `crates/atlas-ui/src/ui/converter/`: the format wheel
 `geometry.rs`), the Convert / Actions panel (`crates/app/src/converter.rs`, `converter/view.rs`
 and the wording in `crates/app/locales/convert.yml`, from `mod.rs`, `render.rs` and Atlas's
 English strings), and the menu row and shortcut that open it.
+
+The engine installer (`crates/convert/src/engines.rs`) and the extension commands
+(`crates/convert/src/extensions.rs`, `docs/convert-extensions.md`) are ported from
+`crates/atlas-core/src/ext/` and `extensions/conversion-{opus,pandoc}`. The installer downloads
+Opus tools (BSD-2-Clause AND BSD-3-Clause) and Pandoc (GPL-2.0-or-later) on request; neither is
+bundled with Arke.
 Atlas is licensed under the AGPL, version 3.0 or later; here under version 3.0 (see `LICENSE`).
 
 ## nucleo (0.5) / nucleo-matcher

@@ -132,6 +132,7 @@ pub(super) enum GroupId {
     Sidebar,
     Copy,
     Delete,
+    Convert,
     SearchTop,
     Index,
     Scope,
@@ -274,6 +275,11 @@ pub(super) static GROUPS: &[GroupDef] = &[
         GroupId::Delete,
         PageId::FileOps,
         Some("settings.group_delete"),
+    ),
+    GroupDef::boxed(
+        GroupId::Convert,
+        PageId::FileOps,
+        Some("settings.group_convert"),
     ),
     GroupDef::boxed(GroupId::SearchTop, PageId::Search, None),
     GroupDef::boxed(
@@ -461,6 +467,25 @@ macro_rules! plain {
 macro_rules! on_off {
     ($field:ident) => {
         plain!($field, |s| on_off(s.$field))
+    };
+}
+
+/// A setting that is a bool under another name than its field's: `on_off!` for the one whose
+/// field is not named after what the row says.
+macro_rules! on_off_words {
+    ($field:ident) => {
+        plain!($field, |s| on_off(s.$field))
+    };
+}
+
+/// Whether an action of "Convert files" is on its Actions side, for the row that shows it.
+macro_rules! action_value {
+    ($id:literal) => {
+        Holds::Value(Value {
+            differs: |s, d| s.convert_action_shown($id) != d.convert_action_shown($id),
+            copy: |to, from| to.set_convert_action($id, from.convert_action_shown($id)),
+            words: |s| on_off(s.convert_action_shown($id)),
+        })
     };
 }
 
@@ -1073,6 +1098,78 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["rename"])
     .holds(on_off!(warn_extension_change)),
+    Row::new(
+        (P::FileOps, G::Convert, 10),
+        "convert-open",
+        "settings.convert_open",
+        files::convert_open,
+    )
+    .words(&["convert", "actions", "wheel", "ring"])
+    .holds(on_off_words!(convert_open_actions)),
+    Row::new(
+        (P::FileOps, G::Convert, 20),
+        "convert-edge",
+        "settings.convert_edge",
+        files::convert_edge,
+    )
+    .words(&["convert", "actions", "wheel", "ring"])
+    .holds(plain!(convert_resize_edge, |s| Cow::Owned(format!("{} px", s.convert_resize_edge)))),
+    Row::new(
+        (P::FileOps, G::Convert, 30),
+        "convert-quality",
+        "settings.convert_quality",
+        files::convert_quality,
+    )
+    .words(&["convert", "actions", "wheel", "ring"])
+    .holds(plain!(convert_jpeg_quality, |s| Cow::Owned(format!("{}%", s.convert_jpeg_quality)))),
+    Row::new(
+        (P::FileOps, G::Convert, 40),
+        "convert-show-resize",
+        "convert.action_resize",
+        files::convert_show_resize,
+    )
+    .words(&["convert", "actions", "wheel", "ring"])
+    .holds(action_value!("resize")),
+    Row::new(
+        (P::FileOps, G::Convert, 50),
+        "convert-show-rotate-right",
+        "convert.action_rotate_right",
+        files::convert_show_rotate_right,
+    )
+    .words(&["convert", "actions", "wheel", "ring"])
+    .holds(action_value!("rotate-right")),
+    Row::new(
+        (P::FileOps, G::Convert, 60),
+        "convert-show-rotate-left",
+        "convert.action_rotate_left",
+        files::convert_show_rotate_left,
+    )
+    .words(&["convert", "actions", "wheel", "ring"])
+    .holds(action_value!("rotate-left")),
+    Row::new(
+        (P::FileOps, G::Convert, 70),
+        "convert-show-strip-metadata",
+        "convert.action_strip",
+        files::convert_show_strip,
+    )
+    .words(&["convert", "actions", "wheel", "ring"])
+    .holds(action_value!("strip-metadata")),
+    Row::new(
+        (P::FileOps, G::Convert, 80),
+        "convert-show-compress",
+        "convert.action_compress",
+        files::convert_show_compress,
+    )
+    .words(&["convert", "actions", "wheel", "ring"])
+    .holds(action_value!("compress")),
+    Row::new(
+        (P::FileOps, G::Convert, 90),
+        "convert-show-compress-pdf",
+        "convert.action_compress_pdf",
+        files::convert_show_compress_pdf,
+    )
+    .words(&["convert", "actions", "wheel", "ring"])
+    .holds(action_value!("compress-pdf")),
     // Search.
     Row::new(
         (P::Search, G::SearchTop, 10),

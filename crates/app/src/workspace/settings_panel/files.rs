@@ -364,6 +364,128 @@ pub(super) fn hyperdownload_downloads(p: &Page<'_>, cx: &mut Context<SettingsPan
     )
 }
 
+/// What "Convert files" opens on.
+pub(super) fn convert_open(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Refresh,
+        t!("settings.convert_open"),
+        Some(t!("settings.convert_open_desc")),
+        choice(
+            "convert-open",
+            &[
+                (false, t!("convert.mode_convert")),
+                (true, t!("convert.mode_actions")),
+            ],
+            p.s.convert_open_actions,
+            |st, v| st.convert_open_actions = v,
+            p.ui,
+        ),
+    )
+}
+
+/// The longest edge "Resize" scales to.
+pub(super) fn convert_edge(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let options: Vec<(u32, Cow<'static, str>)> = [800, 1280, 1920, 2560, 3840]
+        .into_iter()
+        .map(|edge| (edge, Cow::Owned(format!("{edge} px"))))
+        .collect();
+    card(
+        Icon::Dimensions,
+        t!("settings.convert_edge"),
+        Some(t!("settings.convert_edge_desc")),
+        choice(
+            "convert-edge",
+            &options,
+            p.s.convert_resize_edge,
+            |st, v| st.convert_resize_edge = v,
+            p.ui,
+        ),
+    )
+}
+
+/// The JPEG quality "Compress" re-encodes at.
+pub(super) fn convert_quality(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let options: Vec<(u8, Cow<'static, str>)> = [90, 80, 60]
+        .into_iter()
+        .map(|quality| (quality, Cow::Owned(format!("{quality}%"))))
+        .collect();
+    card(
+        Icon::Image,
+        t!("settings.convert_quality"),
+        Some(t!("settings.convert_quality_desc")),
+        choice(
+            "convert-quality",
+            &options,
+            p.s.convert_jpeg_quality,
+            |st, v| st.convert_jpeg_quality = v,
+            p.ui,
+        ),
+    )
+}
+
+/// A row with a switch for showing one action on the Actions side.
+macro_rules! action_row {
+    ($name:ident, $icon:expr, $title:expr, $switch:literal, $action:expr) => {
+        pub(super) fn $name(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+            card(
+                $icon,
+                $title,
+                Some(t!("settings.convert_show_desc")),
+                switch(
+                    $switch,
+                    p.s.convert_action_shown($action.id()),
+                    |st| {
+                        let shown = st.convert_action_shown($action.id());
+                        st.set_convert_action($action.id(), !shown);
+                    },
+                ),
+            )
+        }
+    };
+}
+action_row!(
+    convert_show_resize,
+    Icon::Dimensions,
+    t!("convert.action_resize"),
+    "convert-show-resize",
+    arke_convert::actions::Action::Resize
+);
+action_row!(
+    convert_show_rotate_right,
+    Icon::Redo,
+    t!("convert.action_rotate_right"),
+    "convert-show-rotate-right",
+    arke_convert::actions::Action::RotateRight
+);
+action_row!(
+    convert_show_rotate_left,
+    Icon::Undo,
+    t!("convert.action_rotate_left"),
+    "convert-show-rotate-left",
+    arke_convert::actions::Action::RotateLeft
+);
+action_row!(
+    convert_show_strip,
+    Icon::EyeOff,
+    t!("convert.action_strip"),
+    "convert-show-strip",
+    arke_convert::actions::Action::StripMetadata
+);
+action_row!(
+    convert_show_compress,
+    Icon::Zip,
+    t!("convert.action_compress"),
+    "convert-show-compress",
+    arke_convert::actions::Action::Compress
+);
+action_row!(
+    convert_show_compress_pdf,
+    Icon::FtPdf,
+    t!("convert.action_compress_pdf"),
+    "convert-show-compress-pdf",
+    arke_convert::actions::Action::CompressPdf
+);
+
 impl SettingsPanel {
     /// An external program's command line: saved as typed (it is only read when a copy starts or
     /// Space is pressed); Enter and Esc return to the page.
