@@ -8,6 +8,8 @@
 //! [`providers::all`]. `search` runs on a background thread (never block the UI in it);
 //! `run` runs on the UI thread.
 
+pub(crate) mod ai;
+mod ask;
 mod providers;
 mod view;
 
@@ -66,6 +68,10 @@ pub(crate) enum Outcome {
     KeepOpen,
     /// Put this text in the search box instead (Tinycast's `Fill`: "yt ", "= ").
     Fill(String),
+    /// Ask the AI this question; the answer replaces the list (see `ask.rs`).
+    Ask(String),
+    /// Show a message (title, text) in the answer panel.
+    Notice(String, String),
 }
 
 /// A source of results. `Send + Sync`: `search` runs on a background thread.

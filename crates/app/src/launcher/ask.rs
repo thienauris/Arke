@@ -1,0 +1,296 @@
+//! The ask-AI source of the palette: `?question` (or any text, as the last row) asks Gemini and
+//! the answer streams into the palette, replacing the list (Tinycast's `answerMode`).
+//!
+//! Ported from Tinycast (owner's own project): `palette.go` (`askItem`, `runAI`, `answerView`),
+//! `ai.go`, `apikey.go`, `wikiimage.go`. The model side is in [`super::ai`].
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use gpui::{App, ClipboardItem, IntoElement, Rgba, div, img, prelude::*, px, rgba};
+
+use super::ai::gemini::Gemini;
+use super::ai::{self, AiEvent, AiProvider, AiRequest, AskHandle, key};
+use super::{Icon, Item, Outcome, Provider};
+
+const ASK: &str = "ask:";
+const KEY_SET: &str = "key-set";
+const KEY_CLEAR: &str = "key-clear";
+/// Segoe Fluent Icons: Chat bubbles.
+const GLYPH_ASK: &str = "\u{E8BD}";
+/// Segoe Fluent Icons: Permissions (key).
+const GLYPH_KEY: &str = "\u{E8D7}";
+
+fn argb(v: u32) -> Rgba {
+    rgba((v << 8) | (v >> 24))
+}
+
+/// The provider the palette plugs in ([`super::providers::all`]).
+pub(super) struct AskProvider;
+
+impl AskProvider {
+    fn ask_item(question: &str, score: i32) -> Item {
+        Item {
+            id: format!("{ASK}{question}"),
+            title: format!("Hỏi Gemini: {question}"),
+            subtitle: "AI".to_owned(),
+            icon: Icon::Glyph(GLYPH_ASK.to_owned()),
+            action: "Hỏi Gemini".to_owned(),
+            score,
+            ..Item::default()
+        }
+    }
+}
+
+impl Provider for AskProvider {
+    fn name(&self) -> &'static str {
+        "AI"
+    }
+
+    fn search(&self, query: &str) -> Vec<Item> {
+        let typed = query.trim();
+        if typed.is_empty() {
+            return Vec::new();
+        }
+        if let Some(question) = ai::ask_text(typed) {
+            // "?" alone: nothing to ask yet, no other results either (the others check the prefix).
+            return if question.is_empty() {
+                Vec::new()
+            } else {
+                vec![Self::ask_item(question, 1000)]
+            };
+        }
+        let mut items = Vec::new();
+        let lower = typed.to_lowercase();
+        if lower.contains("api key") || lower.contains("apikey") || lower.starts_with("gemini") {
+            items.push(Item {
+                id: KEY_SET.to_owned(),
+                title: "Lưu Gemini API key từ clipboard".to_owned(),
+                subtitle: "AI".to_owned(),
+                icon: Icon::Glyph(GLYPH_KEY.to_owned()),
+                action: "Copy key trước, rồi Enter".to_owned(),
+                score: 500,
+                ..Item::default()
+            });
+            if key::load().is_some() {
+                items.push(Item {
+                    id: KEY_CLEAR.to_owned(),
+                    title: "Xoá Gemini API key đã lưu".to_owned(),
+                    subtitle: "AI".to_owned(),
+                    icon: Icon::Glyph(GLYPH_KEY.to_owned()),
+                    action: "Xoá key".to_owned(),
+                    score: 499,
+                    ..Item::default()
+                });
+            }
+        }
+        // Always last: ask the AI exactly what was typed.
+        items.push(Self::ask_item(typed, -1000));
+        items
+    }
+
+    fn run(&self, item: &Item, cx: &mut App) -> Outcome {
+        match item.id.as_str() {
+            KEY_SET => {
+                let text = cx
+                    .read_from_clipboard()
+                    .and_then(|c| c.text())
+                    .unwrap_or_default();
+                let text = text.trim();
+                let message = if text.is_empty() || text.contains(char::is_whitespace) {
+                    "Clipboard không có API key.\nLấy key miễn phí ở aistudio.google.com/apikey, copy nó, rồi chọn lại lệnh này.".to_owned()
+                } else {
+                    match key::save(text) {
+                        Ok(()) if key::env_overrides() => "Đã lưu key.\nLưu ý: máy này đặt biến môi trường GEMINI_API_KEY nên Arke vẫn dùng biến đó thay cho key vừa lưu.".to_owned(),
+                        Ok(()) => "Đã lưu Gemini API key (mã hoá bằng Windows, chỉ tài khoản này đọc được).\nGõ ? rồi câu hỏi để hỏi.".to_owned(),
+                        Err(err) => format!("Không lưu được key: {err}"),
+                    }
+                };
+                Outcome::Notice("Gemini API key".to_owned(), message)
+            }
+            KEY_CLEAR => {
+                let message = match key::save("") {
+                    Ok(()) => "Đã xoá key đã lưu. Gemini tắt cho tới khi có key mới.".to_owned(),
+                    Err(err) => format!("Không xoá được key: {err}"),
+                };
+                Outcome::Notice("Gemini API key".to_owned(), message)
+            }
+            id => Outcome::Ask(id.strip_prefix(ASK).unwrap_or_default().to_owned()),
+        }
+    }
+}
+
+fn provider() -> Arc<dyn AiProvider> {
+    Arc::new(Gemini::new())
+}
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// The answer shown in place of the list.
+pub(super) struct Answer {
+    /// Which answer this is: events of an older one are dropped.
+    pub(super) id: u64,
+    title: String,
+    text: String,
+    done: bool,
+    /// Picture file (a temp file) with the article it came from and the caption.
+    image: Option<(PathBuf, String, String)>,
+    /// Dropping it stops the request.
+    _handle: Option<AskHandle>,
+}
+
+impl Answer {
+    /// Starts asking; the receiver gets the events for [`Answer::apply`].
+    pub(super) fn start(question: &str) -> (Self, flume::Receiver<AiEvent>) {
+        let (tx, rx) = flume::unbounded();
+        let provider = provider();
+        let title = format!("{}  ·  {question}", provider.name());
+        let handle = ai::ask(provider, AiRequest::question(question, true), tx);
+        let answer = Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            title,
+            text: format!("Đang hỏi {}…", "Gemini"),
+            done: false,
+            image: None,
+            _handle: Some(handle),
+        };
+        (answer, rx)
+    }
+
+    /// A message with nothing running.
+    pub(super) fn notice(title: String, text: String) -> Self {
+        Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            title,
+            text,
+            done: true,
+            image: None,
+            _handle: None,
+        }
+    }
+
+    /// Takes in one event. `true` when the view should repaint.
+    pub(super) fn apply(&mut self, event: AiEvent) -> bool {
+        match event {
+            AiEvent::Text(text) => self.text = text,
+            AiEvent::Done => self.done = true,
+            AiEvent::Failed(message) => {
+                self.text = message;
+                self.done = true;
+            }
+            AiEvent::Image(image) => {
+                let caption = image.caption();
+                let ext = if image.bytes.starts_with(b"\x89PNG") { "png" } else { "jpg" };
+                let path = std::env::temp_dir().join(format!("arke-launcher-answer-{}.{ext}", self.id));
+                if std::fs::write(&path, &image.bytes).is_err() {
+                    return false;
+                }
+                self.image = Some((path, image.page_url, caption));
+            }
+        }
+        true
+    }
+
+    /// Enter: copies the answer. `None` while it is still arriving.
+    pub(super) fn copy(&self, cx: &mut App) -> bool {
+        if !self.done || self.text.trim().is_empty() {
+            return false;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(self.text.trim().to_owned()));
+        true
+    }
+
+    /// Footer hint.
+    pub(super) fn hint(&self) -> &'static str {
+        if self.done { "Enter: copy  ·  Esc: đóng" } else { "Esc để huỷ" }
+    }
+
+    /// The panel that takes the list's place.
+    pub(super) fn render(&self) -> gpui::AnyElement {
+        let page = self.image.as_ref().map(|(_, page, _)| page.clone());
+        div()
+            .size_full()
+            .px(px(22.))
+            .py(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_none()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(argb(0x8CFFFFFF))
+                    .child(self.title.clone()),
+            )
+            .child(
+                div()
+                    .id("launcher-answer")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .text_size(px(15.))
+                    .child(self.text.clone()),
+            )
+            .when_some(self.image.clone(), |d, (path, _, caption)| {
+                d.child(
+                    div()
+                        .id("launcher-answer-image")
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .cursor_pointer()
+                        .child(img(path).h(px(120.)).max_w(px(240.)))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(argb(0x80FFFFFF))
+                                .child(caption),
+                        )
+                        .on_click(move |_, _, cx| {
+                            if let Some(url) = &page {
+                                cx.open_url(url);
+                            }
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if let Some((path, ..)) = &self.image {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn question_mark_asks_and_alone_asks_nothing() {
+        let p = AskProvider;
+        assert!(p.search("?").is_empty());
+        let items = p.search("? sao trời xanh");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Hỏi Gemini: sao trời xanh");
+    }
+
+    #[test]
+    fn plain_text_gets_an_ask_row_last() {
+        let items = AskProvider.search("nửa trái");
+        assert_eq!(items.last().map(|i| i.score), Some(-1000));
+        assert!(AskProvider.search("  ").is_empty());
+    }
+
+    #[test]
+    fn api_key_commands_are_found() {
+        let items = AskProvider.search("api key");
+        assert!(items.iter().any(|i| i.id == KEY_SET));
+    }
+}

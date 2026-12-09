@@ -8,7 +8,7 @@ use super::{Item, Outcome, Provider};
 
 /// Every provider, in the order their groups are listed.
 pub(super) fn all() -> Vec<Arc<dyn Provider>> {
-    vec![Arc::new(Arke)]
+    vec![Arc::new(Arke), Arc::new(super::ask::AskProvider)]
 }
 
 /// Arke's own commands, so the list is never empty while the other sources are written.

@@ -60,6 +60,8 @@ features = [
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    # Launcher AI key kept encrypted (DPAPI)
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     # Always keep on this device / free up space (CfSetPinState)
     "Win32_Storage_CloudFilters",
