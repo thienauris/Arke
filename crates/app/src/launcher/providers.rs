@@ -5,11 +5,15 @@ use std::sync::Arc;
 use gpui::App;
 
 use super::{Item, Outcome, Provider};
+use crate::explorer::Services;
 
 /// Every provider, in the order their groups are listed.
-pub(super) fn all() -> Vec<Arc<dyn Provider>> {
-    let mut all: Vec<Arc<dyn Provider>> =
-        vec![Arc::new(Arke), Arc::new(super::sys::SysProvider::new())];
+pub(super) fn all(services: &Services) -> Vec<Arc<dyn Provider>> {
+    let mut all: Vec<Arc<dyn Provider>> = vec![
+        Arc::new(Arke),
+        Arc::new(super::sys::SysProvider::new()),
+        Arc::new(super::files::FileProvider::new(services.clone())),
+    ];
     all.extend(super::tools::all());
     all.push(Arc::new(super::ask::AskProvider));
     all

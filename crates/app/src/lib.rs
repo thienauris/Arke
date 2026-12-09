@@ -526,7 +526,7 @@ fn app_main(mut args: Args) {
         if resident && bench.is_none() {
             install_tray(cx, &services, &store);
             // The command palette key (ported from Tinycast); only the resident Arke owns it.
-            launcher::init(cx);
+            launcher::init(cx, &services);
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);

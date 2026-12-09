@@ -848,6 +848,39 @@ pub(crate) fn search_published(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Result<Vec<IndexHit>, NotSearchable> {
+    published(query, limit, false, cancel).map(|found| found.exact)
+}
+
+/// [`search_published`] that also returns the names holding the query's letters in order but
+/// not as typed ([`NameMatch::Similar`]), after the exact ones. The launcher uses it to find
+/// names whatever their accents ("hop dong" for "Hợp đồng").
+pub(crate) fn search_published_similar(
+    query: &str,
+    limit: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<IndexHit>, NotSearchable> {
+    published(query, limit, true, cancel).map(|found| {
+        let mut hits = found.exact;
+        hits.extend(found.similar.unwrap_or_default());
+        hits
+    })
+}
+
+/// Whether the computer index can answer now, and why not when it can't.
+pub(crate) fn published_state() -> Result<(), NotSearchable> {
+    let local = LOCAL_SERVICE.read().upgrade().ok_or(NotSearchable::Off)?;
+    if local.status().count.is_none() {
+        return Err(NotSearchable::Building);
+    }
+    Ok(())
+}
+
+fn published(
+    query: &str,
+    limit: usize,
+    similar: bool,
+    cancel: &AtomicBool,
+) -> Result<Found, NotSearchable> {
     let local = LOCAL_SERVICE.read().upgrade().ok_or(NotSearchable::Off)?;
     if local.status().count.is_none() {
         return Err(NotSearchable::Building);
@@ -856,7 +889,10 @@ pub(crate) fn search_published(
     let query = iq::without_content(query);
     let query = query.trim();
     if query.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Found {
+            exact: Vec::new(),
+            similar: None,
+        });
     }
     let net = NET_SERVICES.read().clone();
     let indexes = Indexes {
@@ -864,9 +900,7 @@ pub(crate) fn search_published(
         net: &net,
         history: crate::search_history::published_for_search(),
     };
-    query_indexes(&indexes, query, limit, false, cancel)
-        .map(|found| found.exact)
-        .ok_or(NotSearchable::Cancelled)
+    query_indexes(&indexes, query, limit, similar, cancel).ok_or(NotSearchable::Cancelled)
 }
 
 /// Sets the flag when dropped (a search task dropped before its result arrived).
