@@ -114,8 +114,8 @@ pub(super) fn rotate(rings: &[Ring], index: usize, delta: isize) -> usize {
     let Some(ring) = ring_of(rings, index) else {
         return index;
     };
-    let local = (index - ring.start) as isize + delta;
-    ring.start + local.rem_euclid(ring.len as isize) as usize
+    let local = (index - ring.start).cast_signed() + delta;
+    ring.start + local.rem_euclid(ring.len.cast_signed()) as usize
 }
 
 /// Jump to the neighbouring ring (outward for positive `delta`), keeping the pointer direction:
@@ -124,7 +124,7 @@ pub(super) fn hop(rings: &[Ring], index: usize, delta: isize) -> usize {
     let Some(current) = rings.iter().position(|ring| ring.contains(index)) else {
         return index;
     };
-    let target = (current as isize + delta).clamp(0, rings.len() as isize - 1) as usize;
+    let target = (current.cast_signed() + delta).clamp(0, rings.len().cast_signed() - 1) as usize;
     if target == current {
         return index;
     }

@@ -98,7 +98,7 @@ fn key_target(count: usize, current: usize, key: &str, shift: bool) -> Option<us
         "end" => count - 1,
         "tab" => {
             let delta = if shift { -1 } else { 1 };
-            (current as isize + delta).rem_euclid(count as isize) as usize
+            (current.cast_signed() + delta).rem_euclid(count.cast_signed()) as usize
         }
         // 1-9 pick within the ring that holds the current selection.
         digit => {
