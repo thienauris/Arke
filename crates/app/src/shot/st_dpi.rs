@@ -427,7 +427,7 @@ mod win {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    use windows::Win32::Foundation::{COLORREF, HWND, POINT};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::Graphics::Gdi::CreateSolidBrush;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSE_EVENT_FLAGS,
@@ -442,6 +442,11 @@ mod win {
     use windows::core::w;
 
     use super::Region;
+
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        // SAFETY: the arguments are the ones Windows gave this window procedure.
+        unsafe { DefWindowProcW(hwnd, msg, w, l) }
+    }
 
     fn send(inputs: &[INPUT]) {
         // SAFETY: a slice of fully initialised INPUT structs and their size.
@@ -509,7 +514,7 @@ mod win {
                 unsafe {
                     let brush = CreateSolidBrush(COLORREF(u32::from(color.0) | (u32::from(color.1) << 8) | (u32::from(color.2) << 16)));
                     let class = WNDCLASSW {
-                        lpfnWndProc: Some(DefWindowProcW),
+                        lpfnWndProc: Some(proc),
                         hbrBackground: brush,
                         lpszClassName: w!("ArkeShotDpiTestWindow"),
                         ..Default::default()
