@@ -522,6 +522,7 @@ impl Sidebar {
             },
             self.workspace.clone(),
         )
+        .into_any_element()
     }
 
     /// Pinned-list row for the Recycle Bin. Click opens it here (Ctrl: new tab; middle click: a new tab behind).
