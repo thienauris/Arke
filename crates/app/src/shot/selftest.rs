@@ -29,10 +29,17 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
     let report = report.map(std::path::PathBuf::from);
     application().with_assets(Assets).run(move |cx: &mut App| {
+        // The windows are made here, before the first await: an app with no window at all
+        // would quit before the checks start.
+        let started = Instant::now();
+        let opened = (
+            pin::open(picture(320, 200), Place::Probe, cx),
+            pin::open(picture(60, 40), Place::Probe, cx),
+        );
+        let opening = started.elapsed();
         cx.spawn(async move |cx| {
             let mut lines = Vec::new();
-            let started = Instant::now();
-            let mut ok = pin_part(cx, &mut lines).await;
+            let mut ok = pin_part(cx, &mut lines, opened, opening).await;
             crate::crashlog::flush(Duration::from_millis(500));
             let log = crate::paths::log_file()
                 .and_then(|p| std::fs::read_to_string(p).ok())
@@ -85,20 +92,15 @@ fn check(lines: &mut Vec<String>, ok: &mut bool, what: &str, cond: bool, detail:
     }
 }
 
-async fn pin_part(cx: &mut AsyncApp, lines: &mut Vec<String>) -> bool {
+type Opened = (Option<gpui::WindowHandle<pin::PinView>>, Option<gpui::WindowHandle<pin::PinView>>);
+
+async fn pin_part(cx: &mut AsyncApp, lines: &mut Vec<String>, opened: Opened, opening: Duration) -> bool {
     let mut ok = true;
-    let t = Instant::now();
-    let opened = cx.update(|cx| {
-        (
-            pin::open(picture(320, 200), Place::Probe, cx),
-            pin::open(picture(60, 40), Place::Probe, cx),
-        )
-    });
     let (Some(big), Some(small)) = opened else {
         lines.push("FAIL: pin windows could not be made".into());
         return false;
     };
-    lines.push(format!("two pins opened in {:?}", t.elapsed()));
+    lines.push(format!("two pins opened in {opening:?}"));
     settle(cx).await;
     let snap = |h: &gpui::WindowHandle<pin::PinView>, cx: &mut AsyncApp| -> Option<Snapshot> {
         h.update(cx, |view, window, _| view.snapshot(window)).ok()
