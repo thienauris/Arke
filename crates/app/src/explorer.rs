@@ -31,6 +31,7 @@ mod cloud;
 mod columns;
 mod compare;
 mod confirm;
+mod convert;
 mod conflict_dialog;
 mod conflicts;
 mod details;
@@ -211,6 +212,8 @@ actions!(
         FocusOtherPane,
         /// Ctrl+Shift+A: put the selection on the shelf.
         AddToShelf,
+        /// Ctrl+Alt+C: the converter for the selected files.
+        ConvertFiles,
         /// Ctrl+= / Ctrl+- / Ctrl+0 in Quick Look: zoom the preview in, out, back to normal.
         LookZoomIn,
         LookZoomOut,
@@ -293,6 +296,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-h", ToggleHidden, root),
         KeyBinding::new("ctrl-shift-c", CopyAsPath, root),
         KeyBinding::new("ctrl-shift-a", AddToShelf, root),
+        KeyBinding::new("ctrl-alt-c", ConvertFiles, root),
     ]);
     // Same as Explorer: Ctrl+Shift+6 details, Ctrl+Shift+1/2/3/4 extra large, large, medium and
     // small icons. The photo wall takes Ctrl+Shift+9, which Explorer leaves free (its 5, 7 and 8
@@ -608,6 +612,11 @@ pub(crate) enum ExplorerEvent {
     AddLink {
         link: Option<String>,
         dir: PathBuf,
+    },
+    /// Convert these files (Workspace opens the converter beside `at`, in window coordinates).
+    Convert {
+        files: Vec<PathBuf>,
+        at: gpui::Point<gpui::Pixels>,
     },
     /// Moved to another folder (recorded in Recent).
     /// Arrived at a folder; `stepped` when the history recorded a step back to where it was.

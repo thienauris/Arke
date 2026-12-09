@@ -49,6 +49,8 @@ impl Explorer {
             return;
         };
         window.focus(&self.list_focus, cx);
+        // Where the menu opened: the converter goes there, not where its row was.
+        let at = menu.position;
         let targets = menu.targets;
         let pending_drop = self.pending_drop.take();
         match command {
@@ -234,6 +236,7 @@ impl Explorer {
                 }
             }
             C::AddToShelf => self.add_paths_to_shelf(targets.clone(), cx),
+            C::Convert => self.convert_paths(&targets, at, cx),
             C::OpenFileLocation => {
                 if let Some((path, false)) = targets.first().cloned() {
                     let shell = Arc::clone(&self.services.shell);

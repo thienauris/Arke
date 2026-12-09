@@ -219,6 +219,9 @@ impl Workspace {
                 self.remote_login(path, source, window, cx);
             }
             ExplorerEvent::ArchivePassword(ask) => self.ask_password(source, ask, window, cx),
+            ExplorerEvent::Convert { files, at } => {
+                self.open_converter(files.clone(), *at, window, cx);
+            }
             ExplorerEvent::AddLink { link, dir } => {
                 let pasted = link.is_some();
                 self.open_add_link(link.clone(), Some(dir.clone()), pasted, window, cx);

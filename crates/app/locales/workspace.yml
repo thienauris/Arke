@@ -1663,6 +1663,17 @@ cmd.add_to_shelf:
   ru: "Добавить на полку"
   fr: "Ajouter à l'étagère"
   ko: "임시 보관함에 추가"
+cmd.convert_files:
+  en: "Convert files"
+  zh-TW: "轉換檔案"
+  zh-CN: "转换文件"
+  de: "Dateien konvertieren"
+  es: "Convertir archivos"
+  pt-BR: "Converter arquivos"
+  ja: "ファイルを変換"
+  ru: "Преобразовать файлы"
+  fr: "Convertir des fichiers"
+  ko: "파일 변환"
 cmd.copy:
   en: Copy
   zh-TW: 複製
