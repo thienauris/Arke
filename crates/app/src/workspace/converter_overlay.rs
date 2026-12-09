@@ -73,6 +73,12 @@ impl Workspace {
                 self.focus_active(window, cx);
                 self.report_converted(outputs, notice.clone(), *custom_dir, window, cx);
             }
+            ConvertEvent::Compress(targets) => {
+                self.converter.0 = None;
+                self.focus_active(window, cx);
+                self.active_view()
+                    .update(cx, |view, cx| view.start_compress(targets, cx));
+            }
             ConvertEvent::Show(outputs) => {
                 self.converter.0 = None;
                 self.focus_active(window, cx);

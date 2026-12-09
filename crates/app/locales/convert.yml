@@ -16,7 +16,9 @@ convert.keep_originals:
 convert.no_formats:
   en: No shared output formats
 convert.no_formats_hint:
-  en: Try selecting files of the same type.
+  en: Try selecting files of the same type, or keep these files together in a ZIP.
+convert.pack_zip:
+  en: Compress selection to ZIP
 convert.no_actions:
   en: No actions for this selection
 convert.engine:
