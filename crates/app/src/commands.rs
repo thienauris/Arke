@@ -325,6 +325,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["ctrl-shift-a"],
         crate::explorer::AddToShelf
     ),
+    // `files`: what it opens writes new files.
+    command!(
+        files "convert_files",
+        EXPLORER,
+        ["ctrl-alt-c"],
+        crate::explorer::ConvertFiles
+    ),
     command!(
         "copy",
         EXPLORER,

@@ -27,6 +27,7 @@ use crate::settings::{SettingsStore, TabLayout};
 use crate::theme::{self, UiFont as _};
 
 mod arrange;
+mod converter_overlay;
 mod dialogs;
 mod drag_watch;
 mod edit_layout;
@@ -415,6 +416,7 @@ pub(crate) struct Workspace {
     pub(crate) palette: PaletteOverlay,
     /// The network sign-in dialog and the archive password dialog (`dialogs.rs` keeps them).
     dialogs: dialogs::Dialogs,
+    converter: converter_overlay::Overlay,
     /// The Workspaces panel and the saved workspace this window shows (`saved.rs` keeps it).
     saved: saved::Saved,
     /// The pages open in this window's tabs: Home, Settings, Recycle Bin, What's new
@@ -650,6 +652,7 @@ impl Workspace {
             opener_run: None,
             palette: PaletteOverlay::default(),
             dialogs: dialogs::Dialogs::default(),
+            converter: converter_overlay::Overlay::default(),
             saved: saved::Saved::new(),
             pages: pages::Pages::default(),
             startup: if start_default {
