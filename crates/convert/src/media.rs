@@ -182,18 +182,29 @@ impl Drop for Com {
     }
 }
 
+/// One Media Foundation session at a time in the process: starting and shutting it down
+/// from several threads at once crashed it (an access violation in parallel tests).
+static ONE_SESSION: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
 struct Session {
     _com: Com,
     api: Api,
+    // Last, so it is released after everything above is shut down.
+    _alone: parking_lot::MutexGuard<'static, ()>,
 }
 impl Session {
     fn start() -> windows::core::Result<Self> {
+        let alone = ONE_SESSION.lock();
         let api = Api::load()?;
         let com = Com::init()?;
         unsafe {
             (api.start)(MF_VERSION, MFSTARTUP_FULL).ok()?;
         }
-        Ok(Self { _com: com, api })
+        Ok(Self {
+            _com: com,
+            api,
+            _alone: alone,
+        })
     }
 }
 impl Drop for Session {
@@ -206,6 +217,11 @@ impl Drop for Session {
 
 /// Called on a worker when building the catalog, never in a render/layout phase.
 pub(crate) fn audio_capabilities() -> AudioCapabilities {
+    static CAPABILITIES: std::sync::OnceLock<AudioCapabilities> = std::sync::OnceLock::new();
+    *CAPABILITIES.get_or_init(probe_capabilities)
+}
+
+fn probe_capabilities() -> AudioCapabilities {
     let Ok(session) = Session::start() else {
         return AudioCapabilities::default();
     };
