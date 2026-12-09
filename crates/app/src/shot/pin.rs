@@ -107,10 +107,10 @@ fn render_image(img: &RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(bgra)]))
 }
 
-/// Opens a pin. `None` when the window cannot be made.
-pub(crate) fn open(img: RgbaImage, place: Place, cx: &mut App) -> Option<WindowHandle<PinView>> {
+/// Opens a pin; the error says why the window could not be made.
+pub(crate) fn open(img: RgbaImage, place: Place, cx: &mut App) -> Result<WindowHandle<PinView>, String> {
     if img.width() == 0 || img.height() == 0 {
-        return None;
+        return Err("empty image".into());
     }
     let probe = matches!(place, Place::Probe);
     let (origin, display_id, dpr) = match place {
@@ -160,8 +160,10 @@ pub(crate) fn open(img: RgbaImage, place: Place, cx: &mut App) -> Option<WindowH
         }
         view
     })
-    .inspect_err(|err| log::warn!("shot: cannot make the pin window: {err:#}"))
-    .ok()
+    .map_err(|err| {
+        log::warn!("shot: cannot make the pin window: {err:#}");
+        format!("{err:#}")
+    })
 }
 
 /// The pin's window size in logical pixels: the image at `scale`, at least 100 on a side,

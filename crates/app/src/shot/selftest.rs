@@ -37,6 +37,10 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             pin::open(picture(60, 40), Place::Probe, cx),
         );
         let opening = started.elapsed();
+        if let (Err(a), _) | (_, Err(a)) = &opened {
+            finish(cx, report.as_deref(), vec![format!("FAIL: a pin window could not be made: {a}")], false);
+            return;
+        }
         cx.spawn(async move |cx| {
             let mut lines = Vec::new();
             let mut ok = pin_part(cx, &mut lines, opened, opening).await;
@@ -92,13 +96,16 @@ fn check(lines: &mut Vec<String>, ok: &mut bool, what: &str, cond: bool, detail:
     }
 }
 
-type Opened = (Option<gpui::WindowHandle<pin::PinView>>, Option<gpui::WindowHandle<pin::PinView>>);
+type Opened = (Result<gpui::WindowHandle<pin::PinView>, String>, Result<gpui::WindowHandle<pin::PinView>, String>);
 
 async fn pin_part(cx: &mut AsyncApp, lines: &mut Vec<String>, opened: Opened, opening: Duration) -> bool {
     let mut ok = true;
-    let (Some(big), Some(small)) = opened else {
-        lines.push("FAIL: pin windows could not be made".into());
-        return false;
+    let (big, small) = match opened {
+        (Ok(big), Ok(small)) => (big, small),
+        (a, b) => {
+            lines.push(format!("FAIL: pin windows could not be made: {:?} / {:?}", a.err(), b.err()));
+            return false;
+        }
     };
     lines.push(format!("two pins opened in {opening:?}"));
     settle(cx).await;
