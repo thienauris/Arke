@@ -17,5 +17,6 @@
 //! see THIRD_PARTY_NOTICES.md).
 
 mod client;
+pub(crate) mod view;
 
 pub use client::{Client, Config, Error, GlobalStat, Job, Status, is_link};

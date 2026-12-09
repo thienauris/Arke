@@ -446,6 +446,8 @@ pub(crate) struct SessionTab {
 pub(crate) enum SessionPage {
     Settings,
     Recycle,
+    #[serde(rename = "hyperdownload")]
+    HyperDownload,
 }
 
 const fn half() -> f32 {

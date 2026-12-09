@@ -289,6 +289,11 @@ impl Sidebar {
                 .extend((0..pinned_rows.len() - row_at).map(|n| PlaceRow::Pinned(path.clone(), n)));
         }
         let mut out = Vec::new();
+        // HyperDownload sits under the pinned folders, above the Recycle Bin; it cannot be dragged.
+        if !list_hidden && !folded {
+            pinned_rows.push(self.render_hyperdownload_row());
+            pinned_keys.push(PlaceRow::HyperDownload);
+        }
         // The Recycle Bin is pinned by default and always sits last; it cannot be dragged. A
         // favorite or folder dragged over it goes in last in the list, just above it.
         if recycle_pinned && !list_hidden && !folded {
@@ -449,6 +454,75 @@ impl Sidebar {
         keys.iter()
             .map(|key| key.as_ref().and_then(|key| store.get(key)))
             .collect()
+    }
+
+    /// Pinned-list row for HyperDownload. Click opens it here (Ctrl: new tab; middle click: a new tab behind).
+    fn render_hyperdownload_row(&self) -> AnyElement {
+        let open = self.props.hyperdownload_open;
+        let row = div()
+            .id("open-hyperdownload")
+            .debug_selector(|| "open-hyperdownload".to_owned())
+            .a11y(gpui::Role::TreeItem, t!("hyperdownload.title"))
+            .aria_selected(open)
+            .h(theme::h_row_side())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .pl(theme::s_4())
+            .pr(theme::s_8())
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .relative()
+            .when(open, |d| d.bg(theme::selection()))
+            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
+            .child(div().size(theme::s_20()).flex_none())
+            .child(
+                svg()
+                    .path(Icon::KfDownload.path())
+                    .size(theme::icon())
+                    .flex_none()
+                    .text_color(theme::text_muted()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .pl(theme::s_4())
+                    .child(t!("hyperdownload.title").into_owned()),
+            )
+            .on_click(self.on_window(|this, e: &ClickEvent, window, cx| {
+                let kind = super::super::pages::PageKind::HyperDownload;
+                if !this.ctrl_clicked_page(kind, e.modifiers(), window, cx) {
+                    this.open_hyperdownload(false, window, cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                self.on_window(|this, e: &MouseDownEvent, window, cx| {
+                    let kind = super::super::pages::PageKind::HyperDownload;
+                    this.open_page_in_background(kind, e.modifiers.control, window, cx);
+                }),
+            );
+        self.nav_row(
+            row,
+            gpui::SharedString::from("hyperdownload"),
+            open,
+            || super::super::sidebar_keys::NavRow {
+                depth: 1,
+                expanded: None,
+                open: std::rc::Rc::new(|this, window, cx| {
+                    this.open_hyperdownload(false, window, cx);
+                }),
+                expand: None,
+                menu: None,
+                pin: None,
+                section: None,
+            },
+            self.workspace.clone(),
+        )
+        .into_any_element()
     }
 
     /// Pinned-list row for the Recycle Bin. Click opens it here (Ctrl: new tab; middle click: a new tab behind).
