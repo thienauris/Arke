@@ -14,7 +14,7 @@ use crate::components::Keycap;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::UiFont as _;
 
-actions!(launcher, [Up, Down]);
+actions!(launcher, [Up, Down, RunAlt]);
 
 const CONTEXT: &str = "Launcher";
 const WIDTH: f32 = 720.;
@@ -28,6 +28,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", Up, Some(CONTEXT)),
         KeyBinding::new("down", Down, Some(CONTEXT)),
+        KeyBinding::new("ctrl-enter", RunAlt, Some(CONTEXT)),
     ]);
 }
 
@@ -50,9 +51,7 @@ pub(super) struct LauncherView {
     scroll: ScrollHandle,
     /// Bumped per search; an answer from an older one is dropped.
     generation: u64,
-    height: f32,
-    /// The height the window has now.
-    applied: f32,
+    scrollbar: crate::scrollbar::ScrollbarDrag,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -63,7 +62,8 @@ pub(super) fn open(
 ) -> Option<gpui::WindowHandle<LauncherView>> {
     let area = cx.primary_display()?.bounds();
     let width = px(WIDTH);
-    let height = px(QUERY_H + 2.);
+    // Fixed, like Tinycast's: the window does not grow and shrink with the rows (Raycast).
+    let height = px(QUERY_H + 2. + 1. + RESULTS_H + FOOTER_H);
     let origin = point(
         area.origin.x + (area.size.width - width) / 2.,
         area.origin.y + area.size.height / 5.,
@@ -116,8 +116,7 @@ impl LauncherView {
             selected: 0,
             scroll: ScrollHandle::new(),
             generation: 0,
-            height: QUERY_H + 2.,
-            applied: QUERY_H + 2.,
+            scrollbar: crate::scrollbar::ScrollbarDrag::default(),
             _subscriptions: vec![typing, blur],
         };
         this.refresh(cx);
@@ -176,7 +175,6 @@ impl LauncherView {
         self.rows = rows;
         self.selected = self.first_item().unwrap_or(0);
         self.scroll.set_offset(point(px(0.), px(0.)));
-        self.fit();
         cx.notify();
     }
 
@@ -189,18 +187,6 @@ impl LauncherView {
             Row::Item(item) => Some(item),
             Row::Header(_) => None,
         }
-    }
-
-    /// The window is as tall as what shows (`layout` in `palette.go`).
-    fn fit(&mut self) {
-        let mut height = QUERY_H + 2.;
-        if !self.rows.is_empty() {
-            height += 1. + RESULTS_H;
-        }
-        if self.selected_item().is_some() {
-            height += FOOTER_H;
-        }
-        self.height = height;
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -228,13 +214,30 @@ impl LauncherView {
 
     /// Enter: runs the selected row through its provider.
     fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_with(false, window, cx);
+    }
+
+    /// Ctrl+Enter: the row's second action, when it has one.
+    fn run_alt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_with(true, window, cx);
+    }
+
+    fn run_with(&mut self, alt: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = self.selected_item().cloned() else {
             return;
         };
         let Some(provider) = self.providers.get(item.provider).cloned() else {
             return;
         };
-        match provider.run(&item, cx) {
+        if alt && item.alt_action.is_empty() {
+            return;
+        }
+        let outcome = if alt {
+            provider.run_alt(&item, cx)
+        } else {
+            provider.run(&item, cx)
+        };
+        match outcome {
             Outcome::Close => {
                 super::forget(cx);
                 window.remove_window();
@@ -326,12 +329,12 @@ impl LauncherView {
         }
     }
 
-    fn render_footer(&self, item: &Item) -> impl IntoElement {
-        let action = if item.action.is_empty() {
-            "Chạy"
-        } else {
-            &item.action
+    fn render_footer(&self, item: Option<&Item>) -> impl IntoElement {
+        let action = match item {
+            Some(item) if !item.action.is_empty() => item.action.clone(),
+            _ => "Chạy".to_owned(),
         };
+        let alt = item.map(|item| item.alt_action.clone()).unwrap_or_default();
         div()
             .h(px(FOOTER_H))
             .flex_none()
@@ -349,13 +352,26 @@ impl LauncherView {
                     .child("Arke"),
             )
             .child(div().flex_1())
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(action.to_owned()),
-            )
-            .child(Keycap::new("Enter"))
+            .when(item.is_some(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(action),
+                )
+                .child(Keycap::new("Enter"))
+                .when(!alt.is_empty(), |d| {
+                    d.child(div().w(px(1.)).h(px(16.)).mx(px(8.)).bg(argb(0x26FFFFFF)))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(argb(0xB3FFFFFF))
+                                .child(alt),
+                        )
+                        .child(Keycap::new("Ctrl"))
+                        .child(Keycap::new("Enter"))
+                })
+            })
     }
 }
 
@@ -379,24 +395,20 @@ impl Focusable for LauncherView {
 }
 
 impl Render for LauncherView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if (self.applied - self.height).abs() > f32::EPSILON {
-            self.applied = self.height;
-            window.resize(size(px(WIDTH), px(self.height)));
-        }
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<_> = self
             .rows
             .iter()
             .enumerate()
             .map(|(ix, row)| self.render_row(ix, row, cx))
             .collect();
-        let has_rows = !self.rows.is_empty();
-        let footer = self.selected_item().map(|item| self.render_footer(item));
+        let footer = self.render_footer(self.selected_item());
         div()
             .id("launcher")
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &RunAlt, window, cx| this.run_alt(window, cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -417,13 +429,16 @@ impl Render for LauncherView {
                     .text_size(px(20.))
                     .child(div().flex_1().min_w_0().child(self.input.clone())),
             )
-            .when(has_rows, |d| {
-                d.child(div().h(px(1.)).flex_none().bg(argb(0x1FFFFFFF)))
+            .child(div().h(px(1.)).flex_none().bg(argb(0x1FFFFFFF)))
+            .child(
+                div()
+                    .relative()
+                    .h(px(RESULTS_H))
+                    .flex_none()
                     .child(
                         div()
                             .id("launcher-results")
-                            .h(px(RESULTS_H))
-                            .flex_none()
+                            .size_full()
                             .px(px(8.))
                             .pt(px(4.))
                             .pb(px(8.))
@@ -431,8 +446,12 @@ impl Render for LauncherView {
                             .track_scroll(&self.scroll)
                             .children(rows),
                     )
-            })
-            .children(footer)
+                    .child(crate::scrollbar::scrollbar(
+                        self.scroll.clone(),
+                        std::rc::Rc::clone(&self.scrollbar),
+                    )),
+            )
+            .child(footer)
     }
 }
 

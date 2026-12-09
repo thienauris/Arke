@@ -14,13 +14,12 @@ mod view;
 use std::any::Any;
 use std::sync::Arc;
 
-use gpui::{App, Global, WindowHandle};
+use gpui::{App, Entity, Global, WindowHandle};
 
 use crate::global_hotkey::{Backend, SystemBackend};
-use crate::platform::hotkey::Chord;
-
-/// Tinycast's default key (`settings.go`: `Hotkey: "Alt+Space"`).
-const DEFAULT_KEY: &str = "alt-space";
+use crate::commands::canonical;
+use crate::platform::hotkey::{Chord, HotkeyError};
+use crate::settings::SettingsStore;
 
 /// How a row's icon is drawn.
 #[derive(Clone, Debug, Default)]
@@ -49,6 +48,8 @@ pub(crate) struct Item {
     pub(crate) group: String,
     /// Footer text for Enter ("Mở ứng dụng"); empty says "Chạy".
     pub(crate) action: String,
+    /// Footer text for Ctrl+Enter ("Chỉ copy"); empty: the row has no second action.
+    pub(crate) alt_action: String,
     /// Higher first, within the provider's rows.
     pub(crate) score: i32,
     /// Index of the provider that produced it (set by the launcher).
@@ -77,6 +78,32 @@ pub(crate) trait Provider: Send + Sync {
     fn search(&self, query: &str) -> Vec<Item>;
     /// Enter on one of this provider's rows.
     fn run(&self, item: &Item, cx: &mut App) -> Outcome;
+    /// Ctrl+Enter on a row that has an `alt_action`.
+    fn run_alt(&self, _item: &Item, _cx: &mut App) -> Outcome {
+        Outcome::Close
+    }
+}
+
+/// Key chips of a spelling like Tinycast's settings: `"Ctrl+Alt+Left"` -> `["Ctrl", "Alt", "←"]`.
+pub(crate) fn chips(spec: &str) -> Vec<String> {
+    spec.split('+')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(|k| match k.to_lowercase().as_str() {
+            "left" => "←".to_owned(),
+            "right" => "→".to_owned(),
+            "up" => "↑".to_owned(),
+            "down" => "↓".to_owned(),
+            "backspace" => "⌫".to_owned(),
+            "control" => "Ctrl".to_owned(),
+            lower => {
+                let mut c = lower.chars();
+                c.next().map_or_else(String::new, |f| {
+                    f.to_uppercase().chain(c).collect::<String>()
+                })
+            }
+        })
+        .collect()
 }
 
 /// Holds the providers and the window that is open.
@@ -84,29 +111,23 @@ struct Launcher {
     providers: Vec<Arc<dyn Provider>>,
     window: Option<WindowHandle<view::LauncherView>>,
     /// The global key; dropping it gives the key back.
-    _key: Option<Box<dyn Any>>,
+    key: Option<Box<dyn Any>>,
+    /// The key asked for now (stored spelling).
+    chord: Option<String>,
 }
 
 impl Global for Launcher {}
 
-/// Registers the key and the providers. Once per process, UI thread, in the resident Arke.
+/// Registers the providers and keeps the key in step with `launcher_hotkey`. Once per
+/// process, UI thread, in the resident Arke.
 pub(crate) fn init(cx: &mut App) {
     view::bind_keys(cx);
     let (tx, rx) = flume::bounded::<()>(4);
-    let key = Chord::parse(DEFAULT_KEY)
-        .ok_or(crate::platform::hotkey::HotkeyError::Unsupported)
-        .and_then(|chord| SystemBackend.register(&chord, tx));
-    let key = match key {
-        Ok(key) => Some(key),
-        Err(err) => {
-            log::warn!("launcher: {DEFAULT_KEY} not registered: {err}");
-            None
-        }
-    };
     cx.set_global(Launcher {
         providers: providers::all(),
         window: None,
-        _key: key,
+        key: None,
+        chord: None,
     });
     cx.spawn(async move |cx| {
         while rx.recv_async().await.is_ok() {
@@ -114,6 +135,30 @@ pub(crate) fn init(cx: &mut App) {
         }
     })
     .detach();
+    let store = SettingsStore::global(cx);
+    let sync = move |store: &Entity<SettingsStore>, cx: &mut App| {
+        let wanted = canonical(&store.read(cx).settings.launcher_hotkey);
+        if cx.global::<Launcher>().chord == wanted {
+            return;
+        }
+        // The old key goes first: the new one may differ in its modifiers only.
+        let launcher = cx.global_mut::<Launcher>();
+        launcher.key = None;
+        launcher.chord.clone_from(&wanted);
+        let Some(wanted) = wanted else {
+            return;
+        };
+        let result = Chord::parse(&wanted)
+            .filter(Chord::has_command_modifier)
+            .ok_or(HotkeyError::Unsupported)
+            .and_then(|chord| SystemBackend.register(&chord, tx.clone()));
+        match result {
+            Ok(key) => cx.global_mut::<Launcher>().key = Some(key),
+            Err(err) => log::warn!("launcher: {wanted} not registered: {err}"),
+        }
+    };
+    sync(&store, cx);
+    cx.observe(&store, move |store, cx| sync(&store, cx)).detach();
 }
 
 /// The key: closes the window when it is open, opens it otherwise.
