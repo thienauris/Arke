@@ -46,6 +46,8 @@ pub(crate) enum AudioTarget {
     M4a,
 }
 
+/// A System32 DLL, never unloaded: a worker thread of the reader or writer can outlive its
+/// last `Release`, and an unload under it crashes the process.
 struct Module(HMODULE);
 impl Module {
     fn load(name: &str) -> windows::core::Result<Self> {
@@ -63,14 +65,6 @@ impl Module {
         })?;
         debug_assert_eq!(std::mem::size_of::<T>(), std::mem::size_of_val(&address));
         Ok(unsafe { std::mem::transmute_copy(&address) })
-    }
-}
-impl Drop for Module {
-    fn drop(&mut self) {
-        // Never unloaded: these are System32 DLLs that other threads may still be running
-        // in (a worker thread of the reader or writer can outlive its last `Release`), and
-        // an unload under it crashes the process. `Module` keeps the name for the exports.
-        let _ = self.0;
     }
 }
 
