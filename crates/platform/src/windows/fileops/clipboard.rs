@@ -329,6 +329,25 @@ pub fn render_clipboard_on_quit() {
     lazy_clipboard::render_all_now();
 }
 
+/// Puts a picture on the clipboard in the two formats programs read: `PNG` (browsers, chat apps,
+/// keeps transparency) and `CF_DIB` (Paint, Office). `dib` is a `BITMAPINFOHEADER` followed by
+/// the pixels. Background thread.
+pub fn set_clipboard_image(png: &[u8], dib: &[u8]) -> Result<(), PlatformError> {
+    let mut png_mem = Global::new(png)?;
+    let mut dib_mem = Global::new(dib)?;
+    let window = MessageWindow::new()?;
+    let _clipboard = OpenedClipboard::open(Some(window.0))?;
+    // SAFETY: the clipboard is open on this thread.
+    unsafe { EmptyClipboard() }?;
+    // SAFETY: the clipboard is open on this thread; the system owns the memory on success.
+    unsafe { SetClipboardData(u32::from(CF_DIB.0), dib_mem.handle()) }?;
+    dib_mem.release();
+    // SAFETY: as above.
+    unsafe { SetClipboardData(png_format(), png_mem.handle()) }?;
+    png_mem.release();
+    Ok(())
+}
+
 /// Puts `text` on the clipboard.
 pub fn set_clipboard_text(text: &str) -> Result<(), PlatformError> {
     let units = wide(text);

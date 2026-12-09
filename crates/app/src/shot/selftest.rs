@@ -13,6 +13,7 @@ pub(crate) const ARG: &str = "--shot-selftest";
 const PARTS: &[&str] = &[
     "capture",
     "annot",
+    "buttons",
 ];
 
 pub(crate) fn is_arg(a: &str) -> bool {
@@ -31,6 +32,7 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
     match part {
         "capture" => super::st_capture::run(report),
         "annot" => super::annot::selftest::run(report),
+        "buttons" => super::st_buttons::run(args_from(report)),
         other => {
             eprintln!("unknown Shot selftest part: {other}");
             ExitCode::FAILURE
@@ -74,4 +76,8 @@ fn run_all(report: Option<String>) -> ExitCode {
     }
     let _ = std::fs::remove_dir_all(&dir);
     if all_ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+fn args_from(report: Option<String>) -> Vec<String> {
+    report.into_iter().collect()
 }
