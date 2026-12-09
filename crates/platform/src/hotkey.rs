@@ -85,6 +85,8 @@ pub fn virtual_key(key: &str) -> Option<u32> {
     }
     Some(match key {
         "space" => 0x20,
+        // The Print Screen key (VK_SNAPSHOT); Shot's default key.
+        "print" | "printscreen" => 0x2C,
         "enter" => 0x0D,
         "tab" => 0x09,
         "escape" => 0x1B,

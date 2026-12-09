@@ -208,6 +208,10 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).is_some_and(|a| shot::selftest::is_arg(a)) {
         return shot::selftest::run(&args[1..]);
     }
+    // `arke.exe gui -c`, `screen`, `full`, `config`: Shot's command line, as FlameSharp had it.
+    if args.get(1).is_some_and(|a| shot::cli::is_command(a)) {
+        return shot::cli::run(&args[1..]);
+    }
     // `arke.exe --api <json>`: asks the running Arke, prints its reply and exits (`api.rs`).
     // `--api -` reads the request from stdin: Windows PowerShell 5.1 drops the quotes inside an
     // argument it passes to a program, so piping the JSON is the way that works everywhere.
@@ -538,6 +542,8 @@ fn app_main(mut args: Args) {
             install_tray(cx, &services, &store);
             // The command palette key (ported from Tinycast); only the resident Arke owns it.
             launcher::init(cx, &services);
+            // Shot's keys (Print, Ctrl+Print); only the resident Arke owns them.
+            shot::init(cx);
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);

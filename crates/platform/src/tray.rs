@@ -12,4 +12,8 @@ pub enum TrayCommand {
     Quit,
     /// Show the update that was found (its notes and Download)
     Update,
+    /// Shot: capture a region
+    ShotRegion,
+    /// Shot: capture the window in front
+    ShotWindow,
 }

@@ -12,6 +12,13 @@
 #![allow(dead_code)]
 
 pub(crate) mod annot;
+
+
+pub(crate) mod cli;
+mod daemon;
+mod ini;
+mod provider;
+
 pub(crate) mod config;
 pub(crate) mod keys;
 mod st_config;
@@ -22,13 +29,22 @@ pub(crate) mod clip;
 pub(crate) mod export;
 pub(crate) mod filename;
 mod st_buttons;
+mod st_daemon;
 mod grab;
 pub(crate) mod overlay;
 pub(crate) mod sel;
 mod st_capture;
 pub(crate) mod selftest;
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+
+use gpui::App;
+
+pub(crate) use daemon::{
+    init, observe_status, reload_keys, snipping_warning, status, turn_off_snipping,
+};
+pub(crate) use provider::ShotProvider;
 
 
 /// Name shown to the user.
@@ -219,6 +235,107 @@ pub(crate) fn start_active_window(cx: &mut gpui::App) {
             }
         })
         .detach();
+}
+
+
+/// What a capture starts from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Pick a region with the mouse, then edit (`gui`).
+    #[default]
+    CliRegion,
+    /// The window in front is pre-selected (the Print key).
+    ActiveWindow,
+    /// One monitor, no editor (`screen`); `None` is the one under the cursor.
+    Screen(Option<usize>),
+    /// All monitors at once, no editor (`full`).
+    Full,
+}
+
+/// A region as the command line gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CliRegion {
+    /// `WxH+X+Y`
+    Rect { x: i32, y: i32, w: i32, h: i32 },
+    /// `all`
+    All,
+    /// `screenN`
+    Screen(usize),
+}
+
+/// What to do with the finished image; flags like Flameshot's tasks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "one flag per command line option")]
+pub(crate) struct Request {
+    pub(crate) mode: Mode,
+    /// Save (to `path`, or by the configured path/dialog).
+    pub(crate) save: bool,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) clipboard: bool,
+    /// Write the PNG to stdout (only meaningful when run from a command line).
+    pub(crate) raw: bool,
+    /// Print `WxH+X+Y` (same).
+    pub(crate) geometry: bool,
+    pub(crate) pin: bool,
+    pub(crate) accept_on_select: bool,
+    pub(crate) last_region: bool,
+    pub(crate) region: Option<CliRegion>,
+    /// Milliseconds to wait before capturing.
+    pub(crate) delay_ms: u64,
+}
+
+/// What the capture and settings parts register.
+#[derive(Clone, Copy)]
+pub(crate) struct Handlers {
+    /// Starts a capture; runs on the UI thread. Never block in it: grab and encode in the
+    /// background.
+    pub(crate) capture: fn(Request, &mut App),
+    /// Opens the Configuration window.
+    pub(crate) open_settings: fn(&mut App),
+}
+
+static HANDLERS: OnceLock<Handlers> = OnceLock::new();
+
+/// Registers the capture and settings parts (once, at startup).
+pub(crate) fn set_handlers(handlers: Handlers) {
+    let _ = HANDLERS.set(handlers);
+}
+
+/// CliRegion capture (`Ctrl+Print`, tray, palette).
+pub(crate) fn capture_region(cx: &mut App) {
+    start(Request::default(), cx);
+}
+
+/// Capture with the window in front selected (`Print`, tray, palette).
+pub(crate) fn capture_window(cx: &mut App) {
+    start(
+        Request {
+            mode: Mode::ActiveWindow,
+            ..Request::default()
+        },
+        cx,
+    );
+}
+
+/// Hands a request to the capture part.
+pub(crate) fn start(request: Request, cx: &mut App) {
+    match HANDLERS.get() {
+        Some(h) => (h.capture)(request, cx),
+        None => log::warn!("shot: no capture handler registered yet ({:?})", request.mode),
+    }
+}
+
+/// The command line a `shot` API call carries (`gui -c`, `screen -n 1`, `config`).
+pub(crate) fn run_args(cx: &mut App, args: &[String]) {
+    match cli::parse(args) {
+        Ok(cli::Command::Capture(request)) => start(request, cx),
+        Ok(cli::Command::Config(_)) => match HANDLERS.get() {
+            Some(h) => (h.open_settings)(cx),
+            None => log::warn!("shot: no settings handler registered yet"),
+        },
+        Ok(_) => {}
+        Err(err) => log::warn!("shot: bad command line {args:?}: {err}"),
+    }
 }
 
 #[cfg(test)]

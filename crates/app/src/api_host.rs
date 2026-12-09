@@ -72,6 +72,7 @@ fn apply_api(cx: &mut App, services: &Services, action: api::Action) {
             // No window open (only the notification area icon): one opens on it.
             open_target(cx, services, Target::Folder(path), &select, None);
         }
+        api::Action::Shot { args } => crate::shot::run_args(cx, &args),
         api::Action::Run { target, id } => {
             let Some(command) = commands::find(id) else {
                 return;
@@ -104,6 +105,12 @@ pub(crate) fn run_api_cli(json: &str) -> std::process::ExitCode {
     bench_index::console::attach();
     rust_i18n::set_locale(&platform::sys::ui_locale());
     api::print_reply(&api_cli_reply(json))
+}
+
+/// Passes a request to the resident Arke (starting one in the background if none runs), for the
+/// Shot command line. True when it was accepted.
+pub(crate) fn forward(json: &str) -> bool {
+    String::from_utf8_lossy(&api_cli_reply(json)).contains("\"ok\":true")
 }
 
 /// How long `arke.exe --api` waits for an Arke it started to answer.

@@ -28,6 +28,8 @@ fn labels(update: Option<&str>) -> super::windows::tray::Labels {
         open: t!("tray.open").into_owned(),
         takeover: t!("tray.takeover").into_owned(),
         quit: t!("tray.quit").into_owned(),
+        shot_region: "Shot: Chụp vùng".to_owned(),
+        shot_window: "Shot: Chụp cửa sổ".to_owned(),
         update: update.map(|version| t!("tray.update", version = version).into_owned()),
     }
 }
