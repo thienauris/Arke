@@ -146,3 +146,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Atlas (AGPL-3.0-or-later)
+
+The "Convert files" format wheel (`crates/ui/src/convert_wheel.rs` and `convert_wheel/`) is ported
+from [Atlas](https://github.com/neondeex/atlas-filemanager)
+(`crates/atlas-ui/src/ui/converter/{wheel,wheel_view,geometry}.rs`).
+
+Copyright (c) the Atlas contributors. Licensed under the GNU Affero General Public License v3.0 or
+later; here under version 3.0 (see `LICENSE`).

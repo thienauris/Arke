@@ -21,6 +21,7 @@
 pub mod a11y;
 pub mod assets;
 pub mod components;
+pub mod convert_wheel;
 pub mod keynav;
 pub mod motion;
 #[cfg(not(windows))]
