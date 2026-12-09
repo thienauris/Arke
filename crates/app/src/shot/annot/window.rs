@@ -9,6 +9,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use gpui::AppContext as _;
 use gpui::{AnyWindowHandle, App, Bounds, WindowHandle, WindowKind, WindowOptions, point, px, size};
 
 use super::doc::Doc;
