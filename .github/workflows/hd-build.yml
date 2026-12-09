@@ -40,17 +40,7 @@ jobs:
       - name: build
         run: cargo build --release -p arke-app --bin arke
       - name: test arke-convert
-        shell: bash
-        run: |
-          # One group at a time, so a crash names its group.
-          bad=0
-          for group in windows_tests:: format_tests::pdf format_tests::h264 format_tests::handmade tests:: actions:: books:: contacts:: subtitles::; do
-            echo "::group::$group"
-            cargo test --release -p arke-convert -- "$group" || { echo "FAILED GROUP $group"; bad=1; }
-            echo "::endgroup::"
-          done
-          cargo test --release -p arke-convert || bad=1
-          exit $bad
+        run: cargo test --release -p arke-convert
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arke-exe
