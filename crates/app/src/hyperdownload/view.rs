@@ -1,25 +1,39 @@
-//! The HyperDownload page: its heading with "Add link" and the button beside it. The
-//! "Downloading" and "Finished" lists are filled in under the heading.
+//! The HyperDownload page: its heading with "Add link" and the button beside it, then the
+//! "Downloading" and "Finished" lists.
 
-use gpui::{ClickEvent, Context, Entity, FocusHandle, Focusable, Window, div, prelude::*};
+use std::sync::Arc;
+
+use gpui::{
+    ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Window, div, prelude::*,
+};
 use rust_i18n::t;
 
 use crate::assets::Icon;
 use crate::components::{Button, ButtonSize, ButtonVariant, IconButton};
+use crate::hd_finished::FinishedSection;
 use crate::hyperdownload::active::HdActive;
+use crate::shell::Shell;
 use crate::theme::{self, UiFont as _};
+
+/// "Add link" was pressed: the workspace opens its dialog.
+pub(crate) struct AddLinkPressed;
+
+impl EventEmitter<AddLinkPressed> for HyperDownloadView {}
 
 pub(crate) struct HyperDownloadView {
     focus: FocusHandle,
     /// The "Downloading" list.
     active: Entity<HdActive>,
+    /// The "Finished" list.
+    finished: Entity<FinishedSection>,
 }
 
 impl HyperDownloadView {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(shell: Arc<dyn Shell>, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
             active: cx.new(HdActive::new),
+            finished: cx.new(|cx| FinishedSection::new(shell, cx)),
         }
     }
 }
@@ -31,7 +45,7 @@ impl Focusable for HyperDownloadView {
 }
 
 impl Render for HyperDownloadView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = div()
             .flex()
             .flex_none()
@@ -51,7 +65,7 @@ impl Render for HyperDownloadView {
                     .variant(ButtonVariant::Primary)
                     .size(ButtonSize::Regular)
                     .icon(Icon::Plus)
-                    .on_click(|_: &ClickEvent, _, _| {}),
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AddLinkPressed))),
             )
             .child(IconButton::new(
                 "hd-more",
@@ -72,10 +86,14 @@ impl Render for HyperDownloadView {
             .child(
                 div()
                     .id("hd-lists")
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .gap(theme::s_16())
                     .overflow_y_scroll()
-                    .child(self.active.clone()),
+                    .child(self.active.clone())
+                    .child(self.finished.clone()),
             )
     }
 }

@@ -54,6 +54,7 @@ use arke_ui::{
     theme,
 };
 
+mod add_link;
 mod api;
 mod api_host;
 mod app_windows;

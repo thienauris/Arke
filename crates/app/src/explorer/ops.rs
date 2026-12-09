@@ -1354,6 +1354,17 @@ impl Explorer {
             self.paste_recycled(items, dest, cx);
             return;
         }
+        // A link and no files: asks to download it into this folder.
+        if !self.services.shell.clipboard_has_files()
+            && !arke_core::remote::is_remote(&dest)
+            && let Some(link) = crate::add_link::clipboard_link(cx)
+        {
+            cx.emit(super::ExplorerEvent::AddLink {
+                link: Some(link),
+                dir: dest,
+            });
+            return;
+        }
         // No files, but a picture or text: it becomes a new file here (#675). Only format checks
         // decide it; a server's folder is left out (it can't be filled in).
         if !self.services.shell.clipboard_has_files()

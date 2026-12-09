@@ -135,6 +135,8 @@ pub(crate) enum MenuCommand {
     Cut,
     Copy,
     Paste,
+    /// A folder's empty space: download a link into it.
+    DownloadLink,
     Rename,
     Delete,
     /// Delete's key with Shift: no Recycle Bin, after asking (Shift+Delete).
@@ -285,6 +287,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::Cut | C::DropMove | C::MoveToPeer => Icon::Cut,
         C::Copy | C::CopyAddress | C::DropCopy | C::CopyToPeer | C::CopyText => Icon::Copy,
         C::Paste => Icon::Paste,
+        C::DownloadLink => Icon::KfGlyphDownload,
         C::Rename | C::EditAddress => Icon::Rename,
         C::Delete | C::DeleteForever | C::ClearHistory | C::DropRecycle | C::DropDelete => {
             Icon::Trash

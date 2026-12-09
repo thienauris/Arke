@@ -6,7 +6,7 @@ use rust_i18n::t;
 
 use super::Workspace;
 use crate::assets::Icon;
-use crate::hyperdownload::view::HyperDownloadView;
+use crate::hyperdownload::view::{AddLinkPressed, HyperDownloadView};
 use crate::theme;
 
 pub(super) struct HyperDownloadPage {
@@ -50,8 +50,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view = cx.new(HyperDownloadView::new);
+        let shell = std::sync::Arc::clone(&self.services.shell);
+        let view = cx.new(|cx| HyperDownloadView::new(shell, cx));
         let focus = view.focus_handle(cx);
+        // Lasts as long as the view does.
+        cx.subscribe_in(&view, window, |this, _, _: &AddLinkPressed, window, cx| {
+            this.open_add_link(None, None, false, window, cx);
+        })
+        .detach();
         self.pages.hyperdownload = Some(HyperDownloadPage {
             view,
             owner: self.owner_here(new_tab, cx),

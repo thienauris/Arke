@@ -570,6 +570,15 @@ impl Explorer {
                 // Icon size, grouping and the other view switches are in the view options flyout.
                 self.view_submenu(),
             ];
+            // Under Paste.
+            entries.insert(
+                2,
+                item(
+                    t!("add_link.menu").into_owned(),
+                    None,
+                    C::DownloadLink,
+                ),
+            );
             // Search results keep their own order (relevance, or their headers).
             if !self.search.mode {
                 entries.push(self.sort_submenu());
@@ -1122,6 +1131,7 @@ const fn local_only(command: &MenuCommand) -> bool {
     matches!(
         command,
         C::OpenTerminal
+            | C::DownloadLink
             | C::Compress
             | C::ExtractToFolder
             | C::ExtractHere
