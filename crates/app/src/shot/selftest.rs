@@ -17,7 +17,8 @@ use gpui::App;
 use gpui_platform::application;
 
 use super::{Handlers, Mode, Request, cli, keys};
-use crate::platform::hotkey::{Chord, virtual_key};
+use crate::platform::hotkey::Chord;
+use arke_platform::hotkey::virtual_key;
 
 pub(crate) const ARG: &str = "--shot-selftest";
 
