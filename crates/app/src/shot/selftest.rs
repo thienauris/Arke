@@ -28,7 +28,8 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
     crate::platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
     let report = report.map(std::path::PathBuf::from);
-    application().with_assets(Assets).run(move |cx: &mut App| {
+    application().with_assets(Assets).with_quit_mode(gpui::QuitMode::Explicit).run(move |cx: &mut App| {
+        log::info!("shot selftest: running");
         // The windows are made here, before the first await: an app with no window at all
         // would quit before the checks start.
         let started = Instant::now();
@@ -37,11 +38,13 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             pin::open(picture(60, 40), Place::Probe, cx),
         );
         let opening = started.elapsed();
+        log::info!("shot selftest: windows made in {opening:?}: {}", if opened.0.is_ok() && opened.1.is_ok() { "ok" } else { "FAILED" });
         if let (Err(a), _) | (_, Err(a)) = &opened {
             finish(cx, report.as_deref(), vec![format!("FAIL: a pin window could not be made: {a}")], false);
             return;
         }
         cx.spawn(async move |cx| {
+            log::info!("shot selftest: checks start");
             let mut lines = Vec::new();
             let mut ok = pin_part(cx, &mut lines, opened, opening).await;
             crate::crashlog::flush(Duration::from_millis(500));
