@@ -38,7 +38,21 @@ jobs:
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       # No --locked: a branch may add a dependency without having run cargo to update Cargo.lock.
       - name: build
-        run: cargo build --release -p arke-app --bin arke
+        shell: bash
+        # Errors also become annotations, which can be read without signing in (and without the API quota).
+        run: |
+          set -o pipefail
+          cargo build --release -p arke-app --bin arke --message-format=short 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^[^ ]+:[0-9]+:[0-9]+: error' build.log | head -40 | while IFS= read -r l; do
+              f="${l%%:*}"; rest="${l#*:}"; ln="${rest%%:*}"
+              echo "::error file=$f,line=$ln::${l//$'
+'/ }"
+            done
+            grep -E '^error' build.log | head -10 | while IFS= read -r l; do echo "::error::$l"; done
+            exit "$rc"
+          fi
       - name: test launcher
         run: 'cargo test --release -p arke-app --lib launcher:: -- --test-threads=1'
       - name: test arke-convert
