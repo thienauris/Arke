@@ -9,6 +9,7 @@
 //! `run` runs on the UI thread.
 
 mod providers;
+mod tools;
 mod view;
 
 use std::any::Any;
@@ -166,6 +167,7 @@ pub(crate) fn toggle(cx: &mut App) {
     if close(cx) {
         return;
     }
+    tools::remember_foreground(); // before the window takes the focus: pastes go back there
     let providers = cx.global::<Launcher>().providers.clone();
     let window = view::open(providers, cx);
     cx.global_mut::<Launcher>().window = window;

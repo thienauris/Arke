@@ -26,6 +26,7 @@ arke-platform.workspace = true
 workspace = true
 features = [
     "Win32_Foundation",
+    "Win32_System_SystemInformation",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ]

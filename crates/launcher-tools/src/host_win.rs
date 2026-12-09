@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY,
@@ -15,6 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
 
 use crate::item::Action;
+use crate::snippets::LocalTime;
 
 const VK_CONTROL: u16 = 0x11;
 const VK_V: u16 = 0x56;
@@ -52,6 +54,19 @@ pub fn set_clipboard(text: &str) {
 pub fn open_target(target: &str) {
     if let Err(err) = Command::new("explorer.exe").arg(target).spawn() {
         log::warn!("launcher: cannot open {target}: {err}");
+    }
+}
+
+/// The local wall clock, for snippet placeholders.
+pub fn local_time() -> LocalTime {
+    // SAFETY: no arguments; returns the current local time by value.
+    let t = unsafe { GetLocalTime() };
+    LocalTime {
+        year: i32::from(t.wYear),
+        month: u32::from(t.wMonth),
+        day: u32::from(t.wDay),
+        hour: u32::from(t.wHour),
+        minute: u32::from(t.wMinute),
     }
 }
 
