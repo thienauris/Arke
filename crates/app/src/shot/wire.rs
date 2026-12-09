@@ -174,7 +174,7 @@ fn finish(job: Job, cx: &mut App) {
     }
     if pin_it {
         let place = pin::Place::Over { x: at.0, y: at.1 };
-        if pin::open((*image).clone(), place, cx).is_none() {
+        if pin::open((*image).clone(), place, cx).is_err() {
             log::warn!("shot: the pin window could not be made");
         }
     }

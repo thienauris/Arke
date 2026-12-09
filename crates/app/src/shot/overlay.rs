@@ -584,7 +584,7 @@ impl Overlay {
                 }
                 Finish::Pin => {
                     let place = super::pin::Place::Over { x: region.x, y: region.y };
-                    let pinned = cx.update(|cx| super::pin::open((*image).clone(), place, cx).is_some());
+                    let pinned = cx.update(|cx| super::pin::open((*image).clone(), place, cx).is_ok());
                     if !pinned {
                         log::warn!("shot: the pin window could not be made");
                     }
