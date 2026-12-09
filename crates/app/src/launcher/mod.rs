@@ -115,6 +115,8 @@ struct Launcher {
     key: Option<Box<dyn Any>>,
     /// The key asked for now (stored spelling).
     chord: Option<String>,
+    /// The user was told the key failed (once per key, until it works).
+    warned: bool,
 }
 
 impl Global for Launcher {}
@@ -131,6 +133,7 @@ pub(crate) fn init(cx: &mut App) {
         window: None,
         key: None,
         chord: None,
+        warned: false,
     });
     cx.spawn(async move |cx| {
         while rx.recv_async().await.is_ok() {
@@ -139,29 +142,101 @@ pub(crate) fn init(cx: &mut App) {
     })
     .detach();
     let store = SettingsStore::global(cx);
-    let sync = move |store: &Entity<SettingsStore>, cx: &mut App| {
-        let wanted = canonical(&store.read(cx).settings.launcher_hotkey);
-        if cx.global::<Launcher>().chord == wanted {
-            return;
+    sync(&store, &tx, false, cx);
+    {
+        let (store, tx) = (store.clone(), tx.clone());
+        cx.observe(&store, move |store, cx| sync(&store, &tx, false, cx))
+            .detach();
+    }
+    // A key another program holds (Tinycast also uses Alt+Space) is tried again, so it is
+    // taken as soon as that program lets go.
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(RETRY).await;
+            cx.update(|cx| sync(&store, &tx, true, cx));
         }
-        // The old key goes first: the new one may differ in its modifiers only.
-        let launcher = cx.global_mut::<Launcher>();
-        launcher.key = None;
-        launcher.chord.clone_from(&wanted);
-        let Some(wanted) = wanted else {
-            return;
-        };
-        let result = Chord::parse(&wanted)
-            .filter(Chord::has_command_modifier)
-            .ok_or(HotkeyError::Unsupported)
-            .and_then(|chord| SystemBackend.register(&chord, tx.clone()));
-        match result {
-            Ok(key) => cx.global_mut::<Launcher>().key = Some(key),
-            Err(err) => log::warn!("launcher: {wanted} not registered: {err}"),
-        }
+    })
+    .detach();
+}
+
+/// How often a key that could not be registered is tried again.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Registers, replaces or gives back the key to match the setting. `retry`: try again a key
+/// that failed before.
+fn sync(store: &Entity<SettingsStore>, tx: &flume::Sender<()>, retry: bool, cx: &mut App) {
+    let wanted = canonical(&store.read(cx).settings.launcher_hotkey);
+    let launcher = cx.global_mut::<Launcher>();
+    if launcher.chord == wanted && (launcher.key.is_some() || !retry) {
+        return;
+    }
+    // The old key goes first: the new one may differ in its modifiers only.
+    launcher.key = None;
+    if launcher.chord != wanted {
+        launcher.warned = false;
+    }
+    launcher.chord.clone_from(&wanted);
+    let Some(wanted) = wanted else {
+        return;
     };
-    sync(&store, cx);
-    cx.observe(&store, move |store, cx| sync(&store, cx)).detach();
+    let result = Chord::parse(&wanted)
+        .filter(Chord::has_command_modifier)
+        .ok_or(HotkeyError::Unsupported)
+        .and_then(|chord| SystemBackend.register(&chord, tx.clone()));
+    let launcher = cx.global_mut::<Launcher>();
+    match result {
+        Ok(key) => {
+            launcher.key = Some(key);
+            launcher.warned = false;
+            log::info!("launcher: {wanted} registered");
+        }
+        Err(err) => {
+            log::warn!("launcher: {wanted} not registered: {err}");
+            // Said once, not at every retry.
+            if !std::mem::replace(&mut launcher.warned, true) {
+                notice(&wanted, &err);
+            }
+        }
+    }
+}
+
+/// Tells the user, in words, why the key does not work.
+fn notice(chord: &str, err: &HotkeyError) {
+    let shown = chips(&chord.replace('-', "+")).join("+");
+    let text = if matches!(err, HotkeyError::Taken) {
+        format!(
+            "{shown} đang bị ứng dụng khác dùng (có thể là Tinycast). Tắt ứng dụng đó hoặc đổi phím.
+
+Arke thử lại mỗi 30 giây."
+        )
+    } else {
+        format!("Không đăng ký được phím {shown} cho bảng lệnh. Đổi phím trong Settings > Launcher.")
+    };
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
+        };
+        use windows::core::PCWSTR;
+        // On its own thread: the box waits for a click and must not hold up the UI.
+        let _ = std::thread::Builder::new()
+            .name("launcher-notice".into())
+            .spawn(move || {
+                let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+                let title: Vec<u16> = "Arke".encode_utf16().chain(Some(0)).collect();
+                // SAFETY: both buffers end in NUL and outlive the call.
+                unsafe {
+                    MessageBoxW(
+                        None,
+                        PCWSTR(text.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
+                    );
+                }
+            });
+    }
+    #[cfg(not(windows))]
+    log::warn!("{text}");
 }
 
 /// The key: closes the window when it is open, opens it otherwise.
