@@ -115,6 +115,10 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
         cx.spawn(async move |cx| {
             let mut lines = lines;
             let mut ok = true;
+            let all = cx.background_executor().spawn(async { overlay::grab_all().len() }).await;
+            let want = super::monitors().len();
+            lines.push(format!("overlay: grab_all {all} of {want} monitors: {}", if all == want { "ok" } else { "FAIL" }));
+            ok &= all == want;
             let t = Instant::now();
             let shot = cx.background_executor().spawn(async { overlay::grab_monitor() }).await;
             let Some(shot) = shot else {

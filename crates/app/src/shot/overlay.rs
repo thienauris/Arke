@@ -26,6 +26,8 @@ pub(crate) enum Mode {
     Foreground,
     /// The self-test: a sliver at the screen's corner, no focus taken.
     Probe,
+    /// Another monitor's overlay while the cursor's has the focus: covers it, takes nothing.
+    Secondary,
 }
 
 const HANDLE: f32 = BUTTON_HANDLE;
@@ -87,16 +89,50 @@ pub(crate) fn grab_monitor() -> Option<Shot> {
     Some(Shot { image: Arc::new(image), texture, monitor, monitors, source: Source::Region })
 }
 
-/// Ctrl+Print: grabs in the background, then opens the overlay.
+/// Grabs every monitor (the one under the cursor first) with its texture. Off the UI thread.
+pub(crate) fn grab_all() -> Vec<Shot> {
+    let monitors = super::monitors();
+    let cursor = super::monitor_at_cursor();
+    let mut out: Vec<Shot> = monitors
+        .iter()
+        .filter_map(|m| {
+            let image = super::grab_region(m.bounds)?;
+            let mut bgra = image.as_raw().clone();
+            for p in bgra.as_chunks_mut::<4>().0 {
+                p.swap(0, 2);
+            }
+            let buffer = image::RgbaImage::from_raw(image.width(), image.height(), bgra)?;
+            let texture = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+            Some(Shot { image: Arc::new(image), texture, monitor: m.clone(), monitors: monitors.clone(), source: Source::Region })
+        })
+        .collect();
+    if let Some(c) = cursor {
+        out.sort_by_key(|s| s.monitor.bounds != c.bounds);
+    }
+    out
+}
+
+/// Windows of one capture: closing one closes them all.
+pub(crate) type Group = Arc<std::sync::Mutex<Vec<gpui::AnyWindowHandle>>>;
+
+/// Ctrl+Print: grabs every monitor in the background, then covers each with an overlay.
 pub(crate) fn start(cx: &mut App) {
     cx.spawn(async move |cx| {
-        let shot = cx.background_executor().spawn(async { grab_monitor() }).await;
-        let Some(shot) = shot else {
+        let shots = cx.background_executor().spawn(async { grab_all() }).await;
+        if shots.is_empty() {
             log::warn!("shot: the screen could not be grabbed");
             return;
-        };
+        }
         cx.update(|cx| {
-            let _ = open(shot, Mode::Foreground, cx);
+            let group = Group::default();
+            for (i, shot) in shots.into_iter().enumerate() {
+                let mode = if i == 0 { Mode::Foreground } else { Mode::Secondary };
+                if let Some(handle) = open_in(shot, mode, Some(group.clone()), cx) {
+                    if let Ok(mut g) = group.lock() {
+                        g.push(handle.into());
+                    }
+                }
+            }
         });
     })
     .detach();
@@ -104,6 +140,10 @@ pub(crate) fn start(cx: &mut App) {
 
 /// Makes the overlay window for `shot` and puts it up.
 pub(crate) fn open(shot: Shot, mode: Mode, cx: &mut App) -> Option<gpui::WindowHandle<Overlay>> {
+    open_in(shot, mode, None, cx)
+}
+
+fn open_in(shot: Shot, mode: Mode, group: Option<Group>, cx: &mut App) -> Option<gpui::WindowHandle<Overlay>> {
     let scale = shot.monitor.scale();
     let b = shot.monitor.bounds;
     let (lw, lh) = (b.w as f32 / scale, b.h as f32 / scale);
@@ -122,7 +162,7 @@ pub(crate) fn open(shot: Shot, mode: Mode, cx: &mut App) -> Option<gpui::WindowH
         ..Default::default()
     };
     let handle = cx
-        .open_window(options, move |_, cx| cx.new(|cx| Overlay::new(shot, mode, cx)))
+        .open_window(options, move |_, cx| cx.new(|cx| Overlay::new(shot, mode, group, cx)))
         .inspect_err(|err| log::warn!("shot: cannot make the overlay window: {err:#}"))
         .ok()?;
     let _ = handle.update(cx, |view, window, cx| view.present(lw, lh, window, cx));
@@ -140,6 +180,7 @@ pub(crate) struct Overlay {
     shot: Shot,
     mode: Mode,
     focus: FocusHandle,
+    group: Option<Group>,
     sel: Rect,
     has_sel: bool,
     drag: Drag,
@@ -159,11 +200,12 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
-    fn new(shot: Shot, mode: Mode, cx: &mut Context<Self>) -> Self {
+    fn new(shot: Shot, mode: Mode, group: Option<Group>, cx: &mut Context<Self>) -> Self {
         Self {
             shot,
             mode,
             focus: cx.focus_handle(),
+            group,
             sel: Rect::default(),
             has_sel: false,
             drag: Drag::None,
@@ -188,7 +230,7 @@ impl Overlay {
         if let Some(target) = place::target(window) {
             target.show(cx, self.shot.monitor.bounds, self.mode);
         }
-        if self.mode == Mode::Foreground {
+        if self.mode != Mode::Probe {
             window.focus(&self.focus, cx);
         }
         cx.notify();
@@ -312,7 +354,7 @@ impl Overlay {
         // Shift resizes, plain moves, one pixel (ten with Ctrl).
         let step = if m.control { 10.0 } else { 1.0 };
         match e.keystroke.key.as_str() {
-            "escape" => self.close(window),
+            "escape" => self.close(window, cx),
             "enter" => self.accept(window, cx),
             "a" if m.control => self.select_all(),
             "left" if m.shift => self.nudge(0.0, 0.0, -step, 0.0),
@@ -330,9 +372,18 @@ impl Overlay {
 
     // ------------------------------------------------------------- ending
 
-    pub(crate) fn close(&mut self, window: &mut Window) {
+    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.done = true;
         window.remove_window();
+        // The other monitors' overlays go too, once GPUI has released this window.
+        if let Some(group) = self.group.take() {
+            cx.defer(move |cx| {
+                let handles = group.lock().map(|g| g.clone()).unwrap_or_default();
+                for h in handles {
+                    let _ = h.update(cx, |_, window, _| window.remove_window());
+                }
+            });
+        }
     }
 
     /// Keeps the selection (or the whole monitor): crops in the background and hands the
@@ -346,7 +397,7 @@ impl Overlay {
         let monitors = self.shot.monitors.clone();
         let origin = self.shot.monitor.bounds;
         let source = self.shot.source;
-        self.close(window);
+        self.close(window, cx);
         cx.background_executor()
             .spawn(async move {
                 let cropped = image::imageops::crop_imm(&*image, local.x as u32, local.y as u32, local.w as u32, local.h as u32)
@@ -448,6 +499,7 @@ impl Render for Overlay {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
                     let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
                     if e.click_count >= 2 && this.has_sel && this.sel.contains(x, y) {
                         this.accept(window, cx);
@@ -581,6 +633,10 @@ mod place {
             let hwnd = HWND(hwnd as *mut _);
             // SAFETY: plain Win32 calls on Arke's own window.
             unsafe {
+                if mode == Mode::Secondary {
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), monitor.x, monitor.y, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE);
+                    return;
+                }
                 if mode == Mode::Probe {
                     // Nearly all of it off the monitor's corner: a window wholly off screen is
                     // treated as hidden and never drawn, a sliver is enough.
