@@ -22,6 +22,9 @@ pulldown-cmark = { workspace = true, features = ["html"] }
 resvg = "0.46"
 roxmltree = "0.20"
 sha2.workspace = true
+# vCard rows (contacts.rs) and subtitle tags (subtitles.rs)
+regex = "1"
+serde.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 tempfile.workspace = true
