@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/core",
+    "crates/convert",
     "crates/formats",
     "crates/app",
     "crates/indexd",
@@ -25,6 +26,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
+arke-convert = { path = "crates/convert" }
 arke-core = { path = "crates/core" }
 arke-formats = { path = "crates/formats" }
 arke-indexd = { path = "crates/indexd" }
