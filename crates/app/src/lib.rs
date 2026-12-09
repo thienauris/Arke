@@ -124,7 +124,6 @@ mod shelf;
 mod shell;
 #[cfg(windows)]
 mod shell_host;
-mod shot;
 mod spring;
 #[cfg(windows)]
 mod thumb_host;
