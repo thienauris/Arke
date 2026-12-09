@@ -1,0 +1,30 @@
+[package]
+name = "arke-convert"
+description = "Convert files: catalog, native converters and external engines (ported from Atlas)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bzip2 = "0.6"
+calamine = "0.39"
+flate2.workspace = true
+flume.workspace = true
+image.workspace = true
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
+parking_lot.workspace = true
+pulldown-cmark = { workspace = true, features = ["html"] }
+roxmltree = "0.20"
+serde_json.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+toml = "1"
+url = "2"
+walkdir = "2"
+zip.workspace = true
+
+[lints]
+workspace = true

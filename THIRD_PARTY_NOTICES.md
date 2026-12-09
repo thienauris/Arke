@@ -16,6 +16,16 @@ Arke depends on GPUI as a library. `crates/ui/src/text_input.rs` is adapted from
 the changes. Full license text: in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) (under
 gpui-pre) and at <https://www.apache.org/licenses/LICENSE-2.0>
 
+## Atlas File Manager (ported code)
+
+- License: GNU Affero General Public License v3.0 (the same as Arke)
+- Copyright © the Atlas File Manager authors
+- Source: <https://github.com/neondeex/atlas-filemanager> (commit af38de5)
+
+`crates/convert` (the "Convert files" feature: format catalog, native converters, external engine
+runner, same-format actions and their tests) is ported from `crates/atlas-core/src/convert/`.
+Each file's header notes the source and the changes.
+
 ## nucleo (0.5) / nucleo-matcher
 
 - License: Mozilla Public License 2.0
