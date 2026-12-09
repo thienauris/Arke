@@ -641,7 +641,7 @@ impl AnnotView {
                 .flex()
                 .gap_2()
                 .items_center()
-                .child(div().flex_grow().child("Active tool size: "))
+                .child(div().flex_grow(1.0).child("Active tool size: "))
                 .child(down)
                 .child(div().w(px(40.0)).flex().justify_center().child(doc.size.to_string()))
                 .child(up),
@@ -674,7 +674,7 @@ impl AnnotView {
                     .gap_2()
                     .items_center()
                     .child("Active Color: ")
-                    .child(div().h(px(18.0)).flex_grow().rounded_sm().bg(hsla(doc.color, 1.0)))
+                    .child(div().h(px(18.0)).flex_grow(1.0).rounded_sm().bg(hsla(doc.color, 1.0)))
                     .child(color_hex(doc.color)),
             )
             .child(swatches);
