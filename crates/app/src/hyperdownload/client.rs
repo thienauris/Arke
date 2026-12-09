@@ -66,6 +66,17 @@ impl Config {
             downloads,
         })
     }
+
+    /// With the user's own program and download folder; an empty text keeps what was found.
+    pub fn with_overrides(mut self, exe: &str, downloads: &str) -> Self {
+        if !exe.trim().is_empty() {
+            self.exe = PathBuf::from(exe.trim());
+        }
+        if !downloads.trim().is_empty() {
+            self.downloads = PathBuf::from(downloads.trim());
+        }
+        self
+    }
 }
 
 /// Why a call failed.
@@ -149,7 +160,11 @@ pub struct Job {
 
 impl Job {
     fn parse(v: &Value) -> Self {
-        let text = |pointer: &str| v.pointer(pointer).and_then(Value::as_str).unwrap_or_default();
+        let text = |pointer: &str| {
+            v.pointer(pointer)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        };
         // aria2 sends numbers as strings.
         let number = |pointer: &str| text(pointer).parse().unwrap_or(0);
         let gid = text("/gid").to_owned();
@@ -285,10 +300,7 @@ impl Client {
 
     /// Adds a link, to be saved into `dir`, and gives the new download's gid.
     pub fn add_uri(&self, url: &str, dir: &Path) -> Result<String, Error> {
-        let params = vec![
-            json!([url.trim()]),
-            json!({ "dir": dir.to_string_lossy() }),
-        ];
+        let params = vec![json!([url.trim()]), json!({ "dir": dir.to_string_lossy() })];
         match self.call("aria2.addUri", params)? {
             Value::String(gid) => Ok(gid),
             other => Err(Error::Answer(other.to_string())),
