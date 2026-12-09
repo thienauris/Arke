@@ -7,6 +7,7 @@
 //! `raster` from the same objects. Pixelate and invert read the screenshot, so their pictures
 //! are made by `raster` for the area they cover and cached (`effects`) between frames.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -52,7 +53,20 @@ pub(crate) struct AnnotView {
     focus: FocusHandle,
     pub(crate) panel: bool,
     key_size: i32,
+    /// The right-click color wheel, while the button is down.
+    wheel: Option<Wheel>,
+    /// Colors on the wheel (`userColors` of flameshot.ini; "picker" opens the side panel).
+    pub(crate) palette: Vec<String>,
+    renders: usize,
+    painted: Arc<AtomicUsize>,
+    viewport: (f32, f32),
     effects: Vec<(EffectKey, Arc<RenderImage>)>,
+}
+
+#[derive(Clone, Copy)]
+struct Wheel {
+    at: Pt,
+    idx: usize,
 }
 
 #[derive(Clone, PartialEq)]
@@ -110,6 +124,11 @@ impl AnnotView {
             focus: cx.focus_handle(),
             panel: false,
             key_size: 0,
+            wheel: None,
+            palette: tool::SMALL_PALETTE.iter().map(|c| c.to_string()).collect(),
+            renders: 0,
+            painted: Arc::new(AtomicUsize::new(0)),
+            viewport: (0.0, 0.0),
             effects: Vec::new(),
         }
     }
@@ -213,7 +232,8 @@ impl AnnotView {
         self.mouse = p;
         if e.button == MouseButton::Right {
             self.doc.commit_text();
-            self.panel = !self.panel;
+            let cur = self.palette.iter().position(|c| parse_color(c) == Some(self.doc.color)).unwrap_or(0);
+            self.wheel = Some(Wheel { at: p, idx: cur });
             cx.notify();
             return;
         }
@@ -230,13 +250,24 @@ impl AnnotView {
     fn mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         let p = pt(f32::from(e.position.x), f32::from(e.position.y));
         self.mouse = p;
+        if let Some(w) = self.wheel.as_mut() {
+            w.idx = wheel_index(w.at, p, self.palette.len(), w.idx);
+            cx.notify();
+            return;
+        }
         if e.pressed_button == Some(MouseButton::Left) {
             self.doc.pointer_move(p, e.modifiers.control);
         }
         cx.notify();
     }
 
-    fn mouse_up(&mut self, _e: &MouseUpEvent, cx: &mut Context<Self>) {
+    fn mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
+        if e.button == MouseButton::Right {
+            if let Some(w) = self.wheel.take() {
+                self.choose_wheel(w.idx, cx);
+            }
+            return;
+        }
         self.doc.pointer_up();
         cx.notify();
     }
@@ -248,6 +279,58 @@ impl AnnotView {
             cx.emit(AnnotEvent::PrefsChanged);
             cx.notify();
         }
+    }
+
+    /// Applies slot `idx` of the color wheel: a color, or the panel for "picker".
+    fn choose_wheel(&mut self, idx: usize, cx: &mut Context<Self>) {
+        match self.palette.get(idx).map(String::as_str) {
+            Some("picker") => self.panel = true,
+            Some(c) => {
+                if let Some(rgb) = parse_color(c) {
+                    self.doc.set_color(rgb);
+                    cx.emit(AnnotEvent::PrefsChanged);
+                }
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    // ------------------------------------------------- hooks for the self-test
+
+    /// Draws with `tool` from `a` to `b` the way the pointer would.
+    pub(crate) fn sim_draw(&mut self, tool_: Tool, a: Pt, b: Pt, cx: &mut Context<Self>) {
+        if self.doc.tool != tool_ {
+            self.doc.press(tool_);
+        }
+        self.doc.pointer_down(a);
+        self.doc.pointer_move(pt((a.x + b.x) / 2.0, (a.y + b.y) / 2.0), false);
+        self.doc.pointer_move(b, false);
+        self.doc.pointer_up();
+        cx.notify();
+    }
+
+    /// A toolbar button (what its click or shortcut does).
+    pub(crate) fn sim_press(&mut self, t: Tool, cx: &mut Context<Self>) {
+        self.press_tool(t, cx);
+    }
+
+    /// Opens the wheel at `at` and moves to slot `idx` (what a right press and a move do).
+    pub(crate) fn sim_wheel(&mut self, at: Pt, idx: usize, cx: &mut Context<Self>) {
+        self.wheel = Some(Wheel { at, idx });
+        cx.notify();
+    }
+
+    /// Releases the right button.
+    pub(crate) fn sim_wheel_release(&mut self, cx: &mut Context<Self>) {
+        if let Some(w) = self.wheel.take() {
+            self.choose_wheel(w.idx, cx);
+        }
+    }
+
+    /// (viewport w, h in DIPs, renders, objects, times the canvas was painted).
+    pub(crate) fn diagnostics(&self) -> (f32, f32, usize, usize, usize) {
+        (self.viewport.0, self.viewport.1, self.renders, self.doc.objs.len(), self.painted.load(Ordering::Relaxed))
     }
 
     // ----------------------------------------------------------- measuring
@@ -342,6 +425,8 @@ struct Scene {
     reverse_arrow: bool,
     counter_outline: bool,
     preview: Option<(Tool, Pt, Rgb, i32)>,
+    wheel: Option<(Pt, Vec<Option<Rgb>>, usize)>,
+    painted: Arc<AtomicUsize>,
 }
 
 fn poly(pts: &[Pt], origin: Point<Pixels>) -> Vec<Point<Pixels>> {
@@ -508,6 +593,7 @@ fn paint_object(window: &mut Window, cx: &mut App, o: &Object, origin: Point<Pix
 }
 
 fn paint_scene(bounds: Bounds<Pixels>, scene: &Scene, window: &mut Window, cx: &mut App) {
+    scene.painted.fetch_add(1, Ordering::Relaxed);
     let origin = bounds.origin;
     let full = Bounds::new(origin, size(px(scene.width), px(scene.height)));
     let _ = window.paint_image(full, full, Corners::default(), scene.bg.clone(), 0, false);
@@ -529,6 +615,9 @@ fn paint_scene(bounds: Bounds<Pixels>, scene: &Scene, window: &mut Window, cx: &
         paint_object(window, cx, o, origin, scene);
         stroke_poly(window, &rect_frame(o.bounds()), true, 1.0, origin, hsla(Rgb(255, 255, 255), 0.8));
     }
+    if let Some((center, slots, idx)) = &scene.wheel {
+        paint_wheel(window, origin, *center, slots, *idx);
+    }
     // the tool under the pointer
     if let Some((t, m, color, sz)) = scene.preview {
         match t {
@@ -541,6 +630,70 @@ fn paint_scene(bounds: Bounds<Pixels>, scene: &Scene, window: &mut Window, cx: &
                 fill_poly(window, &rect_frame(r), origin, hsla(color, 1.0));
             }
         }
+    }
+}
+
+/// Flameshot's color wheel: slots on a ring, the first on top, going clockwise.
+fn wheel_radius(n: usize) -> f32 {
+    (3 * n) as f32 + 35.0
+}
+
+fn wheel_slot(center: Pt, n: usize, i: usize) -> Pt {
+    let a = (90.0 + 360.0 * i as f32 / n as f32).to_radians();
+    let r = wheel_radius(n);
+    pt(center.x + r * a.cos(), center.y - r * a.sin())
+}
+
+/// The slot the pointer points at (the current one while it is near the middle).
+fn wheel_index(center: Pt, p: Pt, n: usize, cur: usize) -> usize {
+    let (dx, dy) = (p.x - center.x, p.y - center.y);
+    if n == 0 || (dx * dx + dy * dy).sqrt() < (3 * n) as f32 * 0.4 + 14.0 {
+        return cur;
+    }
+    let ang = (-dy).atan2(dx);
+    let mut best = cur;
+    let mut best_d = f32::MAX;
+    for i in 0..n {
+        let a = (90.0 + 360.0 * i as f32 / n as f32).to_radians();
+        let mut d = (a - ang) % std::f32::consts::TAU;
+        if d > std::f32::consts::PI {
+            d -= std::f32::consts::TAU;
+        } else if d < -std::f32::consts::PI {
+            d += std::f32::consts::TAU;
+        }
+        if d.abs() < best_d {
+            best_d = d.abs();
+            best = i;
+        }
+    }
+    best
+}
+
+fn paint_wheel(window: &mut Window, origin: Point<Pixels>, center: Pt, slots: &[Option<Rgb>], idx: usize) {
+    let n = slots.len();
+    if n == 0 {
+        return;
+    }
+    let r = wheel_radius(n);
+    let sw = 21.7f32;
+    let disc = r + sw / 2.0 + 14.0;
+    fill_poly(window, &circle_pts(center, disc), origin, hsla(Rgb(0x2a, 0x2a, 0x2e), 0.92));
+    stroke_poly(window, &circle_pts(center, disc - 0.5), true, 1.0, origin, hsla(Rgb(255, 255, 255), 0.15));
+    for (i, slot) in slots.iter().enumerate() {
+        let c = wheel_slot(center, n, i);
+        let on = i == idx;
+        let rad = if on { sw / 2.0 * 1.18 } else { sw / 2.0 };
+        if on {
+            stroke_poly(window, &circle_pts(c, rad + 4.0), true, 2.2, origin, hsla(Rgb(0x14, 0xb8, 0xa6), 1.0));
+        }
+        // the "picker" slot has no color: a gray disc with a plus
+        let fill = slot.unwrap_or(Rgb(0x90, 0x90, 0x98));
+        fill_poly(window, &circle_pts(c, rad), origin, hsla(fill, 1.0));
+        stroke_poly(window, &circle_pts(c, rad), true, 1.2, origin, hsla(Rgb(255, 255, 255), 0.4));
+    }
+    if let Some(Some(c)) = slots.get(idx) {
+        fill_poly(window, &circle_pts(center, sw * 0.85), origin, hsla(*c, 1.0));
+        stroke_poly(window, &circle_pts(center, sw * 0.85), true, 1.5, origin, hsla(Rgb(255, 255, 255), 0.33));
     }
 }
 
@@ -641,7 +794,7 @@ impl AnnotView {
                 .flex()
                 .gap_2()
                 .items_center()
-                .child(div().flex_grow_1().child("Active tool size: "))
+                .child(div().flex_grow(1.0).child("Active tool size: "))
                 .child(down)
                 .child(div().w(px(40.0)).flex().justify_center().child(doc.size.to_string()))
                 .child(up),
@@ -674,7 +827,7 @@ impl AnnotView {
                     .gap_2()
                     .items_center()
                     .child("Active Color: ")
-                    .child(div().h(px(18.0)).flex_grow_1().rounded_sm().bg(hsla(doc.color, 1.0)))
+                    .child(div().h(px(18.0)).flex_grow(1.0).rounded_sm().bg(hsla(doc.color, 1.0)))
                     .child(color_hex(doc.color)),
             )
             .child(swatches);
@@ -730,6 +883,8 @@ impl Render for AnnotView {
         self.measure_texts(window);
         let vp = window.viewport_size();
         let (width, height) = (f32::from(vp.width), f32::from(vp.height));
+        self.viewport = (width, height);
+        self.renders += 1;
         // pictures for the layers that read the screenshot
         let mut effects = Vec::new();
         let layers: Vec<Object> = self
@@ -760,6 +915,8 @@ impl Render for AnnotView {
             counter_outline: self.opts.counter_outline,
             preview: (drawing && self.doc.cur.is_none() && self.doc.editing.is_none())
                 .then_some((t, self.mouse, self.doc.color, self.doc.size)),
+            wheel: self.wheel.map(|w| (w.at, self.palette.iter().map(|c| parse_color(c)).collect(), w.idx)),
+            painted: self.painted.clone(),
         };
         let panel = if self.panel { Some(self.render_panel(cx)) } else { None };
         div()
@@ -773,6 +930,7 @@ impl Render for AnnotView {
             .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, _, cx| this.mouse_down(e, cx)))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.mouse_move(e, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.mouse_up(e, cx)))
+            .on_mouse_up(MouseButton::Right, cx.listener(|this, e: &MouseUpEvent, _, cx| this.mouse_up(e, cx)))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| this.scroll(e, cx)))
             .child(
                 canvas(|_, _, _| (), move |bounds, (), window, cx| paint_scene(bounds, &scene, window, cx))
