@@ -77,6 +77,7 @@ mod follow_settings;
 mod frame_probe;
 mod global_hotkey;
 mod global_search;
+mod hd_active;
 mod home;
 // Public so the client's whole API counts as used while the pages that call it are being built.
 pub mod hyperdownload;
