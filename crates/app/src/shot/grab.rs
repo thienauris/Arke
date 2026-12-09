@@ -4,7 +4,7 @@
 use super::{MonitorInfo, Region};
 
 #[cfg(windows)]
-pub(super) use imp::{foreground_target, grab, monitor_at_cursor, monitors, window_region};
+pub(super) use imp::{ALLOW_OWN, foreground_target, grab, monitor_at_cursor, monitors, window_region};
 
 #[cfg(not(windows))]
 pub(super) fn monitors() -> Vec<MonitorInfo> {
@@ -14,6 +14,8 @@ pub(super) fn monitors() -> Vec<MonitorInfo> {
 pub(super) fn monitor_at_cursor() -> Option<MonitorInfo> {
     None
 }
+#[cfg(not(windows))]
+pub(super) static ALLOW_OWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(not(windows))]
 pub(super) fn foreground_target() -> Option<isize> {
     None
@@ -96,6 +98,9 @@ mod imp {
         }
     }
 
+    /// The self-test makes its test window in this process: it lets that one be picked.
+    pub(in crate::shot) static ALLOW_OWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     fn own_pid() -> u32 {
         // SAFETY: no arguments, no failure.
         unsafe { GetCurrentProcessId() }
@@ -116,7 +121,7 @@ mod imp {
             }
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == own_pid() {
+            if pid == own_pid() && !ALLOW_OWN.load(std::sync::atomic::Ordering::Relaxed) {
                 return false;
             }
             let mut cloaked = 0u32;

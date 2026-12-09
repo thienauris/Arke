@@ -365,6 +365,7 @@ fn print_part(monitor: &MonitorInfo, lines: &mut Vec<String>) -> bool {
         lines.push("FAIL: print: the test window could not be made".into());
         return false;
     };
+    super::grab::ALLOW_OWN.store(true, Ordering::Relaxed);
     let front = window.bring_to_front();
     let target = super::foreground_target();
     let picked = target.is_some_and(|t| t.0 == window.hwnd);

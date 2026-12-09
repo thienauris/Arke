@@ -991,11 +991,14 @@ mod place {
 
     #[cfg(windows)]
     mod imp {
-        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::Foundation::{HWND, POINT, RECT};
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowRect, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
-            ShowWindow,
+            GetClientRect, GetWindowRect, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+            SetForegroundWindow, SetWindowPos, ShowWindow,
         };
+
+        use super::{Mode, Region};
 
         pub(super) fn hide(hwnd: isize) {
             // SAFETY: plain Win32 call on Arke's own window (a stale handle only fails).
@@ -1004,39 +1007,61 @@ mod place {
             }
         }
 
+        /// The window's client area (what GPUI draws in) on the desktop, in physical pixels.
         pub(super) fn rect(hwnd: isize) -> Option<Region> {
-            let mut r = RECT::default();
-            // SAFETY: `r` is a live out-parameter.
-            unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut r) }.ok()?;
-            Some(Region::new(r.left, r.top, r.right - r.left, r.bottom - r.top))
+            let hwnd = HWND(hwnd as *mut _);
+            let mut c = RECT::default();
+            let mut origin = POINT::default();
+            // SAFETY: stack out-parameters.
+            unsafe {
+                GetClientRect(hwnd, &mut c).ok()?;
+                if !ClientToScreen(hwnd, &mut origin).as_bool() {
+                    return None;
+                }
+            }
+            Some(Region::new(origin.x, origin.y, c.right - c.left, c.bottom - c.top))
         }
 
-        use super::{Mode, Region};
+        /// Makes the client area exactly `target`: the window's frame (the invisible border GPUI
+        /// keeps) makes the outer rectangle bigger, and a client smaller than the monitor would
+        /// stretch the picture and shift every pointer position.
+        fn fit(hwnd: HWND, target: Region) {
+            for _ in 0..4 {
+                let Some(c) = rect(hwnd.0 as isize) else { return };
+                if c == target {
+                    return;
+                }
+                let mut o = RECT::default();
+                // SAFETY: a stack out-parameter, and a plain call on Arke's own window.
+                unsafe {
+                    if GetWindowRect(hwnd, &mut o).is_err() {
+                        return;
+                    }
+                    let (left, top) = (c.x - o.left, c.y - o.top);
+                    let (w, h) = (o.right - o.left + target.w - c.w, o.bottom - o.top + target.h - c.h);
+                    let _ = SetWindowPos(hwnd, None, target.x - left, target.y - top, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+                }
+            }
+        }
 
         pub(super) fn show(hwnd: isize, monitor: Region, mode: Mode) {
             let hwnd = HWND(hwnd as *mut _);
+            // Where the client area goes: the monitor, or (self-test) all but a sliver of it off
+            // the monitor's corner: a window wholly off screen is treated as hidden and never
+            // drawn, a sliver is enough.
+            let target = if mode == Mode::Probe {
+                Region::new(monitor.right() - 24, monitor.bottom() - 24, monitor.w, monitor.h)
+            } else {
+                monitor
+            };
             // SAFETY: plain Win32 calls on Arke's own window.
             unsafe {
-                if mode == Mode::Secondary {
-                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), monitor.x, monitor.y, monitor.w, monitor.h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
-                    return;
+                let flags = if mode == Mode::Foreground { SWP_SHOWWINDOW } else { SWP_SHOWWINDOW | SWP_NOACTIVATE };
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), target.x, target.y, target.w, target.h, flags);
+                fit(hwnd, target);
+                if mode == Mode::Foreground {
+                    let _ = SetForegroundWindow(hwnd);
                 }
-                if mode == Mode::Probe {
-                    // Nearly all of it off the monitor's corner: a window wholly off screen is
-                    // treated as hidden and never drawn, a sliver is enough.
-                    let _ = SetWindowPos(
-                        hwnd,
-                        Some(HWND_TOPMOST),
-                        monitor.right() - 24,
-                        monitor.bottom() - 24,
-                        monitor.w,
-                        monitor.h,
-                        SWP_SHOWWINDOW | SWP_NOACTIVATE,
-                    );
-                    return;
-                }
-                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), monitor.x, monitor.y, monitor.w, monitor.h, SWP_SHOWWINDOW);
-                let _ = SetForegroundWindow(hwnd);
             }
         }
     }
