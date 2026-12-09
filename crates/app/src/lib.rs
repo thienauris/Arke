@@ -87,6 +87,7 @@ pub mod hyperdownload;
 mod instance;
 mod key_reorder;
 mod launcher;
+mod shot;
 mod layout;
 #[cfg(windows)]
 mod legacy_tools;
@@ -119,7 +120,6 @@ mod saved_workspaces;
 mod search_history;
 mod session;
 mod settings;
-mod shot;
 mod shelf;
 mod shell;
 #[cfg(windows)]
@@ -203,8 +203,8 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(launcher::SELFTEST_ARG) {
         return launcher::run_selftest(args.get(2).cloned());
     }
-    // `arke.exe --shot-selftest [report]`: checks Shot's keys, command line and hooks in this
-    // process (`shot/selftest.rs`); registers no real key and shows nothing.
+    // `arke.exe --shot-selftest [report]`: checks Shot's configuration, keys and command line in this
+    // process (`shot/selftest.rs`); shows nothing.
     if args.get(1).map(String::as_str) == Some(shot::SELFTEST_ARG) {
         return shot::run_selftest(args.get(2).cloned());
     }

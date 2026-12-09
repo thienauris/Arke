@@ -8,17 +8,18 @@
 //!   palette, the keys and the command line call.
 //!
 //! `daemon.rs` owns the global keys, `cli.rs` the command line (`arke.exe gui -c ...`),
-//! `keys.rs` the part of `flameshot.ini` they read, `selftest.rs` `arke.exe --shot-selftest`.
+//! `config.rs` is `flameshot.ini`, `keys.rs` pausing the keys while one is recorded,
+//! `selftest.rs` + `daemon_check.rs` are `arke.exe --shot-selftest`.
 
 pub(crate) mod cli;
+pub(crate) mod config;
 mod daemon;
-mod keys;
+mod daemon_check;
+pub(crate) mod keys;
 mod provider;
 mod selftest;
 
-pub(crate) use daemon::{
-    init, observe_status, reload_keys, snipping_warning, status, turn_off_snipping,
-};
+pub(crate) use daemon::{init, observe_status, snipping_warning, status, turn_off_snipping};
 pub(crate) use provider::ShotProvider;
 pub(crate) use selftest::{ARG as SELFTEST_ARG, run as run_selftest};
 
