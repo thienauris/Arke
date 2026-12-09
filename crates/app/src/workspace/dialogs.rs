@@ -110,6 +110,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        super::hyperdownload_page::use_hyperdownload_settings(cx);
         let dialog = cx.new(|cx| AddLinkDialog::new(link, dir, pasted, window, cx));
         let events = cx.subscribe_in(&dialog, window, |this, _, _: &AddLinkClosed, window, cx| {
             this.dialogs.add_link = None;

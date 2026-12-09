@@ -22,6 +22,14 @@ const START_TIMEOUT: Duration = Duration::from_secs(15);
 /// The longest answer read.
 const MAX_ANSWER: u64 = 32 * 1024 * 1024;
 
+/// The program and download folder chosen in Settings; empty means the default.
+static CHOSEN: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+
+/// Takes over what Settings names, for every [`Config::detect`] from now on.
+pub fn choose(exe: &str, downloads: &str) {
+    *CHOSEN.lock() = (exe.trim().to_owned(), downloads.trim().to_owned());
+}
+
 /// Where HyperDownload is and where it keeps things.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -45,6 +53,13 @@ impl Config {
         let downloads = system::downloads_dir()
             .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")))
             .ok_or(Error::NoFolder)?;
+        let (chosen_exe, chosen_downloads) = CHOSEN.lock().clone();
+        let exe = Some(chosen_exe)
+            .filter(|v| !v.is_empty())
+            .map_or(exe, PathBuf::from);
+        let downloads = Some(chosen_downloads)
+            .filter(|v| !v.is_empty())
+            .map_or(downloads, PathBuf::from);
         Ok(Self {
             exe,
             data,
