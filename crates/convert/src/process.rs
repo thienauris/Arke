@@ -1,6 +1,6 @@
 // Ported from Atlas File Manager (https://github.com/neondeex/atlas-filemanager),
 // crates/atlas-core/src/convert/process.rs at af38de5. AGPL-3.0; copyright the Atlas authors.
-// Changed for Arke: no Windows audio decoding before Opus; xz with lzma-rust2; H.264 from
+// Changed for Arke: xz with lzma-rust2; H.264 from
 // whichever encoder this FFmpeg build has (LGPL builds have no libx264).
 
 //! External engines: argument lists, running, cancelling and the one-hour limit.
@@ -330,7 +330,23 @@ fn opus(
             .context("Missing WAV format")?,
         backend: super::Backend::Pcm,
     };
-    super::pcm::convert(&input, &wave, cancel)?;
+    if let Err(error) = super::pcm::convert(&input, &wave, cancel) {
+        anyhow::ensure!(!cancel.load(Ordering::Relaxed), "Cancelled");
+        if !plan.tools.1.wave {
+            return Err(error);
+        }
+        #[cfg(target_os = "windows")]
+        super::media::convert_audio(
+            &input.source,
+            &wave,
+            super::media::AudioTarget::Wave,
+            plan.settings.quality,
+            cancel,
+        )
+        .map_err(anyhow::Error::msg)?;
+        #[cfg(not(target_os = "windows"))]
+        return Err(error);
+    }
     let (_, pcm) = super::pcm::open(&wave)?;
     anyhow::ensure!(
         pcm.channels <= 8,

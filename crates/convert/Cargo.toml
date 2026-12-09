@@ -33,7 +33,7 @@ url = "2"
 walkdir = "2"
 zip.workspace = true
 
-# PDF pages and their OCR are Windows' own (`pages.rs`)
+# PDF pages and their OCR (`pages.rs`) and audio/video (`media.rs`) are Windows' own
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
@@ -43,7 +43,11 @@ features = [
     "Media_Ocr",
     "Storage",
     "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
 ]
 
 [lints]
