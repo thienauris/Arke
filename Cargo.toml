@@ -6,6 +6,7 @@ members = [
     "crates/formats",
     "crates/app",
     "crates/indexd",
+    "crates/launcher-tools",
     "crates/notes",
     "crates/platform",
     "crates/remote",
@@ -30,6 +31,7 @@ arke-convert = { path = "crates/convert" }
 arke-core = { path = "crates/core" }
 arke-formats = { path = "crates/formats" }
 arke-indexd = { path = "crates/indexd" }
+arke-launcher-tools = { path = "crates/launcher-tools" }
 arke-notes = { path = "crates/notes" }
 arke-platform = { path = "crates/platform" }
 arke-remote = { path = "crates/remote" }

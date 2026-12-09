@@ -10,6 +10,7 @@
 
 pub(crate) mod import;
 mod providers;
+mod tools;
 pub(crate) mod settings;
 mod sys;
 mod view;
@@ -31,6 +32,8 @@ pub(crate) enum Icon {
     None,
     /// A character of Segoe Fluent Icons / Segoe MDL2 Assets (Tinycast's `Glyph`).
     Glyph(String),
+    /// An emoji (drawn with Segoe UI Emoji, not the icon font).
+    Emoji(String),
     /// An image file (an app or file icon, PNG).
     File(std::path::PathBuf),
 }
@@ -167,6 +170,7 @@ const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// Registers, replaces or gives back the key to match the setting. `retry`: try again a key
 /// that failed before.
 fn sync(store: &Entity<SettingsStore>, tx: &flume::Sender<()>, retry: bool, cx: &mut App) {
+    tools::sync(&store.read(cx).settings.launcher);
     let wanted = canonical(&store.read(cx).settings.launcher.arke_key());
     let launcher = cx.global_mut::<Launcher>();
     if launcher.chord == wanted && (launcher.key.is_some() || !retry) {
@@ -231,6 +235,7 @@ pub(crate) fn toggle(cx: &mut App) {
         return;
     }
     sys::remember_target();
+    tools::remember_foreground(); // before the window takes the focus: pastes go back there
     let providers = cx.global::<Launcher>().providers.clone();
     let window = view::open(providers, cx);
     cx.global_mut::<Launcher>().window = window;
