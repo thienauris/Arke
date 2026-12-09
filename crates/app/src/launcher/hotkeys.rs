@@ -48,7 +48,7 @@ mod sys {
     };
 
     use super::{Chord, HotkeyError};
-    use crate::platform::hotkey::virtual_key;
+    use arke_platform::hotkey::virtual_key;
 
     /// The keys registered together; dropping gives them all back.
     pub(crate) struct Registrations {
