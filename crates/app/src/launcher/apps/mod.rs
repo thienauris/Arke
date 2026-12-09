@@ -184,7 +184,10 @@ impl AppsProvider {
     /// The real thing: Windows scan, shell icons, ShellExecute; usage file in `%LOCALAPPDATA%`.
     pub(crate) fn new() -> Self {
         let usage = Usage::default_path().map_or_else(Usage::in_memory, Usage::load);
-        Self::with(Arc::new(usage), platform_scan, platform_icon, platform_open, platform_icon_px(), default_icon_dir())
+        let p = Self::with(Arc::new(usage), platform_scan, platform_icon, platform_open, platform_icon_px(), default_icon_dir());
+        // Scan at start, so the first key press already finds apps.
+        p.refresh_if_stale();
+        p
     }
 
     /// Everything injectable (tests).
