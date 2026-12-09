@@ -29,6 +29,11 @@ impl Usage {
         Self { counts: Mutex::new(counts), path: Some(path) }
     }
 
+    /// How often the row with this title was opened; `None` when never.
+    pub fn count(&self, title: &str) -> Option<u32> {
+        self.counts.lock().get(title).copied()
+    }
+
     /// At most +80.
     pub fn bonus(&self, title: &str) -> i32 {
         let n = self.counts.lock().get(title).copied().unwrap_or(0);

@@ -69,8 +69,8 @@ fn usage_lifts_within_tier_not_across() {
     let apps = catalog(&["Code One", "Code Two", "Xcode"]);
     let usage = Usage::in_memory();
     for _ in 0..20 {
-        usage.hit("Code Two");
-        usage.hit("Xcode");
+        usage.hit_title("Code Two");
+        usage.hit_title("Xcode");
     }
     let r = rank("code", &apps, &usage);
     // both prefix matches stay above the contains match despite Xcode's usage
@@ -81,9 +81,9 @@ fn usage_lifts_within_tier_not_across() {
 fn empty_query_is_most_used() {
     let apps = catalog(&["A app", "B app", "C app"]);
     let usage = Usage::in_memory();
-    usage.hit("B app");
-    usage.hit("C app");
-    usage.hit("C app");
+    usage.hit_title("B app");
+    usage.hit_title("C app");
+    usage.hit_title("C app");
     let r = rank("  ", &apps, &usage);
     assert_eq!(titles(&apps, &r), ["C app", "B app"]);
 }

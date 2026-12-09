@@ -15,7 +15,7 @@ use gpui::App;
 
 use super::{Icon, Item, Outcome, Provider};
 use super::text::{SCATTERED_MAX, is_uninstall_shortcut, match_item, norm, rune_len};
-use super::usage::Usage;
+use arke_launcher_tools::Usage;
 
 #[cfg(windows)]
 mod scan_windows;
@@ -123,11 +123,16 @@ pub(crate) struct Ranked {
 pub(crate) fn rank(raw: &str, apps: &[AppItem], usage: &Usage) -> Vec<Ranked> {
     let q = norm(raw.trim());
     if q.is_empty() {
-        let top = usage.top(apps.iter().map(|a| a.title.as_str()), TOP_ROWS);
-        return top
+        let mut used: Vec<(u32, usize)> = apps
             .iter()
-            .filter_map(|t| apps.iter().position(|a| a.title == *t))
-            .map(|index| Ranked { index, score: 0, weak: false })
+            .enumerate()
+            .filter_map(|(i, a)| Some((usage.count(&a.title)?, i)))
+            .collect();
+        used.sort_by(|a, b| b.0.cmp(&a.0));
+        used.truncate(TOP_ROWS);
+        return used
+            .into_iter()
+            .map(|(_, index)| Ranked { index, score: 0, weak: false })
             .collect();
     }
     let mut rk: Vec<Ranked> = apps
@@ -183,7 +188,9 @@ pub(crate) struct AppsProvider {
 impl AppsProvider {
     /// The real thing: Windows scan, shell icons, ShellExecute; usage file in `%LOCALAPPDATA%`.
     pub(crate) fn new() -> Self {
-        let usage = Usage::default_path().map_or_else(Usage::in_memory, Usage::load);
+        // The file the Tinycast import writes and the other providers count in.
+        let usage = arke_platform::paths::roaming_file(super::import::USAGE_FILE)
+            .map_or_else(Usage::in_memory, Usage::load);
         Self::with(Arc::new(usage), platform_scan, platform_icon, platform_open, platform_icon_px(), default_icon_dir())
     }
 
@@ -289,7 +296,7 @@ impl Provider for AppsProvider {
 
     fn run(&self, item: &Item, _cx: &mut App) -> Outcome {
         (self.open)(&item.id);
-        self.usage.hit(&item.title);
+        self.usage.hit_title(&item.title);
         Outcome::Close
     }
 }

@@ -22,7 +22,6 @@ pub(crate) mod settings;
 mod sys;
 mod apps;
 mod text;
-mod usage;
 mod view;
 mod winpos;
 
