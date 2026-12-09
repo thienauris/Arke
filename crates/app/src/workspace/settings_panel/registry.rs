@@ -15,7 +15,7 @@ use rust_i18n::t;
 use super::rows::{group_with, needs};
 use super::{
     Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general, reset,
-    launcher_page, search, search_page, shortcuts, sorting, startup, tabs_sidebar,
+    launcher_page, search, search_page, shortcuts, shot_page, sorting, startup, tabs_sidebar,
 };
 use crate::assets::Icon;
 use crate::settings::Settings;
@@ -38,6 +38,7 @@ pub(super) enum PageId {
     Shortcuts,
     Integration,
     Launcher,
+    Shot,
     About,
 }
 
@@ -57,7 +58,7 @@ pub(super) struct PageDef {
 
 /// The categories, in the order the list shows them; a line goes before the last one, which is
 /// about Arke rather than a setting.
-pub(super) const PAGES: [PageDef; 12] = [
+pub(super) const PAGES: [PageDef; 13] = [
     PageDef {
         id: PageId::General,
         title: "settings.page_general",
@@ -114,6 +115,11 @@ pub(super) const PAGES: [PageDef; 12] = [
         icon: Icon::Search,
     },
     PageDef {
+        id: PageId::Shot,
+        title: "shot.page",
+        icon: Icon::Image,
+    },
+    PageDef {
         id: PageId::About,
         title: "settings.about",
         icon: Icon::Info,
@@ -157,6 +163,10 @@ pub(super) enum GroupId {
     LauncherWindows,
     LauncherAi,
     LauncherImport,
+    ShotGeneral,
+    ShotInterface,
+    ShotFilename,
+    ShotKeys,
     AboutHead,
     AboutRows,
     AboutAdvanced,
@@ -369,6 +379,26 @@ pub(super) static GROUPS: &[GroupDef] = &[
         GroupId::LauncherImport,
         PageId::Launcher,
         Some("launcher.group_import"),
+    ),
+    GroupDef::boxed(
+        GroupId::ShotGeneral,
+        PageId::Shot,
+        Some("shot.group_general"),
+    ),
+    GroupDef::boxed(
+        GroupId::ShotInterface,
+        PageId::Shot,
+        Some("shot.group_interface"),
+    ),
+    GroupDef::boxed(
+        GroupId::ShotFilename,
+        PageId::Shot,
+        Some("shot.group_filename"),
+    ),
+    GroupDef::boxed(
+        GroupId::ShotKeys,
+        PageId::Shot,
+        Some("shot.group_keys"),
     ),
     GroupDef::bare(GroupId::AboutHead, PageId::About),
     GroupDef::boxed(GroupId::AboutRows, PageId::About, None),
@@ -1593,6 +1623,122 @@ pub(super) static ROWS: &[Row] = &[
         launcher_page::import,
     )
     .words(&["tinycast"]),
+    // Shot.
+    Row::new(
+        (P::Shot, G::ShotGeneral, 10),
+        "shot-flags",
+        "shot.flags",
+        shot_page::flags,
+    )
+    .words(&["screenshot", "notification", "copy", "pixelate", "arrow"]),
+    Row::new(
+        (P::Shot, G::ShotGeneral, 20),
+        "shot-save-path",
+        "shot.save_path",
+        shot_page::save_path,
+    )
+    .words(&["folder", "pictures"]),
+    Row::new(
+        (P::Shot, G::ShotGeneral, 30),
+        "shot-save-ext",
+        "shot.save_ext",
+        shot_page::save_ext,
+    )
+    .words(&["png", "jpg", "bmp"]),
+    Row::new(
+        (P::Shot, G::ShotGeneral, 40),
+        "shot-undo",
+        "shot.undo",
+        shot_page::undo,
+    ),
+    Row::new(
+        (P::Shot, G::ShotGeneral, 50),
+        "shot-jpeg",
+        "shot.jpeg",
+        shot_page::jpeg,
+    )
+    .words(&["quality"]),
+    Row::new(
+        (P::Shot, G::ShotGeneral, 60),
+        "shot-geometry",
+        "shot.geometry",
+        shot_page::geometry,
+    )
+    .words(&["selection size"]),
+    Row::new(
+        (P::Shot, G::ShotGeneral, 70),
+        "shot-geometry-time",
+        "shot.geometry_time",
+        shot_page::geometry_time,
+    ),
+    Row::new(
+        (P::Shot, G::ShotGeneral, 80),
+        "shot-config-file",
+        "shot.config_file",
+        shot_page::config_file,
+    )
+    .words(&["flameshot.ini", "reset"]),
+    Row::new(
+        (P::Shot, G::ShotInterface, 10),
+        "shot-ui-color",
+        "shot.ui_color",
+        shot_page::ui_color,
+    )
+    .words(&["colour"]),
+    Row::new(
+        (P::Shot, G::ShotInterface, 20),
+        "shot-contrast-color",
+        "shot.contrast_color",
+        shot_page::contrast_color,
+    )
+    .words(&["colour"]),
+    Row::new(
+        (P::Shot, G::ShotInterface, 30),
+        "shot-opacity",
+        "shot.opacity",
+        shot_page::opacity,
+    ),
+    Row::new(
+        (P::Shot, G::ShotInterface, 40),
+        "shot-palette",
+        "shot.palette",
+        shot_page::palette,
+    )
+    .words(&["colour", "colorpicker"]),
+    Row::new(
+        (P::Shot, G::ShotInterface, 50),
+        "shot-buttons",
+        "shot.buttons",
+        shot_page::buttons,
+    )
+    .words(&["tools", "toolbar"]),
+    Row::new(
+        (P::Shot, G::ShotFilename, 10),
+        "shot-pattern",
+        "shot.pattern",
+        shot_page::pattern,
+    )
+    .words(&["name", "strftime"]),
+    Row::new(
+        (P::Shot, G::ShotFilename, 20),
+        "shot-specifiers",
+        "shot.specifiers",
+        shot_page::specifiers,
+    ),
+    Row::new(
+        (P::Shot, G::ShotKeys, 10),
+        "shot-keys-note",
+        "shot.global",
+        shot_page::keys_note,
+    )
+    .words(&["print", "snipping tool"]),
+    Row::new(
+        (P::Shot, G::ShotKeys, 20),
+        "shot-keys",
+        "shot.keys",
+        shot_page::key_list,
+    )
+    .words(&["shortcut", "hotkey"]),
     // About and updates.
     Row::new(
         (P::About, G::AboutHead, 10),

@@ -12,6 +12,9 @@
 #![allow(dead_code)]
 
 pub(crate) mod annot;
+pub(crate) mod config;
+pub(crate) mod keys;
+mod st_config;
 pub(crate) mod pin;
 mod st_pin;
 pub(crate) mod buttons;
