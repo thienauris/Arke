@@ -1,6 +1,7 @@
 // Ported from Atlas File Manager (https://github.com/neondeex/atlas-filemanager),
 // crates/atlas-core/src/convert/process.rs at af38de5. AGPL-3.0; copyright the Atlas authors.
-// Changed for Arke: no Windows audio decoding before Opus; xz with lzma-rust2.
+// Changed for Arke: no Windows audio decoding before Opus; xz with lzma-rust2; H.264 from
+// whichever encoder this FFmpeg build has (LGPL builds have no libx264).
 
 //! External engines: argument lists, running, cancelling and the one-hour limit.
 
@@ -134,10 +135,9 @@ pub(super) fn convert(
                     ]);
                 }
                 "mp4" | "mov" | "mkv" => {
-                    command.args([
-                        "-c:v", "libx264", "-crf", "23", "-preset", "medium", "-pix_fmt",
-                        "yuv420p", "-c:a", "aac",
-                    ]);
+                    let encoder = h264_encoder(command.get_program(), cancel)?;
+                    command.args(h264_args(encoder));
+                    command.args(["-c:a", "aac"]);
                     if target != "mkv" {
                         command.args(["-movflags", "+faststart"]);
                     }
@@ -241,6 +241,66 @@ pub(super) fn convert(
         }
         Tool::SevenZip => seven_zip(conversion, plan, output, cancel),
         Tool::Ghostscript => bail!("Ghostscript is not a conversion engine"),
+    }
+}
+
+/// The best H.264 encoder in this FFmpeg build, from what it lists.
+fn h264_encoder(ffmpeg: &std::ffi::OsStr, cancel: &AtomicBool) -> Result<&'static str> {
+    let mut listing = tempfile::tempfile()?;
+    let mut list = Command::new(ffmpeg);
+    list.args(["-hide_banner", "-encoders"]);
+    run_captured(list, cancel, Some(&listing))?;
+    listing.seek(SeekFrom::Start(0))?;
+    let mut text = String::new();
+    listing.read_to_string(&mut text)?;
+    pick_h264(&text).context("This FFmpeg build has no H.264 encoder")
+}
+
+pub(super) fn pick_h264(encoders: &str) -> Option<&'static str> {
+    ["libx264", "libopenh264", "h264_mf"]
+        .into_iter()
+        .find(|name| {
+            encoders
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(*name))
+        })
+}
+
+fn h264_args(encoder: &str) -> &'static [&'static str] {
+    // H.264 in yuv420p needs even dimensions.
+    match encoder {
+        "libx264" => &[
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "23",
+            "-preset",
+            "medium",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        "libopenh264" => &[
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v",
+            "libopenh264",
+            "-rc_mode",
+            "quality",
+            "-b:v",
+            "6M",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        _ => &[
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v",
+            "h264_mf",
+            "-pix_fmt",
+            "nv12",
+        ],
     }
 }
 

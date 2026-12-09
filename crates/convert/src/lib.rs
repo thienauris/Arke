@@ -292,8 +292,12 @@ fn execute_one(command: &Command, plan: &Plan, cancel: &AtomicBool) -> Result<Pa
         Backend::Vector => vector::convert(command, &plan.settings, &output)?,
         Backend::Contacts => contacts::convert(command, &output)?,
         Backend::Book => books::convert(command, &output)?,
-        // No route leads here while `SystemAudio` is all-false and pages are separate.
-        Backend::SystemPdfText | Backend::SystemVideo | Backend::SystemAudio => {
+        Backend::SystemPdfText => {
+            let text = pages::recognize(&command.source, parent, cancel)?;
+            native::extracted_document(&text, command.target.extension, &output)?;
+        }
+        // No route leads here: `SystemAudio` reports no Windows codecs.
+        Backend::SystemVideo | Backend::SystemAudio => {
             bail!("Arke has no Windows codec conversion yet")
         }
         Backend::External(tool) => process::convert(tool, command, plan, &output, cancel)?,
@@ -352,3 +356,5 @@ fn output_name(source: &Path, parent: &Path, extension: &str, index: usize) -> P
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod format_tests;

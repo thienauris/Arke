@@ -24,7 +24,9 @@ gpui-pre) and at <https://www.apache.org/licenses/LICENSE-2.0>
 
 `crates/convert` (the "Convert files" feature: format catalog, native converters, external engine
 runner, same-format actions and their tests) is ported from `crates/atlas-core/src/convert/`.
-Each file's header notes the source and the changes.
+PDF page export and OCR (`pages.rs`)
+also come from `crates/atlas-win-space/src/pdf.rs`. Each file's header notes the source and the
+changes.
 
 ## nucleo (0.5) / nucleo-matcher
 

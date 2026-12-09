@@ -1,6 +1,6 @@
 // Ported from Atlas File Manager (https://github.com/neondeex/atlas-filemanager),
 // crates/atlas-core/src/convert/tools.rs at af38de5. AGPL-3.0; copyright the Atlas authors.
-// Changed for Arke: Arke's tool folders; Windows codec probing left out.
+// Changed for Arke: Arke's tool folders; of the Windows probing only OCR is kept.
 
 //! The external engines and where they are looked for.
 
@@ -149,8 +149,8 @@ impl Tools {
         self.0.get(&tool).map(PathBuf::as_path)
     }
 
-    /// Scan executable paths; call it off the UI thread. `SystemAudio` stays all-false:
-    /// Arke has no Windows codec backend yet.
+    /// Scan executable paths and ask Windows for OCR; call it off the UI thread. The codec
+    /// fields of `SystemAudio` stay false: Arke converts audio and video with FFmpeg.
     /// Never start an external process, download a payload or scan recursively.
     pub fn discover() -> Self {
         Self::discover_with(std::iter::empty())
@@ -211,6 +211,7 @@ impl Tools {
             PathBuf::from("/Applications/calibre.app/Contents/MacOS"),
         ]);
         let mut tools = Self::default();
+        tools.1.ocr = super::pages::ocr_available();
         for tool in Tool::ALL {
             let executable = format!("{}{}", tool.executable(), std::env::consts::EXE_SUFFIX);
             if let Some(path) = directories
