@@ -123,6 +123,7 @@ mod shelf;
 mod shell;
 #[cfg(windows)]
 mod shell_host;
+mod shot;
 mod spring;
 #[cfg(windows)]
 mod thumb_host;
@@ -201,6 +202,11 @@ pub fn run() -> std::process::ExitCode {
     // (`launcher/selftest.rs`), with no resident Arke, tray or hotkey.
     if args.get(1).map(String::as_str) == Some(launcher::SELFTEST_ARG) {
         return launcher::run_selftest(args.get(2).cloned());
+    }
+    // `arke.exe --shot-selftest [report] [--with-clipboard]`: checks Shot's button layout,
+    // file names and export (`shot/selftest.rs`); opens no window.
+    if args.get(1).map(String::as_str) == Some(shot::SELFTEST_ARG) {
+        return shot::run_selftest(args[2..].to_vec());
     }
     // `arke.exe --api <json>`: asks the running Arke, prints its reply and exits (`api.rs`).
     // `--api -` reads the request from stdin: Windows PowerShell 5.1 drops the quotes inside an
