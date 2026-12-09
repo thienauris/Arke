@@ -321,10 +321,10 @@ fn disc(size: f32) -> Div {
 }
 
 impl ConvertPanel {
-    fn click(
+    fn click<F: Fn(&mut Self, &mut Context<Self>) + 'static>(
         cx: &mut Context<Self>,
-        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
+        run: F,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static + use<F> {
         cx.listener(move |this, _: &ClickEvent, _, cx| {
             run(this, cx);
             cx.notify();
@@ -374,11 +374,21 @@ impl ConvertPanel {
     }
 
     fn wheel_slot(&mut self, size: f32, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+        // The wheel itself first: making it changes the panel.
+        if matches!(self.phase, Phase::Choosing) && self.len() > 0 {
+            return div()
+                .size(px(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.wheel(scale, cx))
+                .into_any_element();
+        }
         match &self.phase {
             Phase::Discovering => disc(size)
                 .child(muted(text("convert.discovering")))
                 .into_any_element(),
-            Phase::Choosing if self.len() == 0 => {
+            Phase::Choosing => {
                 let (message, other) = match self.mode {
                     Mode::Convert => (
                         "convert.no_formats",
@@ -397,13 +407,6 @@ impl ConvertPanel {
                     }))
                     .into_any_element()
             }
-            Phase::Choosing => div()
-                .size(px(size))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(self.wheel(scale, cx))
-                .into_any_element(),
             Phase::Running {
                 done,
                 total,
