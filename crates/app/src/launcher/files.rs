@@ -21,11 +21,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use gpui::App;
 
 use super::content_index;
 use super::fold::{fold, skeleton, words};
+use super::settings::LauncherSettings;
 use super::{Icon, Item, Outcome, Provider};
 use crate::explorer::Services;
 use crate::global_search::{self, GlobalSearch, NotSearchable};
@@ -167,9 +169,15 @@ pub(crate) fn search_all(
     name_scope: &[PathBuf],
     limit: usize,
     cancel: &AtomicBool,
+    names: bool,
+    content: bool,
 ) -> Result<Vec<FileHit>, NotSearchable> {
-    let mut hits = search_names(query, name_scope, limit, cancel)?;
-    if query.trim().chars().count() >= CONTENT_MIN_CHARS {
+    let mut hits = if names {
+        search_names(query, name_scope, limit, cancel)?
+    } else {
+        Vec::new()
+    };
+    if content && query.trim().chars().count() >= CONTENT_MIN_CHARS {
         let seen: std::collections::HashSet<String> = hits
             .iter()
             .map(|h| h.path.to_string_lossy().to_lowercase())
@@ -251,14 +259,92 @@ fn same_path(a: &Path, b: &Path) -> bool {
 /// The launcher's file source: names from Arke's index, then contents.
 pub(crate) struct FileProvider {
     services: Services,
-    folders: Vec<PathBuf>,
 }
 
 impl FileProvider {
     pub(crate) fn new(services: Services) -> Self {
-        let folders = default_folders(services.shell.as_ref());
-        Self { services, folders }
+        // Before the first settings sync, so an empty list can fall back to it.
+        let _ = DEFAULTS.set(default_folders(services.shell.as_ref()));
+        Self { services }
     }
+}
+
+/// What Settings > Launcher says about files: the folders (as typed) and whether each source is on.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Configured {
+    files: Vec<String>,
+    content: Vec<String>,
+    files_on: bool,
+    content_on: bool,
+}
+
+static CONFIG: parking_lot::RwLock<Option<Configured>> = parking_lot::RwLock::new(None);
+/// Tinycast's default folders, used when a list is empty.
+static DEFAULTS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+
+/// Takes the folders and the sources' switches from the settings; called at start and on every
+/// change. A changed content list rebuilds the content index (in the background).
+pub(super) fn sync(s: &LauncherSettings) {
+    let now = Configured {
+        files: s.file_folders.clone(),
+        content: s.content_folders.clone(),
+        files_on: s.source_on("files"),
+        content_on: s.source_on("content"),
+    };
+    let before = CONFIG.write().replace(now.clone());
+    // The first call is the start: the 30-second pass of `on_start` does it.
+    if let Some(before) = before
+        && before.content != now.content
+        && now.content_on
+    {
+        content_index::refresh_if_stale(&folders_of(&now.content), Duration::ZERO);
+    }
+}
+
+/// `%VAR%` and a leading `~` expanded; blank text and unset variables give `None`.
+fn expand(text: &str) -> Option<PathBuf> {
+    let text = text.trim();
+    let text = match text.strip_prefix('~') {
+        Some(rest) => format!("%USERPROFILE%{rest}"),
+        None => text.to_owned(),
+    };
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        match std::env::var(&after[..end]) {
+            Ok(value) if end > 0 => out.push_str(&value),
+            _ => return None,
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    (!out.is_empty()).then(|| PathBuf::from(out))
+}
+
+/// The folders of a list; Tinycast's defaults when it has none.
+fn folders_of(list: &[String]) -> Vec<PathBuf> {
+    let folders: Vec<PathBuf> = list.iter().filter_map(|f| expand(f)).collect();
+    if folders.is_empty() {
+        DEFAULTS.get().cloned().unwrap_or_default()
+    } else {
+        folders
+    }
+}
+
+/// The settings now (everything on, default folders, before the first sync).
+fn current() -> Configured {
+    CONFIG.read().clone().unwrap_or(Configured {
+        files_on: true,
+        content_on: true,
+        ..Configured::default()
+    })
 }
 
 impl Provider for FileProvider {
@@ -267,12 +353,15 @@ impl Provider for FileProvider {
     }
 
     fn on_start(&self) {
-        content_index::schedule_startup(self.folders.clone());
+        content_index::schedule_startup(|| folders_of(&current().content));
     }
 
     fn on_open(&self, cx: &mut App) {
         ensure_index(cx);
-        content_index::refresh_if_stale(&self.folders, content_index::STALE_AFTER);
+        let now = current();
+        if now.content_on {
+            content_index::refresh_if_stale(&folders_of(&now.content), content_index::STALE_AFTER);
+        }
     }
 
     fn search(&self, query: &str) -> Vec<Item> {
@@ -280,7 +369,12 @@ impl Provider for FileProvider {
         if query.trim().is_empty() {
             return Vec::new();
         }
-        match search_all(query, &self.folders, SHOWN, &NEVER) {
+        let now = current();
+        if !now.files_on && !now.content_on {
+            return Vec::new();
+        }
+        let scope = folders_of(&now.files);
+        match search_all(query, &scope, SHOWN, &NEVER, now.files_on, now.content_on) {
             Ok(hits) => hits
                 .iter()
                 .enumerate()
