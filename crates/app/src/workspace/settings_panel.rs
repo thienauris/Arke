@@ -186,6 +186,9 @@ pub(crate) struct SettingsPanel {
     preview_input: Entity<TextInput>,
     /// The message the external preview program is sent when the selection changes.
     switch_input: Entity<TextInput>,
+    /// HyperDownload's program and download folder.
+    hd_exe_input: Entity<TextInput>,
+    hd_downloads_input: Entity<TextInput>,
     /// Keyboard shortcuts: search and the key being recorded.
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
@@ -692,6 +695,30 @@ impl SettingsPanel {
                 this.on_command_input(input, event, |s| &mut s.external_preview_switch, window, cx);
             },
         ));
+        let hd_exe_input = cx.new(|cx| {
+            let mut input = TextInput::new(files::HD_EXE_PLACEHOLDER.to_owned(), cx).key_stop();
+            input.set_text(settings.hyperdownload_exe.clone(), cx);
+            input
+        });
+        subscriptions.push(cx.subscribe_in(
+            &hd_exe_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_command_input(input, event, |s| &mut s.hyperdownload_exe, window, cx);
+            },
+        ));
+        let hd_downloads_input = cx.new(|cx| {
+            let mut input = TextInput::new(files::HD_DOWNLOADS_PLACEHOLDER.to_owned(), cx).key_stop();
+            input.set_text(settings.hyperdownload_downloads.clone(), cx);
+            input
+        });
+        subscriptions.push(cx.subscribe_in(
+            &hd_downloads_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_command_input(input, event, |s| &mut s.hyperdownload_downloads, window, cx);
+            },
+        ));
         // The settings change from anywhere (the swatches, an image's context menu, another
         // window): the boxes follow and the page redraws.
         let store = SettingsStore::global(cx);
@@ -763,6 +790,8 @@ impl SettingsPanel {
             copy_input,
             preview_input,
             switch_input,
+            hd_exe_input,
+            hd_downloads_input,
             shortcuts,
             backup: None,
             dropdown: None,

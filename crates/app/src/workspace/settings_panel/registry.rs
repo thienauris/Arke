@@ -142,6 +142,7 @@ pub(super) enum GroupId {
     IntegrationNote,
     WindowsShell,
     Programs,
+    HyperDownload,
     AboutHead,
     AboutRows,
     AboutAdvanced,
@@ -313,6 +314,11 @@ pub(super) static GROUPS: &[GroupDef] = &[
         GroupId::Programs,
         PageId::Integration,
         Some("settings.group_programs"),
+    ),
+    GroupDef::boxed(
+        GroupId::HyperDownload,
+        PageId::Integration,
+        Some("settings.group_hyperdownload"),
     ),
     GroupDef::bare(GroupId::AboutHead, PageId::About),
     GroupDef::boxed(GroupId::AboutRows, PageId::About, None),
@@ -1224,6 +1230,24 @@ pub(super) static ROWS: &[Row] = &[
         files::external_copy,
     )
     .holds(plain!(external_copy, |s| command_words(&s.external_copy))),
+    Row::new(
+        (P::Integration, G::HyperDownload, 10),
+        "hyperdownload-exe",
+        "settings.hyperdownload_exe",
+        files::hyperdownload_exe,
+    )
+    .holds(plain!(hyperdownload_exe, |s| command_words(
+        &s.hyperdownload_exe
+    ))),
+    Row::new(
+        (P::Integration, G::HyperDownload, 20),
+        "hyperdownload-downloads",
+        "settings.hyperdownload_downloads",
+        files::hyperdownload_downloads,
+    )
+    .holds(plain!(hyperdownload_downloads, |s| command_words(
+        &s.hyperdownload_downloads
+    ))),
     // About and updates.
     Row::new(
         (P::About, G::AboutHead, 10),
