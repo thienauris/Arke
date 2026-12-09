@@ -354,7 +354,7 @@ fn flag_card(key: &'static str, def: bool, label: &'static str, tip: &'static st
 // ----------------------------------------------------------------------------- General
 
 pub(super) fn flags(_: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    stack(FLAGS.iter().map(|(k, d, l, tip)| flag_card(k, *d, l, tip)).collect())
+    stack(FLAGS.iter().map(|(k, d, l, tip)| flag_card(*k, *d, *l, *tip)).collect())
 }
 
 pub(super) fn save_path(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
@@ -687,7 +687,7 @@ pub(super) fn key_list(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElem
         items.push(key_row(ix, t.key, t.desc, recording, cx));
     }
     for (ix, (name, label, _)) in EXTRA_SHORTCUTS.iter().enumerate() {
-        items.push(key_row(TOOLS.len() + ix, name, label, recording, cx));
+        items.push(key_row(TOOLS.len() + ix, *name, *label, recording, cx));
     }
     stack(items)
 }
