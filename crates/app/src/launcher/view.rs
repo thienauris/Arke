@@ -153,10 +153,12 @@ impl LauncherView {
         let generation = self.generation;
         let query = self.input.read(cx).text().to_owned();
         let providers = self.providers.clone();
+        let wanted = super::searchable(&providers, &query);
         let task = cx.background_executor().spawn(async move {
             providers
                 .iter()
                 .enumerate()
+                .filter(|(index, _)| wanted.contains(index))
                 .map(|(index, provider)| {
                     let mut items = provider.search(&query);
                     for item in &mut items {
@@ -199,6 +201,44 @@ impl LauncherView {
         self.rows = rows;
         self.selected = self.first_item().unwrap_or(0);
         self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    /// Shows `answer` (a quick action's result) in place of the list.
+    pub(super) fn show_answer(&mut self, mut answer: super::ask::Answer, cx: &mut Context<Self>) {
+        match answer.events.take() {
+            Some(events) => self.listen(answer, events, cx),
+            None => {
+                self.answer = Some(answer);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Shows `answer` and feeds it the events of its request as they arrive.
+    fn listen(
+        &mut self,
+        answer: super::ask::Answer,
+        events: flume::Receiver<crate::launcher::ai::AiEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = answer.id;
+        self.answer = Some(answer);
+        cx.spawn(async move |this, cx| {
+            while let Ok(event) = events.recv_async().await {
+                let alive = this.update(cx, |this, cx| {
+                    if let Some(answer) = this.answer.as_mut().filter(|a| a.id == id) {
+                        if answer.apply(event) {
+                            cx.notify();
+                        }
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -248,8 +288,8 @@ impl LauncherView {
 
     fn run_with(&mut self, alt: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(answer) = &self.answer {
-            // Enter in the answer copies it and closes.
-            if answer.copy(cx) {
+            // Enter in the answer copies it (or pastes it over the selection) and closes.
+            if answer.enter(alt, cx) {
                 super::forget(cx);
                 window.remove_window();
             }
@@ -283,26 +323,23 @@ impl LauncherView {
                 window.remove_window();
             }
             Outcome::KeepOpen => {}
+            Outcome::Quick(index) => {
+                let target = super::previous_window(cx);
+                if super::native::is_terminal(target) {
+                    self.answer = Some(super::ask::Answer::notice(
+                        "Thao tác nhanh".to_owned(),
+                        super::quick::TERMINAL_NOTE.to_owned(),
+                    ));
+                    cx.notify();
+                } else {
+                    super::forget(cx);
+                    window.remove_window();
+                    super::quick::run(index, target, cx);
+                }
+            }
             Outcome::Ask(question) => {
                 let (answer, events) = super::ask::Answer::start(&question);
-                let id = answer.id;
-                self.answer = Some(answer);
-                cx.spawn(async move |this, cx| {
-                    while let Ok(event) = events.recv_async().await {
-                        let alive = this.update(cx, |this, cx| {
-                            if let Some(answer) = this.answer.as_mut().filter(|a| a.id == id) {
-                                if answer.apply(event) {
-                                    cx.notify();
-                                }
-                            }
-                        });
-                        if alive.is_err() {
-                            break;
-                        }
-                    }
-                })
-                .detach();
-                cx.notify();
+                self.listen(answer, events, cx);
             }
             Outcome::Notice(title, text) => {
                 self.answer = Some(super::ask::Answer::notice(title, text));

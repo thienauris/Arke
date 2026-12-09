@@ -36,7 +36,11 @@ pub(crate) fn load() -> Option<String> {
             return Some(k.to_owned());
         }
     }
-    let bytes = std::fs::read(path()?).ok()?;
+    let path = path()?;
+    if !path.exists() {
+        import_from_tinycast(&path);
+    }
+    let bytes = std::fs::read(path).ok()?;
     let plain = unprotect(&bytes)?;
     let key = String::from_utf8(plain).ok()?;
     let key = key.trim();
@@ -63,6 +67,42 @@ pub(crate) fn save(key: &str) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, sealed).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+/// Where Tinycast kept its key: `Ai.ApiKey` in `%APPDATA%\TinycastWin\settings.json`.
+fn tinycast_settings() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("TinycastWin").join("settings.json"))
+}
+
+/// The key inside Tinycast's `settings.json` text (it may start with a BOM).
+#[must_use]
+fn tinycast_key(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
+    let key = v.pointer("/Ai/ApiKey")?.as_str()?.trim();
+    (!key.is_empty()).then(|| key.to_owned())
+}
+
+/// First run: takes over the key Tinycast has saved, so it need not be typed again. Tried once
+/// (a marker file stays), so a key cleared later is not brought back. Tinycast's file is only
+/// read, and the key is never logged.
+fn import_from_tinycast(target: &std::path::Path) {
+    let marker = target.with_extension("imported");
+    if marker.exists() {
+        return;
+    }
+    if let Some(key) = tinycast_settings()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| tinycast_key(&text))
+    {
+        match save(&key) {
+            Ok(()) => log::info!("launcher: took over the Gemini key from Tinycast"),
+            Err(err) => log::warn!("launcher: could not take over Tinycast's key: {err}"),
+        }
+    }
+    if let Some(dir) = marker.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(marker, b"");
 }
 
 fn protect(data: &[u8]) -> Option<Vec<u8>> {
@@ -120,7 +160,18 @@ fn transform(data: &[u8], seal: bool) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{protect, unprotect};
+    use super::{protect, tinycast_key, unprotect};
+
+    #[test]
+    fn the_tinycast_key_is_found() {
+        assert_eq!(
+            tinycast_key("\u{feff}{\"Hotkey\":\"Alt+Space\",\"Ai\":{\"ApiKey\":\" k1 \",\"Model\":\"m\"}}").as_deref(),
+            Some("k1")
+        );
+        assert_eq!(tinycast_key("{\"Ai\":{\"ApiKey\":\"\"}}"), None);
+        assert_eq!(tinycast_key("{}"), None);
+        assert_eq!(tinycast_key("not json"), None);
+    }
 
     #[test]
     fn dpapi_round_trips_and_hides_the_text() {
