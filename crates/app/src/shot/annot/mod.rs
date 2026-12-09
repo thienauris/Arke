@@ -16,6 +16,7 @@ pub(crate) mod raster;
 pub(crate) mod selftest;
 pub(crate) mod text;
 pub(crate) mod tool;
+pub(crate) mod window;
 pub(crate) mod view;
 
 pub(crate) use doc::Doc;

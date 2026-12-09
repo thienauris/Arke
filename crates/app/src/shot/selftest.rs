@@ -13,6 +13,7 @@ pub(crate) const ARG: &str = "--shot-selftest";
 const PARTS: &[&str] = &[
     "capture",
     "annot",
+    "editor",
     "e2e",
     "daemon",
     "pin",
@@ -35,6 +36,7 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
     match part {
         "capture" => super::st_capture::run(report),
         "annot" => super::annot::selftest::run(report),
+        "editor" => super::annot::selftest::run_window(report),
         "e2e" => super::st_e2e::run(report),
         "daemon" => super::st_daemon::run(report),
         "pin" => super::st_pin::run(report),

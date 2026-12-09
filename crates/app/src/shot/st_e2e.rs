@@ -58,7 +58,7 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
     application().with_assets(Assets).with_quit_mode(gpui::QuitMode::Explicit).run({
         let out = out.clone();
         move |cx: &mut App| {
-            super::wire_up(cx);
+            super::wire::install_headless(cx);
             cx.spawn(async move |cx| {
                 let mut lines: Vec<String> = Vec::new();
                 let mut ok = true;

@@ -8,33 +8,75 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::App;
 
+use super::annot::tool::Tool;
 use super::{Capture, Handlers, Mode, Request, config, export, pin};
 
 static PENDING: Mutex<Option<Request>> = Mutex::new(None);
-static JOBS: OnceLock<flume::Sender<(Capture, Request)>> = OnceLock::new();
+static JOBS: OnceLock<flume::Sender<Job>> = OnceLock::new();
 
-/// Registers the handlers and the editor (once, at start, UI thread).
-pub(crate) fn install(cx: &mut App) {
-    let (tx, rx) = flume::unbounded::<(Capture, Request)>();
+/// A finished picture and what to do with it.
+struct Job {
+    /// The button pressed in the editor (`None`: no editor, the request says what to do).
+    kind: Option<Tool>,
+    image: Arc<image::RgbaImage>,
+    at: (i32, i32),
+    request: Request,
+}
+
+fn pending() -> Request {
+    PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_default()
+}
+
+fn send(job: Job) {
+    if let Some(jobs) = JOBS.get() {
+        let _ = jobs.send(job);
+    }
+}
+
+fn start_jobs(cx: &mut App) -> bool {
+    let (tx, rx) = flume::unbounded::<Job>();
     if JOBS.set(tx).is_err() {
-        return;
+        return false;
     }
     cx.spawn(async move |cx| {
-        while let Ok((capture, request)) = rx.recv_async().await {
-            let _ = cx.update(|cx| finish(capture, &request, cx));
+        while let Ok(job) = rx.recv_async().await {
+            let _ = cx.update(|cx| finish(job, cx));
         }
     })
     .detach();
     super::set_handlers(Handlers { capture: on_request, open_settings });
+    true
+}
+
+/// Registers the handlers, the editor window and the exporter its buttons call (once, at start,
+/// UI thread).
+pub(crate) fn install(cx: &mut App) {
+    if !start_jobs(cx) {
+        return;
+    }
+    super::annot::window::set_exporter(|kind, image, capture| {
+        send(Job {
+            kind: Some(kind),
+            image: Arc::new(image),
+            at: (capture.region.x, capture.region.y),
+            request: pending(),
+        });
+    });
+    super::annot::window::install(cx);
+}
+
+/// For the self-test: no editor window; a capture goes straight to what the request says.
+pub(crate) fn install_headless(cx: &mut App) {
+    if !start_jobs(cx) {
+        return;
+    }
     super::set_editor(|capture| {
-        let request = PENDING
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-            .unwrap_or_default();
-        if let Some(jobs) = JOBS.get() {
-            let _ = jobs.send((capture, request));
-        }
+        send(Job {
+            kind: None,
+            image: Arc::clone(&capture.image),
+            at: (capture.region.x, capture.region.y),
+            request: pending(),
+        });
     });
 }
 
@@ -65,11 +107,17 @@ fn on_request(request: Request, cx: &mut App) {
                     .spawn(async move { capture_for(mode) })
                     .await;
                 match capture {
-                    Some(capture) => {
+                    Some(capture) if matches!(mode, Mode::ActiveWindow) => {
                         if let Some(path) = super::open_editor(capture) {
                             log::info!("shot: saved to {}", path.display());
                         }
                     }
+                    Some(capture) => send(Job {
+                        kind: None,
+                        image: Arc::clone(&capture.image),
+                        at: (capture.region.x, capture.region.y),
+                        request: pending(),
+                    }),
                     None => log::info!("shot: nothing to capture for {mode:?}"),
                 }
             }
@@ -110,19 +158,27 @@ fn capture_for(mode: Mode) -> Option<Capture> {
     }
 }
 
-/// A capture is ready: copy / save / pin as asked (Enter in Flameshot copies, so that is the
-/// default when nothing is asked).
-fn finish(capture: Capture, request: &Request, cx: &mut App) {
+/// A picture is ready: copy / save / pin as the button or the request asked (Enter in
+/// Flameshot copies, so that is the default when nothing is asked).
+fn finish(job: Job, cx: &mut App) {
+    let Job { kind, image, at, request } = job;
     let settings = export_settings();
     let nothing_asked = !request.save && !request.clipboard && !request.pin;
-    if request.pin {
-        let img = (*capture.image).clone();
-        let place = pin::Place::Over { x: capture.region.x, y: capture.region.y };
-        if pin::open(img, place, cx).is_none() {
+    let (mut copy, mut save, mut pin_it) = (request.clipboard, request.save, request.pin);
+    match kind {
+        Some(Tool::Copy) => copy = true,
+        Some(Tool::Save) => save = true,
+        Some(Tool::Pin) => pin_it = true,
+        Some(Tool::Accept) | None => copy |= nothing_asked,
+        Some(_) => return,
+    }
+    if pin_it {
+        let place = pin::Place::Over { x: at.0, y: at.1 };
+        if pin::open((*image).clone(), place, cx).is_none() {
             log::warn!("shot: the pin window could not be made");
         }
     }
-    let save = if request.save {
+    let save = if save {
         match &request.path {
             Some(p) => export::SaveTo::Path(p.clone()),
             None => export::SaveTo::Folder,
@@ -130,11 +186,11 @@ fn finish(capture: Capture, request: &Request, cx: &mut App) {
     } else {
         export::SaveTo::Nothing
     };
-    let req = export::Request { copy: request.clipboard || nothing_asked, save };
+    let req = export::Request { copy, save };
     if !req.copy && req.save == export::SaveTo::Nothing {
         return;
     }
-    export::spawn(Arc::clone(&capture.image), req, settings, |outcomes| {
+    export::spawn(image, req, settings, |outcomes| {
         for o in outcomes {
             log::info!("shot: {}", o.message());
         }
