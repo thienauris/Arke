@@ -41,14 +41,13 @@ jobs:
         shell: bash
         # Errors also become annotations, which can be read without signing in (and without the API quota).
         run: |
-          set -o pipefail
-          cargo build --release -p arke-app --bin arke --message-format=short 2>&1 | tee build.log
-          rc=${PIPESTATUS[0]}
+          rc=0
+          cargo build --release -p arke-app --bin arke --message-format=short > build.log 2>&1 || rc=$?
+          cat build.log
           if [ "$rc" -ne 0 ]; then
             grep -E '^[^ ]+:[0-9]+:[0-9]+: error' build.log | head -40 | while IFS= read -r l; do
               f="${l%%:*}"; rest="${l#*:}"; ln="${rest%%:*}"
-              echo "::error file=$f,line=$ln::${l//$'
-'/ }"
+              echo "::error file=$f,line=$ln::$l"
             done
             grep -E '^error' build.log | head -10 | while IFS= read -r l; do echo "::error::$l"; done
             exit "$rc"
