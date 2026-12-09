@@ -1,0 +1,25 @@
+_version: 2
+# UI text: the "Add link" dialog and the folder menu row that opens it (HyperDownload).
+
+add_link.menu:
+  en: Download from a link…
+add_link.title:
+  en: Add link
+add_link.ask:
+  en: Download this link into this folder?
+add_link.link:
+  en: Link
+add_link.placeholder:
+  en: https:// or magnet link
+add_link.folder:
+  en: Save to
+add_link.browse:
+  en: Browse…
+add_link.ok:
+  en: Add
+add_link.adding:
+  en: Adding…
+add_link.not_a_link:
+  en: Enter an http, https or magnet link.
+add_link.no_folder:
+  en: Choose the folder to save into.

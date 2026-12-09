@@ -9,6 +9,7 @@ use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 
 use super::Workspace;
 use super::events::reopen_path_after_sign_in;
+use crate::add_link::{AddLinkClosed, AddLinkDialog};
 use crate::archive_password::{ArchivePasswordDialog, ArchivePasswordEvent, PasswordAsk};
 use crate::explorer::Explorer;
 use crate::motion::Leaving;
@@ -31,6 +32,8 @@ pub(super) struct Dialogs {
     net_closing: Option<Leaving<Entity<NetDialog>>>,
     /// A cancelled archive password dialog fading out.
     password_closing: Option<Leaving<Entity<ArchivePasswordDialog>>>,
+    /// "Add link", with its events.
+    add_link: Option<(Entity<AddLinkDialog>, Subscription)>,
 }
 
 impl Dialogs {
@@ -40,6 +43,11 @@ impl Dialogs {
             || self.net_closing.as_ref().map(|ghost| ghost.value.clone()),
             |slot| Some(slot.dialog.clone()),
         )
+    }
+
+    /// The "Add link" dialog to draw.
+    pub(super) fn add_link(&self) -> Option<Entity<AddLinkDialog>> {
+        self.add_link.as_ref().map(|(dialog, _)| dialog.clone())
     }
 
     /// The archive password dialog to draw: the open one, or a cancelled one fading out.
@@ -89,6 +97,26 @@ impl Workspace {
             after,
             _events: events,
         });
+        cx.notify();
+    }
+
+    /// Opens "Add link". Without a `link` the clipboard's is filled in, without a `dir` the
+    /// Downloads folder; `pasted` words it as a question about a link pasted into `dir`.
+    pub(crate) fn open_add_link(
+        &mut self,
+        link: Option<String>,
+        dir: Option<PathBuf>,
+        pasted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dialog = cx.new(|cx| AddLinkDialog::new(link, dir, pasted, window, cx));
+        let events = cx.subscribe_in(&dialog, window, |this, _, _: &AddLinkClosed, window, cx| {
+            this.dialogs.add_link = None;
+            this.focus_active(window, cx);
+            cx.notify();
+        });
+        self.dialogs.add_link = Some((dialog, events));
         cx.notify();
     }
 
