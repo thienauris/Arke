@@ -1,21 +1,25 @@
 //! The HyperDownload page: its heading with "Add link" and the button beside it. The
 //! "Downloading" and "Finished" lists are filled in under the heading.
 
-use gpui::{ClickEvent, Context, FocusHandle, Focusable, Window, div, prelude::*};
+use gpui::{ClickEvent, Context, Entity, FocusHandle, Focusable, Window, div, prelude::*};
 use rust_i18n::t;
 
 use crate::assets::Icon;
 use crate::components::{Button, ButtonSize, ButtonVariant, IconButton};
+use crate::hyperdownload::active::HdActive;
 use crate::theme::{self, UiFont as _};
 
 pub(crate) struct HyperDownloadView {
     focus: FocusHandle,
+    /// The "Downloading" list.
+    active: Entity<HdActive>,
 }
 
 impl HyperDownloadView {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
+            active: cx.new(HdActive::new),
         }
     }
 }
@@ -65,5 +69,13 @@ impl Render for HyperDownloadView {
             .gap(theme::s_12())
             .p(theme::s_16())
             .child(header)
+            .child(
+                div()
+                    .id("hd-lists")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.active.clone()),
+            )
     }
 }

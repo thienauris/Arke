@@ -110,7 +110,7 @@ Arke's implementation is independent.
 ## rustyfiles (MIT)
 
 Arke's HyperDownload support (`crates/app/src/hyperdownload`) follows the code of
-[rustyfiles](https://github.com/gelenmedya/rustyfiles) (`crates/rf-app/src/hyperdownload.rs`),
+[rustyfiles](https://github.com/gelenmedya/rustyfiles) (`crates/rf-app/src/hyperdownload.rs` and `downloads_view.rs`),
 used under the MIT License.
 
 ```text

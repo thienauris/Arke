@@ -16,6 +16,7 @@
 //! The client and its way of starting the program follow rustyfiles' `hyperdownload.rs` (MIT,
 //! see THIRD_PARTY_NOTICES.md).
 
+pub(crate) mod active;
 mod client;
 pub(crate) mod view;
 
