@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, EventEmitter, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Render, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
+    Render, Rgba, SharedString, Styled, Window, div, px,
 };
 
 use crate::{motion, theme};
@@ -102,7 +102,10 @@ fn key_target(count: usize, current: usize, key: &str, shift: bool) -> Option<us
         }
         // 1-9 pick within the ring that holds the current selection.
         digit => {
-            let n = digit.parse::<usize>().ok().filter(|n| (1..=9).contains(n))?;
+            let n = digit
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=9).contains(n))?;
             let ring = geometry::ring_of(&rings, current)?;
             if n <= ring.len {
                 ring.start + n - 1
@@ -454,7 +457,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use gpui::{Modifiers, TestAppContext};
+    use gpui::{Modifiers, TestAppContext, point};
 
     use super::*;
 

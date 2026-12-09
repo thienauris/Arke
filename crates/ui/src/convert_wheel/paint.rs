@@ -46,7 +46,7 @@ fn sector(
     outer: f32,
     mid: f32,
     step: f32,
-) -> Option<gpui::Path<Pixels>> {
+) -> Option<gpui::Path> {
     let half = step * 0.5;
     let far_from = mid - half + GAP * 0.5 / outer;
     let far_to = mid + half - GAP * 0.5 / outer;
