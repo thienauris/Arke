@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use gpui::{App, Entity, Global, WindowHandle};
 
+use crate::explorer::Services;
 use crate::global_hotkey::{Backend, SystemBackend};
 use crate::commands::canonical;
 use crate::platform::hotkey::{Chord, HotkeyError};
@@ -85,6 +86,10 @@ pub(crate) trait Provider: Send + Sync {
     fn run_alt(&self, _item: &Item, _cx: &mut App) -> Outcome {
         Outcome::Close
     }
+    /// Arke started (once, resident, UI thread): schedule background upkeep.
+    fn on_start(&self) {}
+    /// The window is about to open: refresh what the provider keeps.
+    fn on_open(&self, _cx: &mut App) {}
 }
 
 /// Key chips of a spelling like Tinycast's settings: `"Ctrl+Alt+Left"` -> `["Ctrl", "Alt", "←"]`.
@@ -125,16 +130,19 @@ impl Global for Launcher {}
 
 /// Registers the providers and keeps the key in step with `launcher_hotkey`. Once per
 /// process, UI thread, in the resident Arke.
-pub(crate) fn init(cx: &mut App) {
+pub(crate) fn init(cx: &mut App, services: &Services) {
     view::bind_keys(cx);
     let (tx, rx) = flume::bounded::<()>(4);
     cx.set_global(Launcher {
-        providers: providers::all(),
+        providers: providers::all(services),
         window: None,
         key: None,
         chord: None,
         warned: false,
     });
+    for provider in &cx.global::<Launcher>().providers {
+        provider.on_start();
+    }
     cx.spawn(async move |cx| {
         while rx.recv_async().await.is_ok() {
             cx.update(toggle);
@@ -245,6 +253,9 @@ pub(crate) fn toggle(cx: &mut App) {
         return;
     }
     let providers = cx.global::<Launcher>().providers.clone();
+    for provider in &providers {
+        provider.on_open(cx);
+    }
     let window = view::open(providers, cx);
     cx.global_mut::<Launcher>().window = window;
 }

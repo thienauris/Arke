@@ -11,6 +11,13 @@ pub(crate) fn fold(text: &str) -> String {
         .collect()
 }
 
+/// How many characters `c` becomes in [`fold`] (0 for a combining mark).
+pub(crate) fn fold_len(c: char) -> usize {
+    c.to_lowercase()
+        .filter(|c| !('\u{300}'..='\u{36F}').contains(c))
+        .count()
+}
+
 /// The words of a folded query.
 pub(crate) fn words(query: &str) -> Vec<String> {
     fold(query)

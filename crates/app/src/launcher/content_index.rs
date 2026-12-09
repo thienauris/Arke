@@ -9,12 +9,13 @@
 //! never opens cloud placeholders, and ends with an atomic rename. A search streams the file once
 //! (the system cache keeps it warm), so typing never walks or reads the documents themselves.
 //!
-//! File format: the header `ARKC1\n`, then per document `u32 path length, path (UTF-8), u64
-//! modified, u64 size, u32 text length, text (UTF-8, folded, whitespace collapsed)`, little endian.
+//! File format: the header `ARKC2\n`, then per document `u32 path length, path (UTF-8), u64
+//! modified, u64 size, u32 folded length, folded text (UTF-8, whitespace collapsed), u32 original
+//! length, original text (the same, with its accents)`, little endian. Searches match the
+//! folded text and skip the original, reading it only for the few hits they show.
 //!
 //! Differences from Tinycast: no SQLite (a flat file, scanned per search; documents only, ~200k
-//! characters kept per file), no child process (the pass is a background-priority thread), and the
-//! snippet shown is folded text.
+//! characters kept per file) and no child process (the pass is a background-priority thread).
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -27,9 +28,9 @@ use std::time::{Duration, Instant};
 use arke_core::content::{MAX_CONTENT_FILE, MAX_DOCUMENT_FILE};
 use parking_lot::Mutex;
 
-use super::fold::{fold, words};
+use super::fold::{fold, fold_len, words};
 
-const MAGIC: &[u8] = b"ARKC1\n";
+const MAGIC: &[u8] = b"ARKC2\n";
 /// Characters of a document's text that are kept (Tinycast's `maxContentChars`).
 const MAX_CHARS: usize = 200_000;
 /// Time spent extracting one document.
@@ -76,7 +77,7 @@ const DOC_EXTENSIONS: &[&str] = &[
 pub(crate) struct ContentHit {
     pub(crate) path: PathBuf,
     pub(crate) size: u64,
-    /// About 80 characters around the first word (folded text)
+    /// About 80 characters of the original text around the first word
     pub(crate) snippet: String,
 }
 
@@ -154,15 +155,15 @@ fn rebuild(folders: &[PathBuf]) -> io::Result<()> {
         let mut old = BufReader::new(file);
         let mut magic = [0u8; MAGIC.len()];
         if old.read_exact(&mut magic).is_ok() && magic == *MAGIC {
-            let mut buf = Vec::new();
-            while let Ok(Some(rec)) = read_record(&mut old, &mut buf) {
+            let (mut buf, mut orig) = (Vec::new(), Vec::new());
+            while let Ok(Some(rec)) = read_record(&mut old, &mut buf, &mut orig) {
                 let k = key(Path::new(&rec.path));
                 let same = pending.get(&k).is_some_and(|&i| {
                     docs[i].modified == rec.modified && docs[i].size == rec.size
                 });
                 if same {
                     pending.remove(&k);
-                    write_record(&mut out, &rec.path, rec.modified, rec.size, &buf)?;
+                    write_record(&mut out, &rec.path, rec.modified, rec.size, &buf, &orig)?;
                 }
             }
         }
@@ -173,13 +174,14 @@ fn rebuild(folders: &[PathBuf]) -> io::Result<()> {
             continue;
         }
         if let Some(text) = extract(&doc.path, &never) {
-            let body = fold(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+            let orig = text.split_whitespace().collect::<Vec<_>>().join(" ");
             write_record(
                 &mut out,
                 &doc.path.to_string_lossy(),
                 doc.modified,
                 doc.size,
-                body.as_bytes(),
+                fold(&orig).as_bytes(),
+                orig.as_bytes(),
             )?;
         }
         std::thread::sleep(PAUSE);
@@ -210,17 +212,26 @@ fn write_record(
     modified: u64,
     size: u64,
     body: &[u8],
+    orig: &[u8],
 ) -> io::Result<()> {
     out.write_all(&(path.len() as u32).to_le_bytes())?;
     out.write_all(path.as_bytes())?;
     out.write_all(&modified.to_le_bytes())?;
     out.write_all(&size.to_le_bytes())?;
     out.write_all(&(body.len() as u32).to_le_bytes())?;
-    out.write_all(body)
+    out.write_all(body)?;
+    out.write_all(&(orig.len() as u32).to_le_bytes())?;
+    out.write_all(orig)
 }
 
-/// The next record, its text left in `body`; `None` at the end of the file.
-fn read_record(input: &mut impl Read, body: &mut Vec<u8>) -> io::Result<Option<Record>> {
+/// A record's fixed part; the folded text (`body_len` bytes) and the original follow.
+struct Header {
+    record: Record,
+    body_len: usize,
+}
+
+/// The next record's path, stamps and folded length; `None` at the end of the file.
+fn read_header(input: &mut impl Read) -> io::Result<Option<Header>> {
     let mut n = [0u8; 4];
     if input.read(&mut n[..1])? == 0 {
         return Ok(None);
@@ -234,13 +245,37 @@ fn read_record(input: &mut impl Read, body: &mut Vec<u8>) -> io::Result<Option<R
     input.read_exact(&mut q)?;
     let size = u64::from_le_bytes(q);
     input.read_exact(&mut n)?;
-    body.resize(u32::from_le_bytes(n) as usize, 0);
-    input.read_exact(body)?;
-    Ok(Some(Record {
-        path: String::from_utf8_lossy(&path).into_owned(),
-        modified,
-        size,
+    Ok(Some(Header {
+        record: Record {
+            path: String::from_utf8_lossy(&path).into_owned(),
+            modified,
+            size,
+        },
+        body_len: u32::from_le_bytes(n) as usize,
     }))
+}
+
+fn read_len(input: &mut impl Read) -> io::Result<usize> {
+    let mut n = [0u8; 4];
+    input.read_exact(&mut n)?;
+    Ok(u32::from_le_bytes(n) as usize)
+}
+
+/// The next record whole: folded text in `body`, original in `orig`.
+fn read_record(
+    input: &mut impl Read,
+    body: &mut Vec<u8>,
+    orig: &mut Vec<u8>,
+) -> io::Result<Option<Record>> {
+    let Some(header) = read_header(input)? else {
+        return Ok(None);
+    };
+    body.resize(header.body_len, 0);
+    input.read_exact(body)?;
+    let orig_len = read_len(input)?;
+    orig.resize(orig_len, 0);
+    input.read_exact(orig)?;
+    Ok(Some(header.record))
 }
 
 /// Breadth first, so shallow folders come first if the budget ends.
@@ -374,23 +409,40 @@ pub(crate) fn search(query: &str, limit: usize, cancel: &AtomicBool) -> Vec<Cont
     let (mut phrased, mut scattered) = (Vec::new(), Vec::new());
     let mut body = Vec::new();
     while !cancel.load(Ordering::Relaxed) && phrased.len() < limit {
-        let Ok(Some(rec)) = read_record(&mut input, &mut body) else {
+        let Ok(Some(header)) = read_header(&mut input) else {
             break;
         };
-        let Ok(text) = std::str::from_utf8(&body) else {
-            continue;
+        body.resize(header.body_len, 0);
+        if input.read_exact(&mut body).is_err() {
+            break;
+        }
+        let Ok(orig_len) = read_len(&mut input) else {
+            break;
         };
-        if !words.iter().all(|w| text.contains(w.as_str())) {
+        let text = std::str::from_utf8(&body).unwrap_or("");
+        let matches = words.iter().all(|w| text.contains(w.as_str()));
+        let phrase_hit = matches && text.contains(&phrase);
+        if !(matches && (phrase_hit || scattered.len() < limit)) {
+            // The original text is skipped without being read.
+            if input.seek_relative(orig_len as i64).is_err() {
+                break;
+            }
             continue;
         }
+        let at = text.find(words[0].as_str()).unwrap_or(0);
+        let folded_pos = text[..at].chars().count();
+        let mut orig = vec![0u8; orig_len];
+        if input.read_exact(&mut orig).is_err() {
+            break;
+        }
         let hit = ContentHit {
-            path: PathBuf::from(&rec.path),
-            size: rec.size,
-            snippet: snippet(text, &words[0]),
+            path: PathBuf::from(header.record.path),
+            size: header.record.size,
+            snippet: snippet(&String::from_utf8_lossy(&orig), folded_pos),
         };
-        if text.contains(&phrase) {
+        if phrase_hit {
             phrased.push(hit);
-        } else if scattered.len() < limit {
+        } else {
             scattered.push(hit);
         }
     }
@@ -399,13 +451,22 @@ pub(crate) fn search(query: &str, limit: usize, cancel: &AtomicBool) -> Vec<Cont
     phrased
 }
 
-/// About 80 characters around the first `word` (the text is folded, whitespace collapsed).
-fn snippet(text: &str, word: &str) -> String {
-    let at = text.find(word).unwrap_or(0);
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let centre = chars.partition_point(|&(i, _)| i < at);
+/// About 80 characters of the ORIGINAL text (accents kept) around the match, which starts at
+/// character `folded_pos` of the folded text: folding is per character ([`fold_len`]), so the
+/// position maps back exactly.
+fn snippet(orig: &str, folded_pos: usize) -> String {
+    let chars: Vec<char> = orig.chars().collect();
+    let mut seen = 0;
+    let mut centre = chars.len();
+    for (i, &c) in chars.iter().enumerate() {
+        if seen >= folded_pos {
+            centre = i;
+            break;
+        }
+        seen += fold_len(c);
+    }
     let (start, end) = (centre.saturating_sub(30), (centre + 50).min(chars.len()));
-    let mut out: String = chars[start..end].iter().map(|&(_, c)| c).collect();
+    let mut out: String = chars[start..end].iter().collect();
     if start > 0 {
         out.insert(0, '…');
     }
@@ -422,24 +483,33 @@ mod tests {
     #[test]
     fn records_round_trip() {
         let mut bytes = Vec::new();
-        write_record(&mut bytes, r"C:\a\b.txt", 7, 9, b"hop dong").unwrap();
-        let mut body = Vec::new();
-        let rec = read_record(&mut bytes.as_slice(), &mut body).unwrap().unwrap();
+        write_record(&mut bytes, r"C:\a\b.txt", 7, 9, b"hop dong", "hợp đồng".as_bytes()).unwrap();
+        let (mut body, mut orig) = (Vec::new(), Vec::new());
+        let rec = read_record(&mut bytes.as_slice(), &mut body, &mut orig)
+            .unwrap()
+            .unwrap();
         assert_eq!((rec.path.as_str(), rec.modified, rec.size), (r"C:\a\b.txt", 7, 9));
         assert_eq!(body, b"hop dong");
+        assert_eq!(orig, "hợp đồng".as_bytes());
     }
 
     #[test]
     fn the_end_of_the_file_is_not_a_record() {
-        let mut body = Vec::new();
-        assert!(read_record(&mut [].as_slice(), &mut body).unwrap().is_none());
+        let (mut body, mut orig) = (Vec::new(), Vec::new());
+        assert!(
+            read_record(&mut [].as_slice(), &mut body, &mut orig)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
-    fn a_snippet_surrounds_the_word() {
-        let text = format!("{} hop dong {}", "a".repeat(100), "b".repeat(100));
-        let s = snippet(&text, "hop");
-        assert!(s.starts_with('…') && s.ends_with('…') && s.contains("hop dong"));
+    fn a_snippet_keeps_the_accents() {
+        let orig = format!("{} hợp đồng {}", "á".repeat(100), "b".repeat(100));
+        let folded = fold(&orig);
+        let pos = folded.find("hop").unwrap();
+        let s = snippet(&orig, folded[..pos].chars().count());
+        assert!(s.starts_with('…') && s.ends_with('…') && s.contains("hợp đồng"));
     }
 
     #[test]

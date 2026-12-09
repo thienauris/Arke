@@ -26,6 +26,7 @@ use gpui::App;
 
 use super::content_index;
 use super::fold::{fold, skeleton, words};
+use super::{Icon, Item, Outcome, Provider};
 use crate::explorer::Services;
 use crate::global_search::{self, GlobalSearch, NotSearchable};
 use crate::shell::{Shell, ShellError};
@@ -219,6 +220,124 @@ pub(crate) fn show_in_folder(cx: &mut App, services: &Services, hit: &FileHit) -
         return false;
     };
     crate::open_request::select_items(cx, services, folder, std::slice::from_ref(&hit.path))
+}
+
+/// Files shown for a query (Tinycast's `maxShownFiles`).
+const SHOWN: usize = 15;
+
+/// The folders searched when none are configured: the user folder and every fixed drive but the
+/// Windows one (Tinycast's `defaultFolders`).
+fn default_folders(shell: &dyn Shell) -> Vec<PathBuf> {
+    let system = std::env::var_os("SystemRoot")
+        .and_then(|r| PathBuf::from(r).ancestors().last().map(Path::to_path_buf));
+    let mut list: Vec<PathBuf> = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    list.extend(
+        global_search::local_drives(shell)
+            .into_iter()
+            .filter(|d| system.as_ref().is_none_or(|s| !same_path(d, s))),
+    );
+    list
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy()
+        .trim_end_matches('\')
+        .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches('\'))
+}
+
+/// The launcher's file source: names from Arke's index, then contents.
+pub(crate) struct FileProvider {
+    services: Services,
+    folders: Vec<PathBuf>,
+}
+
+impl FileProvider {
+    pub(crate) fn new(services: Services) -> Self {
+        let folders = default_folders(services.shell.as_ref());
+        Self { services, folders }
+    }
+}
+
+impl Provider for FileProvider {
+    fn name(&self) -> &'static str {
+        "Tệp"
+    }
+
+    fn on_start(&self) {
+        content_index::schedule_startup(self.folders.clone());
+    }
+
+    fn on_open(&self, cx: &mut App) {
+        ensure_index(cx);
+        content_index::refresh_if_stale(&self.folders, content_index::STALE_AFTER);
+    }
+
+    fn search(&self, query: &str) -> Vec<Item> {
+        static NEVER: AtomicBool = AtomicBool::new(false);
+        if query.trim().is_empty() {
+            return Vec::new();
+        }
+        match search_all(query, &self.folders, SHOWN, &NEVER) {
+            Ok(hits) => hits
+                .iter()
+                .enumerate()
+                .map(|(i, hit)| item(hit, 1000 - i as i32))
+                .collect(),
+            Err(why) => not_ready_text(why)
+                .map(|text| Item {
+                    title: text.to_owned(),
+                    ..Item::default()
+                })
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    fn run(&self, item: &Item, _cx: &mut App) -> Outcome {
+        if item.id.is_empty() {
+            return Outcome::KeepOpen;
+        }
+        if let Err(error) = open(self.services.shell.as_ref(), &hit_of(item)) {
+            log::warn!("launcher: could not open {}: {error}", item.id);
+        }
+        Outcome::Close
+    }
+
+    fn run_alt(&self, item: &Item, cx: &mut App) -> Outcome {
+        if !item.id.is_empty() {
+            show_in_folder(cx, &self.services, &hit_of(item));
+        }
+        Outcome::Close
+    }
+}
+
+/// The row for a hit.
+fn item(hit: &FileHit, score: i32) -> Item {
+    let content = hit.snippet.is_some();
+    Item {
+        id: hit.path.to_string_lossy().into_owned(),
+        title: hit.name(),
+        subtitle: hit.snippet.clone().unwrap_or_else(|| hit.location()),
+        icon: Icon::Glyph(if hit.is_dir { "\u{E8B7}" } else { "\u{E8A5}" }.to_owned()),
+        group: if content { "Nội dung" } else { "Tệp" }.to_owned(),
+        action: "Mở".to_owned(),
+        alt_action: "Mở thư mục chứa".to_owned(),
+        score: if content { score - 500 } else { score },
+        ..Item::default()
+    }
+}
+
+fn hit_of(item: &Item) -> FileHit {
+    let path = PathBuf::from(&item.id);
+    FileHit {
+        is_dir: path.is_dir(),
+        path,
+        size: None,
+        snippet: None,
+    }
 }
 
 #[cfg(test)]
