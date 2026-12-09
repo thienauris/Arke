@@ -48,6 +48,7 @@ mod context_menu;
 mod files;
 mod general;
 mod launcher_page;
+mod shot_page;
 mod registry;
 mod reset;
 mod rows;
@@ -192,6 +193,8 @@ pub(crate) struct SettingsPanel {
     hd_downloads_input: Entity<TextInput>,
     /// Launcher: the key, folders, AI and the boxes that add an entry (`launcher_page.rs`).
     launcher_inputs: Vec<Entity<TextInput>>,
+    /// Shot: its text boxes and the shortcut being recorded (`shot_page.rs`).
+    shot: shot_page::State,
     /// Keyboard shortcuts: search and the key being recorded.
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
@@ -725,6 +728,7 @@ impl SettingsPanel {
         ));
         let launcher_inputs =
             launcher_page::new_inputs(&settings, &mut subscriptions, window, cx);
+        let shot = shot_page::State::new(&mut subscriptions, window, cx);
         // The settings change from anywhere (the swatches, an image's context menu, another
         // window): the boxes follow and the page redraws.
         let store = SettingsStore::global(cx);
@@ -732,6 +736,7 @@ impl SettingsPanel {
             this.sync_accent_input(window, cx);
             this.sync_text_boxes(window, cx);
             this.sync_launcher_inputs(window, cx);
+            this.sync_shot_inputs(window, cx);
             cx.notify();
         }));
         // What the pages show of the rest of the app: the update and the problem report (About),
@@ -800,6 +805,7 @@ impl SettingsPanel {
             hd_exe_input,
             hd_downloads_input,
             launcher_inputs,
+            shot,
             shortcuts,
             backup: None,
             dropdown: None,

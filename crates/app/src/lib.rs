@@ -87,6 +87,7 @@ pub mod hyperdownload;
 mod instance;
 mod key_reorder;
 mod launcher;
+mod shot;
 mod layout;
 #[cfg(windows)]
 mod legacy_tools;
@@ -201,6 +202,11 @@ pub fn run() -> std::process::ExitCode {
     // (`launcher/selftest.rs`), with no resident Arke, tray or hotkey.
     if args.get(1).map(String::as_str) == Some(launcher::SELFTEST_ARG) {
         return launcher::run_selftest(args.get(2).cloned());
+    }
+    // `arke.exe --shot-selftest [report]`: checks Shot's configuration (`shot/selftest.rs`) on a
+    // temporary file, with no window and no resident Arke.
+    if args.get(1).map(String::as_str) == Some(shot::SELFTEST_ARG) {
+        return shot::run_selftest(args.get(2).cloned());
     }
     // `arke.exe --api <json>`: asks the running Arke, prints its reply and exits (`api.rs`).
     // `--api -` reads the request from stdin: Windows PowerShell 5.1 drops the quotes inside an
