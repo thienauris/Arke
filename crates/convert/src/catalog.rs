@@ -198,10 +198,31 @@ pub fn options(paths: &[PathBuf], tools: &Tools) -> Vec<ConversionOption> {
 }
 
 /// What the "Convert files" panel offers: Arke's own routes, the OS's, and the engines
-/// that are installed. A route that needs a missing engine is not listed (Opus is, with the
-/// engine in `missing`).
+/// that are installed. After those come the document, book, media and archive targets that
+/// need an engine that is not installed: they have it in `missing`, so the panel can show
+/// them disabled and say what to install (Opus likewise). Image targets that only
+/// ImageMagick adds are left out, so an image keeps Atlas's short wheel.
 pub fn targets(paths: &[PathBuf], tools: &Tools) -> Vec<ConversionOption> {
-    wheel_options(paths, tools, &tools.installed())
+    let mut result = wheel_options(paths, tools, &tools.installed());
+    let locked: Vec<_> = options(paths, tools)
+        .into_iter()
+        .filter(|option| {
+            !option.missing.is_empty()
+                && option.missing.iter().all(|tool| {
+                    matches!(
+                        tool,
+                        Tool::Ffmpeg
+                            | Tool::Pandoc
+                            | Tool::Office
+                            | Tool::Calibre
+                            | Tool::SevenZip
+                    )
+                })
+                && !result.iter().any(|shown| shown.target == option.target)
+        })
+        .collect();
+    result.extend(locked);
+    result
 }
 
 /// Only routes implemented by Arke, the OS, or the optional Opus encoder.

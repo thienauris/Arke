@@ -24,7 +24,9 @@ gpui-pre) and at <https://www.apache.org/licenses/LICENSE-2.0>
 
 `crates/convert` (the "Convert files" feature: format catalog, native converters, external engine
 runner, same-format actions and their tests) is ported from `crates/atlas-core/src/convert/`.
-Each file's header notes the source and the changes.
+PDF page export and OCR (`pages.rs`)
+also come from `crates/atlas-win-space/src/pdf.rs`. Each file's header notes the source and the
+changes.
 
 The format wheel (`crates/ui/src/convert_wheel.rs` and `convert_wheel/`) is ported from
 `crates/atlas-ui/src/ui/converter/{wheel,wheel_view,geometry}.rs`, and "Convert files" in the file

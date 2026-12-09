@@ -536,7 +536,9 @@ fn targets_for_a_png_are_the_wheel_of_atlas() {
 fn an_installed_engine_adds_its_targets() {
     let mut tools = Tools::default();
     let clip = [PathBuf::from("clip.mkv")];
-    assert!(targets(&clip, &tools).is_empty());
+    let locked = targets(&clip, &tools);
+    assert!(!locked.is_empty());
+    assert!(locked.iter().all(|option| option.missing == [Tool::Ffmpeg]));
     tools.0.insert(Tool::Ffmpeg, PathBuf::from("ffmpeg"));
     let offered = targets(&clip, &tools);
     assert_eq!(offered[0].target.extension, "mp4");
