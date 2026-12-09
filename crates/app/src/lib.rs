@@ -86,6 +86,7 @@ mod home;
 pub mod hyperdownload;
 mod instance;
 mod key_reorder;
+mod launcher;
 mod layout;
 #[cfg(windows)]
 mod legacy_tools;
