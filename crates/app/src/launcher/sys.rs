@@ -10,10 +10,10 @@
 // The palette shell wires these in; until then the items are only reached by tests.
 #![allow(dead_code, reason = "wired in by the palette shell (tc-shell)")]
 
-pub(crate) mod custom;
-pub(crate) mod hotkeys;
-pub(crate) mod snap;
-pub(crate) mod system;
+pub(super) mod custom;
+pub(super) mod hotkeys;
+pub(super) mod snap;
+pub(super) mod system;
 
 use std::collections::HashMap;
 
