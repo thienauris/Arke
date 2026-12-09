@@ -135,7 +135,7 @@ fn dispatch(config: &LauncherConfig, entry: &Entry, target: isize, ask: bool) {
     let action = entry.action.clone();
     let question = entry.confirm.clone().filter(|_| ask);
     let command = match action {
-        Action::Custom(i) => config.commands().get(i).cloned(),
+        Action::Custom(i) => config.commands.get(i).cloned(),
         _ => None,
     };
     std::thread::spawn(move || {
