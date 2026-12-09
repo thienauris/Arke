@@ -44,7 +44,10 @@ pub(crate) fn set_text(text: &str) -> Result<(), String> {
 pub(crate) fn image_size() -> Option<(u32, u32)> {
     let data = crate::platform::windows::fileops::clipboard_data().ok()??;
     match data {
-        crate::shell::ClipboardData::Dib(d) if d.len() >= 12 => {
+        crate::shell::ClipboardData::Dib(d) => {
+            if d.len() < 12 {
+                return None;
+            }
             let w = i32::from_le_bytes(d[4..8].try_into().ok()?);
             let h = i32::from_le_bytes(d[8..12].try_into().ok()?);
             Some((w.unsigned_abs(), h.unsigned_abs()))
