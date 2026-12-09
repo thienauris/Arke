@@ -26,7 +26,8 @@ impl Overlay {
 }
 
 impl Workspace {
-    /// Opens the converter for `paths` (local files) beside `at`. Without paths it stays shut.
+    /// Opens the converter for `paths` (files or folders on this PC) beside `at`. Without paths it
+    /// stays shut.
     /// While one is still converting, that one comes back instead.
     pub(crate) fn open_converter(
         &mut self,

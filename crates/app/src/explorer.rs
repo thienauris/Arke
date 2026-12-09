@@ -212,7 +212,7 @@ actions!(
         FocusOtherPane,
         /// Ctrl+Shift+A: put the selection on the shelf.
         AddToShelf,
-        /// Ctrl+Alt+C: the converter for the selected files.
+        /// Ctrl+Alt+C: the converter for the selection.
         ConvertFiles,
         /// Ctrl+= / Ctrl+- / Ctrl+0 in Quick Look: zoom the preview in, out, back to normal.
         LookZoomIn,
@@ -613,7 +613,7 @@ pub(crate) enum ExplorerEvent {
         link: Option<String>,
         dir: PathBuf,
     },
-    /// Convert these files (Workspace opens the converter beside `at`, in window coordinates).
+    /// Convert these files and folders (Workspace opens the converter beside `at`, in window coordinates).
     Convert {
         files: Vec<PathBuf>,
         at: gpui::Point<gpui::Pixels>,

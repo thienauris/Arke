@@ -15,8 +15,9 @@ use std::cell::RefCell;
 
 /// The entries in their built-in order: a folder's menu, top to bottom (the folder
 /// background's "View" with the "New" it comes after there).
-pub(crate) const DEFAULT: [&str; 20] = [
+pub(crate) const DEFAULT: [&str; 21] = [
     "open",
+    "convert",
     "new_tab",
     "new",
     "view",
@@ -234,7 +235,7 @@ mod tests {
         let order = resolve(&keys(&["properties", "bogus", "open", "properties"]));
         assert_eq!(
             &order[..4],
-            ["properties", "more_options", "open", "new_tab"]
+            ["properties", "more_options", "open", "convert"]
         );
         assert_eq!(order.len(), DEFAULT.len());
         assert_eq!(order.last(), Some(&"reveal"));
@@ -309,7 +310,7 @@ mod tests {
     #[test]
     fn a_moved_entry_joins_the_group_it_lands_in() {
         // Copy path dragged right under Open: it joins Open's group; its own keeps its separator.
-        let order = moved(&DEFAULT, 15, 1);
+        let order = moved(&DEFAULT, 16, 1);
         assert_eq!(
             arranged(&FOLDER, &order),
             [
@@ -331,7 +332,7 @@ mod tests {
         );
         // Pin dragged to the very top: with the row that follows it, into Open's group. The icon
         // row stays at the end.
-        let order = moved(&DEFAULT, 5, 0);
+        let order = moved(&DEFAULT, 6, 0);
         assert_eq!(
             arranged(&FOLDER, &order),
             [
@@ -363,7 +364,7 @@ mod tests {
             ("View", Some("view")),
             ("Refresh", Some("view")),
         ];
-        let order = moved(&DEFAULT, 1, 0);
+        let order = moved(&DEFAULT, 2, 0);
         assert_eq!(
             arranged(&background, &order),
             ["New", "Paste", "—", "View", "Refresh"]
