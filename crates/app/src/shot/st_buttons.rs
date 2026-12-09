@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 
-use super::buttons::{Rect, Tool, layout, visible_buttons};
+use super::annot::tool::{self, Tool};
+use super::buttons::{Rect, layout};
 use super::export::{self, ExportSettings, Outcome, Request, SaveTo};
 use super::filename::{Stamp, strftime};
 
@@ -59,7 +60,7 @@ pub(crate) fn run(args: Vec<String>) -> ExitCode {
 
 fn layout_checks(r: &mut Report) {
     let screen = Rect::new(0.0, 0.0, 1920.0, 1080.0);
-    let tools = visible_buttons(None);
+    let tools = tool::default_buttons();
     let cases = [
         ("middle", Rect::new(600.0, 300.0, 400.0, 300.0), false),
         ("corner", Rect::new(0.0, 0.0, 120.0, 80.0), false),
@@ -77,7 +78,7 @@ fn layout_checks(r: &mut Report) {
             format!("{} placed, inside={inside}, on screen={on_screen}, apart={distinct}", placed.len()),
         );
     }
-    let ini = visible_buttons(Some("10, 11, 17, 12"));
+    let ini = tool::parse_buttons("10, 11, 17, 12");
     r.check(
         "buttons from flameshot.ini",
         ini == vec![Tool::Copy, Tool::Save, Tool::Exit, Tool::Pin],

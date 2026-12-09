@@ -11,11 +11,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, CursorStyle, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    App, Bounds, SharedString, svg, Context, CursorStyle, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ObjectFit, Render, RenderImage, Rgba, Window, WindowKind, WindowOptions, div, img,
     point, prelude::*, px, rgba, size,
 };
 
+use super::annot::geom::Rc;
+use super::annot::raster;
+use super::annot::tool::{self, Rgb, Tool};
+use super::annot::view::{AnnotEvent, AnnotView};
+use super::annot::Doc;
+use super::buttons;
+use super::export;
 use super::sel::{self, Rect};
 use super::{Capture, MonitorInfo, Region, Source};
 
@@ -197,6 +204,34 @@ pub(crate) struct Overlay {
     view: (f32, f32),
     renders: usize,
     done: bool,
+    /// The editor over the screenshot: made when the first selection is done.
+    annot: Option<gpui::Entity<AnnotView>>,
+    /// The visible toolbar buttons, in order.
+    buttons: Vec<Tool>,
+    /// Where the bar's buttons were drawn last.
+    bar: Vec<buttons::Placed>,
+}
+
+/// How a click on a button that leaves the editor was made: Shift saves without asking, Ctrl
+/// opens the picture in its app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Variant {
+    /// A plain click or shortcut.
+    Plain,
+    /// Shift: save straight into the quick-save folder.
+    Quick,
+    /// Ctrl: open the picture in the app Windows associates with it.
+    OpenWith,
+}
+
+/// What the capture ends in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Finish {
+    /// Whatever the request asks (`wire.rs`): copy by default.
+    Accept,
+    Copy,
+    Save(Variant),
+    Pin,
 }
 
 impl Overlay {
@@ -220,6 +255,9 @@ impl Overlay {
             view: (0.0, 0.0),
             renders: 0,
             done: false,
+            annot: None,
+            buttons: Vec::new(),
+            bar: Vec::new(),
         }
     }
 
@@ -350,6 +388,10 @@ impl Overlay {
     }
 
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // With the editor up it hears the keys (its shortcuts, Enter, Esc, arrows) and tells us.
+        if self.annot.is_some() {
+            return;
+        }
         let m = e.keystroke.modifiers;
         // Shift resizes, plain moves, one pixel (ten with Ctrl).
         let step = if m.control { 10.0 } else { 1.0 };
@@ -389,30 +431,181 @@ impl Overlay {
     /// Keeps the selection (or the whole monitor): crops in the background and hands the
     /// capture to the editor.
     pub(crate) fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish(Finish::Accept, window, cx);
+    }
+
+    // ------------------------------------------------------------- the bar
+
+    fn bar_visible(&self) -> bool {
+        self.annot.is_some() && self.has_sel && self.drag == Drag::None && !self.done
+    }
+
+    /// Where the bar's buttons are (as last drawn), for the self-test.
+    pub(crate) fn bar_layout(&self) -> Vec<buttons::Placed> {
+        self.bar.clone()
+    }
+
+    pub(crate) fn has_editor(&self) -> bool {
+        self.annot.is_some()
+    }
+
+    /// The editor's active tool, for the self-test.
+    pub(crate) fn editor_tool(&self, cx: &App) -> Option<Tool> {
+        self.annot.as_ref().map(|a| a.read(cx).doc.tool)
+    }
+
+    pub(crate) fn is_done(&self) -> bool {
+        self.done
+    }
+
+    /// The editor takes the keys; the overlay's own focus when there is none yet.
+    fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == Mode::Probe {
+            return;
+        }
+        match &self.annot {
+            Some(a) => window.focus(&a.focus_handle(cx), cx),
+            None => window.focus(&self.focus, cx),
+        }
+    }
+
+    /// Makes the editor once a selection is done (the screenshot is copied into it once).
+    fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.annot.is_some() || !self.has_sel || self.drag != Drag::None || self.view.0 <= 0.0 {
+            return;
+        }
+        let scale = self.k();
+        let shot = Arc::clone(&self.shot.image);
+        let (color, codes) = super::config::with(|c| (c.color("drawColor", "#ff0000"), c.buttons()));
+        let color = tool::parse_color(&color).unwrap_or(Rgb(255, 0, 0));
+        let buttons: Vec<Tool> = codes.into_iter().filter_map(Tool::from_code).collect();
+        let lookup: Box<dyn Fn(&str) -> String> = Box::new(|name| super::config::with(|c| c.shortcut(name)));
+        let view = cx.new(|cx| AnnotView::new(shot, scale, Doc::new(color), buttons.clone(), lookup, cx));
+        cx.subscribe_in(&view, window, |this, _, ev: &AnnotEvent, window, cx| this.on_editor(ev, window, cx))
+            .detach();
+        self.buttons = buttons;
+        self.annot = Some(view);
+        self.refocus(window, cx);
+    }
+
+    fn on_editor(&mut self, ev: &AnnotEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            AnnotEvent::Leave(t) => self.leave(*t, Variant::Plain, window, cx),
+            AnnotEvent::Action(name) => {
+                match *name {
+                    "TYPE_SELECT_ALL" => self.select_all(),
+                    "TYPE_MOVE_LEFT" => self.nudge(-1.0, 0.0, -1.0, 0.0),
+                    "TYPE_MOVE_RIGHT" => self.nudge(1.0, 0.0, 1.0, 0.0),
+                    "TYPE_MOVE_UP" => self.nudge(0.0, -1.0, 0.0, -1.0),
+                    "TYPE_MOVE_DOWN" => self.nudge(0.0, 1.0, 0.0, 1.0),
+                    "TYPE_RESIZE_LEFT" => self.nudge(0.0, 0.0, -1.0, 0.0),
+                    "TYPE_RESIZE_RIGHT" => self.nudge(0.0, 0.0, 1.0, 0.0),
+                    "TYPE_RESIZE_UP" => self.nudge(0.0, 0.0, 0.0, -1.0),
+                    "TYPE_RESIZE_DOWN" => self.nudge(0.0, 0.0, 0.0, 1.0),
+                    _ => {}
+                }
+                cx.notify();
+            }
+            AnnotEvent::Unhandled(_) | AnnotEvent::PrefsChanged => {}
+        }
+    }
+
+    /// A click on a bar button (also what the self-test does): the editor's tools go to the
+    /// editor, the others end the capture.
+    pub(crate) fn press_button(&mut self, tool: Tool, variant: Variant, window: &mut Window, cx: &mut Context<Self>) {
+        match tool {
+            Tool::Copy | Tool::Save | Tool::Pin | Tool::Accept | Tool::Exit => self.leave(tool, variant, window, cx),
+            t => {
+                if let Some(a) = self.annot.clone() {
+                    a.update(cx, |v, cx| v.press_tool(t, cx));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn leave(&mut self, tool: Tool, variant: Variant, window: &mut Window, cx: &mut Context<Self>) {
+        match tool {
+            Tool::Exit => self.close(window, cx),
+            Tool::Accept => self.finish(Finish::Accept, window, cx),
+            Tool::Copy => self.finish(Finish::Copy, window, cx),
+            Tool::Save => self.finish(Finish::Save(variant), window, cx),
+            Tool::Pin => self.finish(Finish::Pin, window, cx),
+            _ => {}
+        }
+    }
+
+    /// Closes the overlay, then makes the picture (the selection with its drawings) and does
+    /// `what` with it, all off the UI thread but the pin window and the save dialog.
+    fn finish(&mut self, what: Finish, window: &mut Window, cx: &mut Context<Self>) {
         if self.done {
             return;
         }
         let local = self.selection();
-        let image = Arc::clone(&self.shot.image);
+        let shot = Arc::clone(&self.shot.image);
+        let (objs, opts) = match &self.annot {
+            Some(a) => {
+                let v = a.read(cx);
+                (v.doc.objs.clone(), v.opts)
+            }
+            None => (Vec::new(), raster::Options::default()),
+        };
+        let crop = if self.has_sel { self.sel } else { self.bounds() };
+        let crop = Rc { x: crop.x, y: crop.y, w: crop.w, h: crop.h };
+        let scale = self.k();
         let monitors = self.shot.monitors.clone();
         let origin = self.shot.monitor.bounds;
         let source = self.shot.source;
         self.close(window, cx);
-        cx.background_executor()
-            .spawn(async move {
-                let cropped = image::imageops::crop_imm(&*image, local.x as u32, local.y as u32, local.w as u32, local.h as u32)
-                    .to_image();
-                let capture = Capture {
-                    image: Arc::new(cropped),
-                    region: local.translate(origin.x, origin.y),
-                    monitors,
-                    source,
-                };
-                if let Some(path) = super::open_editor(capture) {
-                    log::info!("shot: saved to {}", path.display());
+        cx.spawn(async move |_, cx| {
+            let image = cx
+                .background_executor()
+                .spawn(async move {
+                    if objs.is_empty() {
+                        image::imageops::crop_imm(&*shot, local.x as u32, local.y as u32, local.w as u32, local.h as u32)
+                            .to_image()
+                    } else {
+                        raster::render_crop(&shot, crop, scale, &objs, opts)
+                    }
+                })
+                .await;
+            let region = local.translate(origin.x, origin.y);
+            let image = Arc::new(image);
+            match what {
+                Finish::Accept => {
+                    let capture = Capture { image, region, monitors, source };
+                    if let Some(path) = super::open_editor(capture) {
+                        log::info!("shot: saved to {}", path.display());
+                    }
                 }
-            })
-            .detach();
+                Finish::Copy => {
+                    let req = export::Request { copy: true, save: export::SaveTo::Nothing };
+                    export::spawn(image, req, super::wire::export_settings(), |o| log_outcomes(&o));
+                }
+                Finish::Pin => {
+                    let place = super::pin::Place::Over { x: region.x, y: region.y };
+                    let pinned = cx.update(|cx| super::pin::open((*image).clone(), place, cx).is_some());
+                    if !pinned {
+                        log::warn!("shot: the pin window could not be made");
+                    }
+                }
+                Finish::Save(Variant::OpenWith) => {
+                    export::spawn_open_in_app(image, super::wire::export_settings(), |r| match r {
+                        Ok(p) => log::info!("shot: opened {}", p.display()),
+                        Err(e) => log::warn!("shot: could not open the picture: {e}"),
+                    });
+                }
+                Finish::Save(Variant::Quick) => quick_save(image),
+                Finish::Save(Variant::Plain) => {
+                    if super::config::with(|c| c.flag("savePathFixed", false)) {
+                        quick_save(image);
+                    } else {
+                        save_with_dialog(image, cx).await;
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     fn cursor(&self) -> CursorStyle {
@@ -458,6 +651,62 @@ impl Focusable for Overlay {
     }
 }
 
+fn log_outcomes(outcomes: &[export::Outcome]) {
+    for o in outcomes {
+        log::info!("shot: {}", o.message());
+    }
+}
+
+/// Saves into the quick-save folder under a name from the pattern, in the background.
+fn quick_save(image: Arc<image::RgbaImage>) {
+    let req = export::Request { copy: false, save: export::SaveTo::Folder };
+    export::spawn(image, req, super::wire::export_settings(), |o| log_outcomes(&o));
+}
+
+/// Asks where to save (after the overlay is gone, so the dialog is not behind it), writes the
+/// file in the background and shows it selected in Arke.
+async fn save_with_dialog(image: Arc<image::RgbaImage>, cx: &mut gpui::AsyncApp) {
+    let settings = super::wire::export_settings();
+    let suggested = export::dialog_default_path(&settings);
+    let name = suggested.file_name().map(|n| n.to_string_lossy().into_owned());
+    let dir = settings.save_path.clone();
+    let rx = cx.update(|cx| cx.prompt_for_new_path(&dir, name.as_deref()));
+    let Ok(Ok(Some(mut path))) = rx.await else {
+        return;
+    };
+    if path.extension().is_none() {
+        path.set_extension(&settings.ext);
+    }
+    let target = path.clone();
+    let quality = settings.jpeg_quality;
+    let copy_path = settings.copy_path_after_save;
+    let result = cx
+        .background_executor()
+        .spawn(async move {
+            export::save_image(&image, &target, quality)?;
+            if copy_path {
+                let _ = super::clip::set_text(&target.to_string_lossy());
+            }
+            Ok::<(), String>(())
+        })
+        .await;
+    match result {
+        Ok(()) => {
+            log::info!("shot: Capture saved as {}", path.display());
+            if let Some(folder) = path.parent() {
+                let folder = folder.to_string_lossy().into_owned();
+                super::config::with(|c| c.set("savePath", &folder));
+            }
+            cx.update(|cx| {
+                if let Some(services) = super::services() {
+                    export::reveal_in_arke(cx, services, &path);
+                }
+            });
+        }
+        Err(e) => log::warn!("shot: Error trying to save as {}: {e}", path.display()),
+    }
+}
+
 fn fill(x: f32, y: f32, w: f32, h: f32, color: Rgba) -> gpui::Div {
     div().absolute().left(px(x)).top(px(y)).w(px(w.max(0.0))).h(px(h.max(0.0))).bg(color)
 }
@@ -467,6 +716,7 @@ impl Render for Overlay {
         let vp = window.viewport_size();
         self.view = (f32::from(vp.width), f32::from(vp.height));
         self.renders += 1;
+        self.ensure_editor(window, cx);
         let (w, h) = self.view;
         let look = self.look;
         let dim = rgba(u32::from(look.dim));
@@ -499,7 +749,7 @@ impl Render for Overlay {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus, cx);
+                    this.refocus(window, cx);
                     let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
                     if e.click_count >= 2 && this.has_sel && this.sel.contains(x, y) {
                         this.accept(window, cx);
@@ -525,6 +775,10 @@ impl Render for Overlay {
                     cx.notify();
                 }),
             );
+        if let Some(a) = &self.annot {
+            // The editor fills the window over the screenshot; the dimming and the bar go over it.
+            root = root.child(div().absolute().top_0().left_0().size_full().child(a.clone()));
+        }
         if self.has_sel {
             let s = self.sel;
             root = root
@@ -576,6 +830,64 @@ impl Render for Overlay {
             }
         } else {
             root = root.child(fill(0.0, 0.0, w, h, dim));
+        }
+        if self.bar_visible() {
+            let s = self.sel;
+            let (placed, _inside) = buttons::layout(
+                buttons::Rect::new(s.x, s.y, s.w, s.h),
+                buttons::Rect::new(0.0, 0.0, w, h),
+                &self.buttons,
+            );
+            self.bar.clone_from(&placed);
+            let active = self.annot.as_ref().map_or(Tool::None, |a| a.read(cx).doc.tool);
+            let [r, g, bl] = look.accent;
+            let dark = tool::is_dark(Rgb(r, g, bl));
+            let icon_color = if dark { rgba(0xFFFFFFFF) } else { rgba(0x000000FF) };
+            for p in placed {
+                let info = p.tool.info();
+                let on = p.tool == active && info.drawing;
+                let this_tool = p.tool;
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(px(p.rect.x))
+                        .top(px(p.rect.y))
+                        .w(px(buttons::BUTTON_SIZE))
+                        .h(px(buttons::BUTTON_SIZE))
+                        .rounded(px(4.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_1()
+                        .border_color(if on { rgba(0xFFFFFFFF) } else { look.accent(0xFF) })
+                        .bg(if on { rgba(0x1F2937FF) } else { look.accent(0xFF) })
+                        .cursor(CursorStyle::PointingHand)
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                                let variant = if e.modifiers.control {
+                                    Variant::OpenWith
+                                } else if e.modifiers.shift {
+                                    Variant::Quick
+                                } else {
+                                    Variant::Plain
+                                };
+                                this.press_button(this_tool, variant, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(
+                            svg()
+                                .path(SharedString::from(format!("shot/{}.svg", info.icon)))
+                                .size(px(20.))
+                                .flex_none()
+                                .text_color(if on { rgba(0xFFFFFFFF) } else { icon_color }),
+                        ),
+                );
+            }
+        } else {
+            self.bar.clear();
         }
         root
     }

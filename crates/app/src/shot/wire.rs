@@ -197,7 +197,7 @@ fn finish(job: Job, cx: &mut App) {
     });
 }
 
-fn export_settings() -> export::ExportSettings {
+pub(super) fn export_settings() -> export::ExportSettings {
     let cfg = config::Config::load(&config::config_path());
     export::ExportSettings::from_ini(|k| cfg.get(k).map(str::to_owned))
 }

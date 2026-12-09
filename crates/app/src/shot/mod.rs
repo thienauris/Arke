@@ -25,6 +25,7 @@ pub(crate) mod keys;
 pub(crate) mod pin;
 mod st_pin;
 pub(crate) mod buttons;
+mod st_bar;
 pub(crate) mod clip;
 pub(crate) mod export;
 pub(crate) mod filename;
@@ -46,6 +47,18 @@ pub(crate) use daemon::{init, observe_status, snipping_warning, status, turn_off
 pub(crate) use provider::ShotProvider;
 pub(crate) use wire::install as wire_up;
 
+
+static SERVICES: OnceLock<crate::explorer::Services> = OnceLock::new();
+
+/// The file-system services of this Arke (once, at start): what showing a saved file in a folder
+/// window needs.
+pub(crate) fn set_services(services: crate::explorer::Services) {
+    let _ = SERVICES.set(services);
+}
+
+pub(crate) fn services() -> Option<&'static crate::explorer::Services> {
+    SERVICES.get()
+}
 
 /// Name shown to the user.
 pub(crate) const NAME: &str = "Shot";

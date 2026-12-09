@@ -2,6 +2,8 @@
 //! `flameshot.ini` stays compatible) and where each goes (FlameSharp's `placeButtons`, which is
 //! Flameshot's `ButtonHandler::updatePosition`). Pure geometry: the overlay draws the result.
 
+use super::annot::tool::Tool;
+
 pub(crate) const BUTTON_SIZE: f32 = 35.0;
 /// Whole pixels, as in the Go constants (35 / 4 is 8 there).
 pub(crate) const BUTTON_SEP: f32 = 8.0;
@@ -49,131 +51,6 @@ impl Rect {
     fn inflate(&self, d: f32) -> Self {
         Self::new(self.x - d, self.y - d, self.w + 2.0 * d, self.h + 2.0 * d)
     }
-}
-
-/// The buttons, with Flameshot's tool numbers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(i32)]
-pub(crate) enum Tool {
-    Pencil = 0,
-    Line = 1,
-    Arrow = 2,
-    Selection = 3,
-    Rectangle = 4,
-    Circle = 5,
-    Marker = 6,
-    Move = 8,
-    Undo = 9,
-    Copy = 10,
-    Save = 11,
-    Exit = 12,
-    Pixelate = 15,
-    Redo = 16,
-    Pin = 17,
-    Text = 18,
-    Counter = 19,
-    SizeUp = 20,
-    SizeDown = 21,
-    Invert = 22,
-    Accept = 23,
-}
-
-/// What a tool is called, what it does, its icon, its `[Shortcuts]` key and default shortcut.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ToolInfo {
-    pub(crate) tool: Tool,
-    pub(crate) key: &'static str,
-    pub(crate) name: &'static str,
-    pub(crate) desc: &'static str,
-    pub(crate) icon: &'static str,
-    pub(crate) shortcut: &'static str,
-    /// Stays selected after a click (a drawing tool); the others act at once.
-    pub(crate) drawing: bool,
-}
-
-const fn t(
-    tool: Tool,
-    key: &'static str,
-    name: &'static str,
-    desc: &'static str,
-    icon: &'static str,
-    shortcut: &'static str,
-    drawing: bool,
-) -> ToolInfo {
-    ToolInfo { tool, key, name, desc, icon, shortcut, drawing }
-}
-
-/// The tools in Flameshot's button order.
-pub(crate) const TOOLS: [ToolInfo; 21] = [
-    t(Tool::Pencil, "TYPE_PENCIL", "Pencil", "Set the Pencil as the paint tool", "pencil-simple", "P", true),
-    t(Tool::Line, "TYPE_DRAWER", "Line", "Set the Line as the paint tool", "line-segment", "D", true),
-    t(Tool::Arrow, "TYPE_ARROW", "Arrow", "Set the Arrow as the paint tool", "arrow-down-left", "A", true),
-    t(Tool::Selection, "TYPE_SELECTION", "Rectangular Selection", "Set Selection as the paint tool", "selection", "S", true),
-    t(Tool::Rectangle, "TYPE_RECTANGLE", "Rectangle", "Set the Rectangle as the paint tool", "square", "R", true),
-    t(Tool::Circle, "TYPE_CIRCLE", "Circle", "Set the Circle as the paint tool", "circle", "C", true),
-    t(Tool::Marker, "TYPE_MARKER", "Marker", "Set the Marker as the paint tool", "highlighter", "M", true),
-    t(Tool::Text, "TYPE_TEXT", "Text", "Add text to your capture", "text-t", "T", true),
-    t(Tool::Pixelate, "TYPE_PIXELATE", "Pixelate", "Set Pixelate as the paint tool.", "checkerboard", "B", true),
-    t(Tool::Invert, "TYPE_INVERT", "Invert", "Set Inverter as the paint tool", "circle-half", "I", true),
-    t(Tool::Counter, "TYPE_CIRCLECOUNT", "Circle Counter", "Add an autoincrementing counter bubble", "number-circle-one", "", true),
-    t(Tool::Move, "TYPE_MOVESELECTION", "Move", "Move the selection area", "arrows-out-cardinal", "Ctrl+M", true),
-    t(Tool::Undo, "TYPE_UNDO", "Undo", "Undo the last modification", "arrow-counter-clockwise", "Ctrl+Z", false),
-    t(Tool::Redo, "TYPE_REDO", "Redo", "Redo the next modification", "arrow-clockwise", "Ctrl+Shift+Z", false),
-    t(Tool::Copy, "TYPE_COPY", "Copy", "Copy selection to clipboard", "copy", "Ctrl+C", false),
-    t(Tool::Save, "TYPE_SAVE", "Save", "Save screenshot to a file", "floppy-disk", "Ctrl+S", false),
-    t(Tool::Accept, "TYPE_ACCEPT", "Accept", "Accept the capture", "check", "Return", false),
-    t(Tool::Exit, "TYPE_EXIT", "Exit", "Leave the capture screen", "x", "Ctrl+Q", false),
-    t(Tool::Pin, "TYPE_PIN", "Pin Tool", "Pin image on the desktop", "push-pin", "", false),
-    t(Tool::SizeUp, "TYPE_SIZEINCREASE", "Increase Tool Size", "Increase the size of the other tools", "plus", "", false),
-    t(Tool::SizeDown, "TYPE_SIZEDECREASE", "Decrease Tool Size", "Decrease the size of the other tools", "minus", "", false),
-];
-
-impl Tool {
-    /// Flameshot's number for the tool, as `flameshot.ini` stores it.
-    pub(crate) fn number(self) -> i32 {
-        self as i32
-    }
-
-    pub(crate) fn from_number(n: i32) -> Option<Self> {
-        TOOLS.iter().map(|i| i.tool).find(|t| t.number() == n)
-    }
-
-    pub(crate) fn info(self) -> &'static ToolInfo {
-        TOOLS
-            .iter()
-            .find(|i| i.tool == self)
-            .unwrap_or(&TOOLS[0])
-    }
-}
-
-/// The visible buttons in toolbar order, from the `buttons=` value of `flameshot.ini` (a list of
-/// tool numbers); `None` or an empty value gives the default set (all but the size buttons).
-pub(crate) fn visible_buttons(ini_value: Option<&str>) -> Vec<Tool> {
-    let listed: Option<Vec<Tool>> = ini_value
-        .filter(|v| !v.trim().is_empty())
-        .map(|v| {
-            v.split(',')
-                .filter_map(|s| s.trim().parse::<i32>().ok())
-                .filter_map(Tool::from_number)
-                .collect()
-        });
-    TOOLS
-        .iter()
-        .map(|i| i.tool)
-        .filter(|t| match &listed {
-            Some(list) => list.contains(t),
-            None => !matches!(t, Tool::SizeUp | Tool::SizeDown),
-        })
-        .collect()
-}
-
-/// The `buttons=` value for these buttons.
-pub(crate) fn buttons_value(buttons: &[Tool]) -> String {
-    buttons
-        .iter()
-        .map(|t| t.number().to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// A button at its place.
@@ -365,6 +242,7 @@ fn place_buttons(selection: Rect, screen: Rect, n: usize) -> (Vec<(f32, f32)>, b
 
 #[cfg(test)]
 mod tests {
+    use super::super::annot::tool;
     use super::*;
 
     const SCREEN: Rect = Rect::new(0.0, 0.0, 1920.0, 1080.0);
@@ -374,24 +252,9 @@ mod tests {
     }
 
     #[test]
-    fn default_buttons_leave_out_the_size_buttons() {
-        let v = visible_buttons(None);
-        assert_eq!(v.len(), 19);
-        assert!(!v.contains(&Tool::SizeUp));
-        assert_eq!(v[0], Tool::Pencil);
-    }
-
-    #[test]
-    fn ini_value_round_trips_in_toolbar_order() {
-        let v = visible_buttons(Some("11, 10, 0, 99"));
-        assert_eq!(v, vec![Tool::Pencil, Tool::Copy, Tool::Save]);
-        assert_eq!(buttons_value(&v), "0, 10, 11");
-    }
-
-    #[test]
     fn buttons_surround_a_selection_without_overlap() {
         let sel = Rect::new(600.0, 300.0, 400.0, 300.0);
-        let tools = visible_buttons(None);
+        let tools = tool::default_buttons();
         let (placed, inside) = layout(sel, SCREEN, &tools);
         assert!(!inside);
         assert_eq!(placed.len(), tools.len());
@@ -406,7 +269,7 @@ mod tests {
 
     #[test]
     fn full_screen_selection_puts_the_buttons_inside() {
-        let tools = visible_buttons(None);
+        let tools = tool::default_buttons();
         let (placed, inside) = layout(SCREEN, SCREEN, &tools);
         assert!(inside);
         assert_eq!(placed.len(), tools.len());
@@ -415,7 +278,7 @@ mod tests {
 
     #[test]
     fn tiny_selection_in_a_corner_still_places_every_button() {
-        let tools = visible_buttons(None);
+        let tools = tool::default_buttons();
         let (placed, _) = layout(Rect::new(0.0, 0.0, 10.0, 10.0), SCREEN, &tools);
         assert_eq!(placed.len(), tools.len());
     }
