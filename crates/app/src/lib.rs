@@ -87,7 +87,6 @@ pub mod hyperdownload;
 mod instance;
 mod key_reorder;
 mod launcher;
-mod shot;
 mod layout;
 #[cfg(windows)]
 mod legacy_tools;
@@ -124,6 +123,7 @@ mod shelf;
 mod shell;
 #[cfg(windows)]
 mod shell_host;
+mod shot;
 mod spring;
 #[cfg(windows)]
 mod thumb_host;
@@ -203,9 +203,10 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(launcher::SELFTEST_ARG) {
         return launcher::run_selftest(args.get(2).cloned());
     }
-    // `arke.exe --shot-selftest [report]`: checks Shot's screen capture, no window opened.
-    if args.get(1).map(String::as_str) == Some(shot::SELFTEST_ARG) {
-        return shot::run_selftest(args.get(2).cloned());
+    // `arke.exe --shot-selftest [report]` runs every Shot part's self-check in child processes;
+    // `--shot-selftest-<part>` runs one (`shot/selftest.rs`).
+    if args.get(1).is_some_and(|a| shot::selftest::is_arg(a)) {
+        return shot::selftest::run(&args[1..]);
     }
     // `arke.exe --api <json>`: asks the running Arke, prints its reply and exits (`api.rs`).
     // `--api -` reads the request from stdin: Windows PowerShell 5.1 drops the quotes inside an

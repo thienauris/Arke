@@ -11,14 +11,15 @@
 // The editor and the hotkeys that use these come in other parts.
 #![allow(dead_code)]
 
+pub(crate) mod annot;
 mod grab;
 pub(crate) mod overlay;
 pub(crate) mod sel;
-mod selftest;
+mod st_capture;
+pub(crate) mod selftest;
 
 use std::sync::{Arc, OnceLock};
 
-pub(crate) use selftest::{ARG as SELFTEST_ARG, run as run_selftest};
 
 /// Name shown to the user.
 pub(crate) const NAME: &str = "Shot";
