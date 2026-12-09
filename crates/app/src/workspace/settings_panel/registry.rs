@@ -15,7 +15,7 @@ use rust_i18n::t;
 use super::rows::{group_with, needs};
 use super::{
     Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general, reset,
-    search, search_page, shortcuts, sorting, startup, tabs_sidebar,
+    launcher_page, search, search_page, shortcuts, sorting, startup, tabs_sidebar,
 };
 use crate::assets::Icon;
 use crate::settings::Settings;
@@ -37,6 +37,7 @@ pub(super) enum PageId {
     ContextMenu,
     Shortcuts,
     Integration,
+    Launcher,
     About,
 }
 
@@ -56,7 +57,7 @@ pub(super) struct PageDef {
 
 /// The categories, in the order the list shows them; a line goes before the last one, which is
 /// about Arke rather than a setting.
-pub(super) const PAGES: [PageDef; 11] = [
+pub(super) const PAGES: [PageDef; 12] = [
     PageDef {
         id: PageId::General,
         title: "settings.page_general",
@@ -108,6 +109,11 @@ pub(super) const PAGES: [PageDef; 11] = [
         icon: Icon::WindowStart,
     },
     PageDef {
+        id: PageId::Launcher,
+        title: "launcher.page",
+        icon: Icon::Search,
+    },
+    PageDef {
         id: PageId::About,
         title: "settings.about",
         icon: Icon::Info,
@@ -144,6 +150,13 @@ pub(super) enum GroupId {
     WindowsShell,
     Programs,
     HyperDownload,
+    LauncherMain,
+    LauncherSources,
+    LauncherFolders,
+    LauncherLists,
+    LauncherWindows,
+    LauncherAi,
+    LauncherImport,
     AboutHead,
     AboutRows,
     AboutAdvanced,
@@ -325,6 +338,37 @@ pub(super) static GROUPS: &[GroupDef] = &[
         GroupId::HyperDownload,
         PageId::Integration,
         Some("settings.group_hyperdownload"),
+    ),
+    GroupDef::boxed(GroupId::LauncherMain, PageId::Launcher, None),
+    GroupDef::boxed(
+        GroupId::LauncherSources,
+        PageId::Launcher,
+        Some("launcher.group_sources"),
+    ),
+    GroupDef::boxed(
+        GroupId::LauncherFolders,
+        PageId::Launcher,
+        Some("launcher.group_folders"),
+    ),
+    GroupDef::boxed(
+        GroupId::LauncherLists,
+        PageId::Launcher,
+        Some("launcher.group_lists"),
+    ),
+    GroupDef::boxed(
+        GroupId::LauncherWindows,
+        PageId::Launcher,
+        Some("launcher.group_windows"),
+    ),
+    GroupDef::boxed(
+        GroupId::LauncherAi,
+        PageId::Launcher,
+        Some("launcher.group_ai"),
+    ),
+    GroupDef::boxed(
+        GroupId::LauncherImport,
+        PageId::Launcher,
+        Some("launcher.group_import"),
     ),
     GroupDef::bare(GroupId::AboutHead, PageId::About),
     GroupDef::boxed(GroupId::AboutRows, PageId::About, None),
@@ -1345,6 +1389,222 @@ pub(super) static ROWS: &[Row] = &[
     .holds(plain!(hyperdownload_downloads, |s| command_words(
         &s.hyperdownload_downloads
     ))),
+    // Launcher.
+    Row::new(
+        (P::Launcher, G::LauncherMain, 10),
+        "launcher-enabled",
+        "launcher.enabled",
+        launcher_page::enabled,
+    )
+    .words(&["tinycast", "command bar", "palette", "bảng lệnh"])
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.enabled != d.launcher.enabled,
+        copy: |to, from| to.launcher.enabled = from.launcher.enabled,
+        words: |s| on_off(s.launcher.enabled),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherMain, 20),
+        "launcher-hotkey",
+        "launcher.hotkey",
+        launcher_page::hotkey,
+    )
+    .words(&["shortcut", "alt+space", "phím tắt"])
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.hotkey != d.launcher.hotkey,
+        copy: |to, from| to.launcher.hotkey.clone_from(&from.launcher.hotkey),
+        words: |s| Cow::Owned(s.launcher.hotkey.clone()),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 10),
+        "launcher-src-apps",
+        "launcher.source_apps",
+        launcher_page::source_apps,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("apps") != d.launcher.source_on("apps"),
+        copy: |to, from| to.launcher.set_source("apps", from.launcher.source_on("apps")),
+        words: |s| on_off(s.launcher.source_on("apps")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 20),
+        "launcher-src-files",
+        "launcher.source_files",
+        launcher_page::source_files,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("files") != d.launcher.source_on("files"),
+        copy: |to, from| to.launcher.set_source("files", from.launcher.source_on("files")),
+        words: |s| on_off(s.launcher.source_on("files")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 30),
+        "launcher-src-content",
+        "launcher.source_content",
+        launcher_page::source_content,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("content") != d.launcher.source_on("content"),
+        copy: |to, from| to.launcher.set_source("content", from.launcher.source_on("content")),
+        words: |s| on_off(s.launcher.source_on("content")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 40),
+        "launcher-src-windows",
+        "launcher.source_windows",
+        launcher_page::source_windows,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("windows") != d.launcher.source_on("windows"),
+        copy: |to, from| to.launcher.set_source("windows", from.launcher.source_on("windows")),
+        words: |s| on_off(s.launcher.source_on("windows")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 50),
+        "launcher-src-quicklinks",
+        "launcher.source_quicklinks",
+        launcher_page::source_quicklinks,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("quicklinks") != d.launcher.source_on("quicklinks"),
+        copy: |to, from| to.launcher.set_source("quicklinks", from.launcher.source_on("quicklinks")),
+        words: |s| on_off(s.launcher.source_on("quicklinks")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 60),
+        "launcher-src-snippets",
+        "launcher.source_snippets",
+        launcher_page::source_snippets,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("snippets") != d.launcher.source_on("snippets"),
+        copy: |to, from| to.launcher.set_source("snippets", from.launcher.source_on("snippets")),
+        words: |s| on_off(s.launcher.source_on("snippets")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 70),
+        "launcher-src-commands",
+        "launcher.source_commands",
+        launcher_page::source_commands,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("commands") != d.launcher.source_on("commands"),
+        copy: |to, from| to.launcher.set_source("commands", from.launcher.source_on("commands")),
+        words: |s| on_off(s.launcher.source_on("commands")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 80),
+        "launcher-src-emoji",
+        "launcher.source_emoji",
+        launcher_page::source_emoji,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("emoji") != d.launcher.source_on("emoji"),
+        copy: |to, from| to.launcher.set_source("emoji", from.launcher.source_on("emoji")),
+        words: |s| on_off(s.launcher.source_on("emoji")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 90),
+        "launcher-src-units",
+        "launcher.source_units",
+        launcher_page::source_units,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("units") != d.launcher.source_on("units"),
+        copy: |to, from| to.launcher.set_source("units", from.launcher.source_on("units")),
+        words: |s| on_off(s.launcher.source_on("units")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherSources, 100),
+        "launcher-src-ai",
+        "launcher.source_ai",
+        launcher_page::source_ai,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.source_on("ai") != d.launcher.source_on("ai"),
+        copy: |to, from| to.launcher.set_source("ai", from.launcher.source_on("ai")),
+        words: |s| on_off(s.launcher.source_on("ai")),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherFolders, 10),
+        "launcher-folders",
+        "launcher.folders",
+        launcher_page::file_folders,
+    )
+    .words(&["files", "search"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Launcher, G::LauncherFolders, 20),
+        "launcher-content",
+        "launcher.content",
+        launcher_page::content_folders,
+    )
+    .words(&["contents", "full text"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Launcher, G::LauncherLists, 10),
+        "launcher-quicklinks",
+        "launcher.quicklinks",
+        launcher_page::quicklinks,
+    )
+    .words(&["web", "bookmark"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Launcher, G::LauncherLists, 20),
+        "launcher-snippets",
+        "launcher.snippets",
+        launcher_page::snippets,
+    )
+    .words(&["text", "expand"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Launcher, G::LauncherLists, 30),
+        "launcher-commands",
+        "launcher.commands",
+        launcher_page::commands,
+    )
+    .words(&["powershell", "cmd", "shell"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Launcher, G::LauncherWindows, 10),
+        "launcher-window-keys",
+        "launcher.windows",
+        launcher_page::window_keys,
+    )
+    .words(&["snap", "tile", "half", "maximize", "nửa trái"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Launcher, G::LauncherAi, 10),
+        "launcher-ai-key",
+        "launcher.ai_key",
+        launcher_page::ai_key,
+    )
+    .words(&["gemini", "api key"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Launcher, G::LauncherAi, 20),
+        "launcher-ai-model",
+        "launcher.ai_model",
+        launcher_page::ai_model,
+    )
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Launcher, G::LauncherAi, 30),
+        "launcher-ai-images",
+        "launcher.ai_images",
+        launcher_page::ai_images,
+    )
+    .holds(Holds::Value(Value {
+        differs: |s, d| s.launcher.ai_images != d.launcher.ai_images,
+        copy: |to, from| to.launcher.ai_images = from.launcher.ai_images,
+        words: |s| on_off(s.launcher.ai_images),
+    })),
+    Row::new(
+        (P::Launcher, G::LauncherImport, 10),
+        "launcher-import",
+        "launcher.import",
+        launcher_page::import,
+    )
+    .words(&["tinycast"]),
     // About and updates.
     Row::new(
         (P::About, G::AboutHead, 10),
