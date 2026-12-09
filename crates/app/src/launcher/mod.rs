@@ -8,6 +8,9 @@
 //! [`providers::all`]. `search` runs on a background thread (never block the UI in it);
 //! `run` runs on the UI thread.
 
+mod content_index;
+mod files;
+mod fold;
 mod providers;
 mod view;
 
