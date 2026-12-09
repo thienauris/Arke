@@ -26,6 +26,11 @@ gpui-pre) and at <https://www.apache.org/licenses/LICENSE-2.0>
 runner, same-format actions and their tests) is ported from `crates/atlas-core/src/convert/`.
 Each file's header notes the source and the changes.
 
+The format wheel (`crates/ui/src/convert_wheel.rs` and `convert_wheel/`) is ported from
+`crates/atlas-ui/src/ui/converter/{wheel,wheel_view,geometry}.rs`, and "Convert files" in the file
+menu, the command palette and its shortcut from `ui/shell_context_menu.rs` and `ui/converter/mod.rs`.
+Atlas is licensed under the AGPL, version 3.0 or later; here under version 3.0 (see `LICENSE`).
+
 ## nucleo (0.5) / nucleo-matcher
 
 - License: Mozilla Public License 2.0
@@ -146,8 +151,3 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
-
-## Atlas File Manager (AGPL-3.0)
-
-"Convert files" (the converter, its menu row and shortcut) is ported from
-[Atlas](https://github.com/neondeex/atlas-filemanager), AGPL-3.0, copyright its authors.
