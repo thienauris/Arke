@@ -1,0 +1,91 @@
+//! Shot in the command palette: "Chụp vùng", "Chụp cửa sổ", and, while Windows keeps Print
+//! Screen for the Snipping Tool, the row that turns that off.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gpui::App;
+use parking_lot::Mutex;
+
+use super::keys::{self, Ini};
+use crate::launcher::fold::fold;
+use crate::launcher::{Icon, Item, Outcome, Provider, chips};
+
+static SNIPPING: AtomicBool = AtomicBool::new(false);
+/// The keys as the user set them (window, region), for the chips.
+static KEYS: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+
+/// Called by the daemon when it reads the ini.
+pub(super) fn publish(snipping: bool, ini: &Ini) {
+    SNIPPING.store(snipping, Ordering::Relaxed);
+    *KEYS.lock() = (ini.shortcut(keys::KEY_WINDOW), ini.shortcut(keys::KEY_REGION));
+}
+
+/// The palette source.
+pub(crate) struct ShotProvider;
+
+const REGION: &str = "region";
+const WINDOW: &str = "window";
+const SNIP: &str = "snipping";
+
+fn rows() -> Vec<(&'static str, &'static str, String, &'static str)> {
+    let (window, region) = KEYS.lock().clone();
+    let mut rows = vec![
+        (REGION, "Chụp vùng", region, "chup vung region screenshot capture shot man hinh"),
+        (WINDOW, "Chụp cửa sổ", window, "chup cua so window screenshot capture shot man hinh"),
+    ];
+    if SNIPPING.load(Ordering::Relaxed) {
+        rows.push((
+            SNIP,
+            "Tắt Snipping Tool trên phím Print",
+            String::new(),
+            "snipping tool print screen prtsc shot tat",
+        ));
+    }
+    rows
+}
+
+impl Provider for ShotProvider {
+    fn name(&self) -> &'static str {
+        "Shot"
+    }
+
+    fn search(&self, query: &str) -> Vec<Item> {
+        let q = fold(query.trim());
+        if q.is_empty() {
+            return Vec::new();
+        }
+        rows()
+            .into_iter()
+            .filter(|(_, title, _, kw)| fold(title).contains(&q) || kw.contains(&q))
+            .map(|(id, title, key, _)| Item {
+                id: id.to_owned(),
+                title: title.to_owned(),
+                subtitle: "Shot".to_owned(),
+                icon: Icon::Glyph("\u{E722}".to_owned()),
+                keys: chips(&key),
+                action: if id == SNIP { "Tắt" } else { "Chụp" }.to_owned(),
+                score: 90,
+                ..Item::default()
+            })
+            .collect()
+    }
+
+    fn run(&self, item: &Item, cx: &mut App) -> Outcome {
+        // The palette closes first (`Outcome::Close`); the capture then starts on a later turn
+        // of the foreground executor, so the palette is gone from the picture.
+        let id = item.id.clone();
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(250))
+                .await;
+            cx.update(|cx| match id.as_str() {
+                REGION => super::capture_region(cx),
+                WINDOW => super::capture_window(cx),
+                SNIP => super::turn_off_snipping(cx),
+                _ => {}
+            });
+        })
+        .detach();
+        Outcome::Close
+    }
+}

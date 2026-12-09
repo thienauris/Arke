@@ -15,6 +15,7 @@ pub(super) fn all(services: &Services) -> Vec<Arc<dyn Provider>> {
         Arc::new(super::sys::SysProvider::new()),
         Arc::new(super::files::FileProvider::new(services.clone())),
     ];
+    all.push(Arc::new(crate::shot::ShotProvider));
     all.extend(super::tools::all());
     all.push(Arc::new(super::ask::AskProvider));
     all

@@ -119,6 +119,8 @@ pub(crate) enum Request {
         /// Most hits to return, 1 to [`MAX_SEARCH_LIMIT`]
         limit: usize,
     },
+    /// Shot's command line (`gui -c`, `screen`, `config`), run by the resident Arke
+    Shot { args: Vec<String> },
 }
 
 /// How many hits a `search` returns when it doesn't say.
@@ -223,6 +225,16 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Request, ApiError> {
             Some(_) => Err(bad("\"id\" is not a string")),
         },
         "search" => parse_search(object),
+        "shot" => match object.get("args") {
+            Some(Value::Array(args)) if args.iter().all(Value::is_string) => Ok(Request::Shot {
+                args: args
+                    .iter()
+                    .filter_map(|a| a.as_str().map(str::to_owned))
+                    .collect(),
+            }),
+            None => Err(bad("\"args\" is missing")),
+            Some(_) => Err(bad("\"args\" is not a list of strings")),
+        },
         other => Err(ApiError::new(
             ErrorCode::UnknownCommand,
             format!("unknown cmd \"{other}\""),
@@ -325,6 +337,7 @@ pub(crate) fn encode_request(request: &Request) -> String {
             "limit": limit,
             "scope": "computer",
         }),
+        Request::Shot { args } => json!({ "v": VERSION, "cmd": "shot", "args": args }),
     };
     value.to_string()
 }
@@ -462,6 +475,9 @@ pub(crate) enum Action {
         target: Target,
         id: &'static str,
     },
+    Shot {
+        args: Vec<String>,
+    },
 }
 
 /// What a path is, as far as could be told in time.
@@ -588,6 +604,13 @@ fn respond(
                     select,
                 }),
             ))
+        }
+        Request::Shot { args } => {
+            // Only what the Shot command line accepts; the capture starts on the UI thread.
+            if let Err(err) = crate::shot::cli::parse(&args) {
+                return Err(bad(err));
+            }
+            Ok((ok_json(), Some(Action::Shot { args })))
         }
         Request::Run { id } => {
             let Some(command) = crate::commands::find(&id) else {
@@ -1505,6 +1528,9 @@ mod tests {
             Request::Search {
                 query: "報告 ext:pdf".into(),
                 limit: 7,
+            },
+            Request::Shot {
+                args: vec!["gui".into(), "-c".into()],
             },
         ] {
             assert_eq!(parse(encode_request(&request).as_bytes()), Ok(request));

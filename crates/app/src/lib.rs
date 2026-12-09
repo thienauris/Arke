@@ -119,6 +119,7 @@ mod saved_workspaces;
 mod search_history;
 mod session;
 mod settings;
+mod shot;
 mod shelf;
 mod shell;
 #[cfg(windows)]
@@ -201,6 +202,15 @@ pub fn run() -> std::process::ExitCode {
     // (`launcher/selftest.rs`), with no resident Arke, tray or hotkey.
     if args.get(1).map(String::as_str) == Some(launcher::SELFTEST_ARG) {
         return launcher::run_selftest(args.get(2).cloned());
+    }
+    // `arke.exe --shot-selftest [report]`: checks Shot's keys, command line and hooks in this
+    // process (`shot/selftest.rs`); registers no real key and shows nothing.
+    if args.get(1).map(String::as_str) == Some(shot::SELFTEST_ARG) {
+        return shot::run_selftest(args.get(2).cloned());
+    }
+    // `arke.exe gui -c`, `screen`, `full`, `config`: Shot's command line, as FlameSharp had it.
+    if args.get(1).is_some_and(|a| shot::cli::is_command(a)) {
+        return shot::cli::run(&args[1..]);
     }
     // `arke.exe --api <json>`: asks the running Arke, prints its reply and exits (`api.rs`).
     // `--api -` reads the request from stdin: Windows PowerShell 5.1 drops the quotes inside an
@@ -532,6 +542,8 @@ fn app_main(mut args: Args) {
             install_tray(cx, &services, &store);
             // The command palette key (ported from Tinycast); only the resident Arke owns it.
             launcher::init(cx, &services);
+            // Shot's keys (Print, Ctrl+Print); only the resident Arke owns them.
+            shot::init(cx);
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);

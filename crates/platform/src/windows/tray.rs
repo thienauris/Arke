@@ -37,6 +37,8 @@ const MENU_OPEN: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_TAKEOVER: usize = 3;
 const MENU_UPDATE: usize = 4;
+const MENU_SHOT_REGION: usize = 5;
+const MENU_SHOT_WINDOW: usize = 6;
 
 /// The menu's words, in the user's language when the menu opens.
 pub struct Labels {
@@ -46,6 +48,10 @@ pub struct Labels {
     pub takeover: String,
     /// Quits Arke.
     pub quit: String,
+    /// Shot: capture a region.
+    pub shot_region: String,
+    /// Shot: capture the window in front.
+    pub shot_window: String,
     /// Shows the update that was found; `None` when there is none.
     pub update: Option<String>,
 }
@@ -228,6 +234,8 @@ fn show_menu(hwnd: HWND) {
     let open = wide(&labels.open);
     let takeover = wide(&labels.takeover);
     let quit = wide(&labels.quit);
+    let shot_region = wide(&labels.shot_region);
+    let shot_window = wide(&labels.shot_window);
     let update: Option<Vec<u16>> = labels.update.as_deref().map(wide);
     // SAFETY: a new popup menu; nothing is passed.
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
@@ -261,6 +269,16 @@ fn show_menu(hwnd: HWND) {
     };
     // SAFETY: the menu is ours.
     let _ = unsafe { AppendMenuW(*menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+    // SAFETY: the menu is ours; the strings outlive the calls.
+    let _ = unsafe {
+        AppendMenuW(*menu, MF_STRING, MENU_SHOT_REGION, PCWSTR(shot_region.as_ptr()))
+    };
+    // SAFETY: as above.
+    let _ = unsafe {
+        AppendMenuW(*menu, MF_STRING, MENU_SHOT_WINDOW, PCWSTR(shot_window.as_ptr()))
+    };
+    // SAFETY: the menu is ours.
+    let _ = unsafe { AppendMenuW(*menu, MF_SEPARATOR, 0, PCWSTR::null()) };
     // SAFETY: the menu is ours; the string outlives the call.
     let _ = unsafe { AppendMenuW(*menu, MF_STRING, MENU_QUIT, PCWSTR(quit.as_ptr())) };
     let mut at = POINT::default();
@@ -290,6 +308,8 @@ fn show_menu(hwnd: HWND) {
         MENU_TAKEOVER => send(TrayCommand::ToggleTakeover),
         MENU_QUIT => send(TrayCommand::Quit),
         MENU_UPDATE => send(TrayCommand::Update),
+        MENU_SHOT_REGION => send(TrayCommand::ShotRegion),
+        MENU_SHOT_WINDOW => send(TrayCommand::ShotWindow),
         _ => {}
     }
 }

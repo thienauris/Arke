@@ -13,7 +13,7 @@ pub(crate) mod ai;
 mod ask;
 mod content_index;
 mod files;
-mod fold;
+pub(crate) mod fold;
 mod native;
 mod quick;
 mod providers;

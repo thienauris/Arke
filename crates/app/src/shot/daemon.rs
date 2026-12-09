@@ -1,0 +1,260 @@
+//! Shot's global keys: Print (the window in front) and Ctrl+Print (a region), or what
+//! `flameshot.ini` says. Ported from `main.go` (`updateHotkeys`, `checkPrintScreen`).
+//!
+//! Nothing here opens a dialog: a key that cannot be registered, or Windows keeping the Print
+//! key for the Snipping Tool, is a warning line in Settings > Shot (`status`), because a pop-up
+//! would take the focus from a game. The keys are re-read every 30 seconds (and on
+//! [`reload_keys`]), which also retries a key another program held.
+
+use std::any::Any;
+use std::time::{Duration, SystemTime};
+
+use gpui::{App, Global, Subscription};
+
+use super::keys::{self, Ini};
+use crate::global_hotkey::{Backend, SystemBackend};
+use crate::platform::hotkey::{Chord, HotkeyError};
+
+
+/// One of the two keys.
+struct Slot {
+    /// The stored spelling asked for now (`ctrl-print`).
+    chord: Option<String>,
+    key: Option<Box<dyn Any>>,
+    /// Why it is not registered.
+    problem: Option<String>,
+}
+
+impl Slot {
+    const fn new() -> Self {
+        Self {
+            chord: None,
+            key: None,
+            problem: None,
+        }
+    }
+}
+
+struct State {
+    window: Slot,
+    region: Slot,
+    /// Modified time of the ini last read.
+    stamp: Option<SystemTime>,
+    /// The window key is plain Print and Windows still sends it to the Snipping Tool.
+    snipping: bool,
+    /// Where each key's presses go (window key, region key).
+    tx: (flume::Sender<()>, flume::Sender<()>),
+}
+
+impl Global for State {}
+
+/// How often the ini's date is looked at (a Configuration save takes effect within this).
+const POLL: Duration = Duration::from_secs(3);
+/// Every this many polls a key that failed is tried again.
+const RETRY_EVERY: u32 = 10;
+
+/// Registers the keys and keeps them in step with the ini. Once per process, UI thread.
+pub(crate) fn init(cx: &mut App) {
+    let (win_tx, win_rx) = flume::bounded::<()>(4);
+    let (reg_tx, reg_rx) = flume::bounded::<()>(4);
+    cx.set_global(State {
+        window: Slot::new(),
+        region: Slot::new(),
+        stamp: None,
+        snipping: false,
+        tx: (win_tx, reg_tx),
+    });
+    cx.spawn(async move |cx| {
+        while win_rx.recv_async().await.is_ok() {
+            cx.update(super::capture_window);
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        while reg_rx.recv_async().await.is_ok() {
+            cx.update(super::capture_region);
+        }
+    })
+    .detach();
+    sync(true, cx);
+    cx.spawn(async move |cx| {
+        let mut turn = 0u32;
+        loop {
+            cx.background_executor().timer(POLL).await;
+            turn += 1;
+            cx.update(|cx| {
+                let stamp = modified();
+                let state = cx.global::<State>();
+                let retry = turn % RETRY_EVERY == 0
+                    && (state.window.problem.is_some() || state.region.problem.is_some());
+                if retry || state.stamp != stamp {
+                    sync(false, cx);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// Re-reads the keys now (the Configuration window saved them).
+pub(crate) fn reload_keys(cx: &mut App) {
+    if cx.has_global::<State>() {
+        sync(false, cx);
+    }
+}
+
+fn modified() -> Option<SystemTime> {
+    std::fs::metadata(keys::config_path())
+        .and_then(|m| m.modified())
+        .ok()
+}
+
+fn sync(first: bool, cx: &mut App) {
+    let ini = Ini::load(&keys::config_path());
+    let wanted_window = keys::chord_of(&ini.shortcut(keys::KEY_WINDOW));
+    let wanted_region = keys::chord_of(&ini.shortcut(keys::KEY_REGION));
+    let snipping = wanted_window.as_deref() == Some("print")
+        && !ini.bool("ignorePrntScrForcesSnipping", false)
+        && windows_keeps_print();
+    let stamp = modified();
+    let state = cx.global_mut::<State>();
+    state.stamp = stamp;
+    state.snipping = snipping;
+    super::provider::publish(snipping, &ini);
+    let (win_tx, reg_tx) = state.tx.clone();
+    update(&mut state.window, wanted_window, &win_tx);
+    update(&mut state.region, wanted_region, &reg_tx);
+    if first {
+        log::info!("shot: keys read from {}", keys::config_path().display());
+    }
+}
+
+/// Brings one slot to `wanted`. A key that works is left alone; one that failed is tried again.
+fn update(slot: &mut Slot, wanted: Option<String>, tx: &flume::Sender<()>) {
+    if slot.chord == wanted && (slot.key.is_some() || wanted.is_none()) {
+        return;
+    }
+    slot.key = None; // gives the old key back first: the new one may differ in modifiers only
+    slot.problem = None;
+    slot.chord.clone_from(&wanted);
+    let Some(chord) = wanted else {
+        return;
+    };
+    match Chord::parse(&chord)
+        .ok_or(HotkeyError::Unsupported)
+        .and_then(|c| SystemBackend.register(&c, tx.clone()))
+    {
+        Ok(key) => {
+            slot.key = Some(key);
+            log::info!("shot: {chord} registered");
+        }
+        Err(err) => {
+            log::warn!("shot: {chord} not registered: {err}");
+            slot.problem = Some(explain(&chord, &err));
+        }
+    }
+}
+
+fn explain(chord: &str, err: &HotkeyError) -> String {
+    let shown = crate::launcher::chips(&chord.replace('-', "+")).join("+");
+    if matches!(err, HotkeyError::Taken) {
+        format!(
+            "{shown} đang bị ứng dụng khác dùng (có thể là FlameSharp hoặc Tinycast cũ). Tắt ứng dụng đó hoặc đổi phím. Arke thử lại mỗi 30 giây."
+        )
+    } else {
+        format!("Không đăng ký được phím {shown} cho Shot. Đổi phím khác.")
+    }
+}
+
+/// The warning for Settings > Shot beside the keys: `Some` while a key is not registered.
+/// Never a pop-up; the page redraws on [`observe_status`].
+pub(crate) fn status(cx: &App) -> Option<String> {
+    let state = cx.try_global::<State>()?;
+    let lines: Vec<&str> = [&state.window, &state.region]
+        .into_iter()
+        .filter_map(|s| s.problem.as_deref())
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Calls `f` when [`status`] or [`snipping_warning`] may have changed.
+pub(crate) fn observe_status(cx: &mut App, f: impl FnMut(&mut App) + 'static) -> Subscription {
+    let mut f = f;
+    cx.observe_global::<State>(move |cx| f(cx))
+}
+
+/// `Some` while Windows keeps Print Screen for the Snipping Tool; [`turn_off_snipping`] fixes it.
+pub(crate) fn snipping_warning(cx: &App) -> Option<String> {
+    cx.try_global::<State>()?.snipping.then(|| {
+        "Windows đang mở Snipping Tool khi bấm Print Screen. Tắt nó để Print chụp bằng Shot (có thể cần đăng xuất rồi đăng nhập lại)."
+            .to_owned()
+    })
+}
+
+/// Stops Windows opening the Snipping Tool on Print Screen (HKCU, no admin).
+pub(crate) fn turn_off_snipping(cx: &mut App) {
+    if set_print_for_snipping(false) && cx.has_global::<State>() {
+        cx.global_mut::<State>().snipping = false;
+    }
+}
+
+const KEYBOARD: &str = r"Control Panel\Keyboard";
+const VALUE: &str = "PrintScreenKeyForSnippingEnabled";
+
+/// True unless the value says 0 (absent counts as on, as in FlameSharp).
+pub(super) fn windows_keeps_print() -> bool {
+    read_dword(KEYBOARD, VALUE) != Some(0)
+}
+
+#[cfg(windows)]
+pub(super) fn read_dword(path: &str, name: &str) -> Option<u32> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::HSTRING;
+    let mut data = 0u32;
+    let mut size = 4u32;
+    // SAFETY: data is 4 writable bytes and size says so; the strings outlive the call.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(path),
+            &HSTRING::from(name),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut data).cast()),
+            Some(&raw mut size),
+        )
+    };
+    status.is_ok().then_some(data)
+}
+
+#[cfg(windows)]
+fn set_print_for_snipping(on: bool) -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
+    use windows::core::HSTRING;
+    let value = u32::from(on);
+    // SAFETY: the slice is the four bytes of the value; the strings outlive the call.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(KEYBOARD),
+            &HSTRING::from(VALUE),
+            REG_DWORD.0,
+            Some(value.to_le_bytes().as_ptr().cast()),
+            4,
+        )
+    };
+    if status.is_err() {
+        log::warn!("shot: could not write {VALUE}: {status:?}");
+    }
+    status.is_ok()
+}
+
+#[cfg(not(windows))]
+pub(super) fn read_dword(_: &str, _: &str) -> Option<u32> {
+    Some(0)
+}
+
+#[cfg(not(windows))]
+fn set_print_for_snipping(_: bool) -> bool {
+    false
+}
