@@ -39,6 +39,8 @@ jobs:
       # No --locked: a branch may add a dependency without having run cargo to update Cargo.lock.
       - name: build
         run: cargo build --release -p arke-app --bin arke
+      - name: test launcher
+        run: 'cargo test --release -p arke-app --lib launcher:: -- --test-threads=1'
       - name: test arke-convert
         run: cargo test --release -p arke-convert -- --test-threads=1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

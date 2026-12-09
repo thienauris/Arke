@@ -11,6 +11,7 @@ use crate::explorer::Services;
 pub(super) fn all(services: &Services) -> Vec<Arc<dyn Provider>> {
     let mut all: Vec<Arc<dyn Provider>> = vec![
         Arc::new(Arke),
+        Arc::new(super::apps::AppsProvider::new()),
         Arc::new(super::sys::SysProvider::new()),
         Arc::new(super::files::FileProvider::new(services.clone())),
     ];
