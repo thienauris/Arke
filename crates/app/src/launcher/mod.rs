@@ -191,7 +191,7 @@ const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// that failed before.
 fn sync(store: &Entity<SettingsStore>, tx: &flume::Sender<()>, retry: bool, cx: &mut App) {
     tools::sync(&store.read(cx).settings.launcher);
-    let wanted = canonical(&store.read(cx).settings.launcher.arke_key());
+    let wanted = canonical(&store.read(cx).settings.launcher_hotkey);
     let launcher = cx.global_mut::<Launcher>();
     if launcher.chord == wanted && (launcher.key.is_some() || !retry) {
         return;
