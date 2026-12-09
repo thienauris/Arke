@@ -10,7 +10,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use crate::hyperdownload::{Client, Config, is_link};
+use crate::hyperdownload::{Client, configured, is_link};
 use crate::net_dialog::{field, label};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
@@ -66,7 +66,7 @@ impl AddLinkDialog {
     ) -> Self {
         let url = link.or_else(|| clipboard_link(cx)).unwrap_or_default();
         let dir = dir
-            .or_else(|| Config::detect().ok().map(|config| config.downloads))
+            .or_else(|| configured(cx).ok().map(|config| config.downloads))
             .map(|dir| dir.display().to_string())
             .unwrap_or_default();
         let link = cx.new(|cx| {
@@ -160,8 +160,9 @@ impl AddLinkDialog {
         self.error = None;
         cx.notify();
         // Starting HyperDownload can take seconds: off the UI thread.
+        let config = configured(cx);
         let added = cx.background_executor().spawn(async move {
-            let config = Config::detect()?;
+            let config = config?;
             let client = Client::connect(&config)?;
             client.add_uri(&url, &dir)
         });

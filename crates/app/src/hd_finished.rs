@@ -26,7 +26,7 @@ use crate::assets::Icon;
 use crate::components::{Button, ButtonVariant, IconButton, IconButtonSize};
 use crate::explorer::entry_visual;
 use crate::hd_history::{self, Entry};
-use crate::hyperdownload::{Client, Config};
+use crate::hyperdownload::{Client, Config, configured};
 use crate::shell::Shell;
 use crate::theme;
 
@@ -108,7 +108,7 @@ pub(crate) struct FinishedSection {
 
 impl FinishedSection {
     pub(crate) fn new(shell: Arc<dyn Shell>, cx: &mut Context<Self>) -> Self {
-        let config = Config::detect().ok();
+        let config = configured(cx).ok();
         let dir = config
             .as_ref()
             .map(|config| config.downloads.clone())

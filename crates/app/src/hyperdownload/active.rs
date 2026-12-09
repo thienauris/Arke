@@ -24,7 +24,7 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::{IconButton, IconButtonSize};
 use crate::explorer::kind_icon;
-use crate::hyperdownload::{Client, Config, Job, Status};
+use crate::hyperdownload::{Client, Config, Job, Status, configured};
 use crate::theme;
 
 /// How long after one answer the list is asked for again.
@@ -108,8 +108,9 @@ pub(crate) struct HdActive {
 
 impl HdActive {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        let found = configured(cx);
         let watch = cx.spawn(async move |this, cx| {
-            let config = match Config::detect() {
+            let config = match found {
                 Ok(config) => config,
                 Err(error) => {
                     log::warn!("HyperDownload: {error}");

@@ -20,4 +20,15 @@ pub(crate) mod active;
 mod client;
 pub(crate) mod view;
 
-pub use client::{Client, Config, Error, GlobalStat, Job, Status, choose, is_link};
+pub use client::{Client, Config, Error, GlobalStat, Job, Status, is_link};
+
+/// What [`Config::detect`] finds, with the program and download folder named in
+/// Settings > Integration > HyperDownload.
+pub(crate) fn configured(cx: &mut gpui::App) -> Result<Config, Error> {
+    let store = crate::settings::SettingsStore::global(cx);
+    let settings = &store.read(cx).settings;
+    Ok(Config::detect()?.with_overrides(
+        &settings.hyperdownload_exe,
+        &settings.hyperdownload_downloads,
+    ))
+}

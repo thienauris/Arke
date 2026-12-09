@@ -50,7 +50,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use_hyperdownload_settings(cx);
         let shell = std::sync::Arc::clone(&self.services.shell);
         let view = cx.new(|cx| HyperDownloadView::new(shell, cx));
         let focus = view.focus_handle(cx);
@@ -146,14 +145,4 @@ impl Workspace {
                 .into_any_element(),
         )
     }
-}
-
-/// Hands the HyperDownload client what Settings names.
-pub(super) fn use_hyperdownload_settings(cx: &mut App) {
-    let store = crate::settings::SettingsStore::global(cx);
-    let settings = &store.read(cx).settings;
-    crate::hyperdownload::choose(
-        &settings.hyperdownload_exe,
-        &settings.hyperdownload_downloads,
-    );
 }
