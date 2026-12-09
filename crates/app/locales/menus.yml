@@ -1357,6 +1357,17 @@ menu.redo_op:
   fr: "Rétablir %{op}"
   ko: "%{op} 다시 실행"
 # ─── Shelf
+menu.convert_files:
+  en: "Convert files"
+  zh-TW: "轉換檔案"
+  zh-CN: "转换文件"
+  de: "Dateien konvertieren"
+  es: "Convertir archivos"
+  pt-BR: "Converter arquivos"
+  ja: "ファイルを変換"
+  ru: "Преобразовать файлы"
+  fr: "Convertir des fichiers"
+  ko: "파일 변환"
 menu.add_to_shelf:
   en: Add to shelf
   zh-TW: 加到暫存架
@@ -2444,3 +2455,14 @@ access.empty_bin:
   ru: "К"
   fr: "V"
   ko: "E"
+convert.select_files:
+  en: "Select files on this PC to convert."
+  zh-TW: "請選取這台電腦上要轉換的檔案。"
+  zh-CN: "请选择此电脑上要转换的文件。"
+  de: "Wählen Sie Dateien auf diesem PC zum Konvertieren aus."
+  es: "Selecciona archivos de este equipo para convertirlos."
+  pt-BR: "Selecione arquivos deste computador para converter."
+  ja: "変換する PC 上のファイルを選択してください。"
+  ru: "Выберите файлы на этом компьютере для преобразования."
+  fr: "Sélectionnez des fichiers de ce PC à convertir."
+  ko: "변환할 이 PC의 파일을 선택하세요."

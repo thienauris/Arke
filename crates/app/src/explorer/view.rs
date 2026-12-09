@@ -377,6 +377,7 @@ impl Explorer {
             .on_action(cx.listener(Self::toggle_search_mode))
             .on_action(cx.listener(Self::copy_as_path))
             .on_action(cx.listener(Self::add_to_shelf))
+            .on_action(cx.listener(Self::convert_files))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::toggle_extensions))
             .on_action(cx.listener(Self::toggle_preview_details))
