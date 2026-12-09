@@ -103,6 +103,13 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             *slot = Some(capture);
         }
     });
+    // Options from flameshot.ini, set in memory only (nothing is written): the overlay must follow them.
+    super::config::with(|c| {
+        c.set_int("contrastOpacity", 100);
+        c.set_int("showSelectionGeometry", 1);
+        c.set_int("showSelectionGeometryHideTime", 0);
+        c.set("uiColor", "#ff8000");
+    });
     crate::crashlog::init();
     application().with_assets(Assets).with_quit_mode(gpui::QuitMode::Explicit).run(move |cx: &mut App| {
         cx.spawn(async move |cx| {
@@ -137,6 +144,11 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
                 ok = false;
                 lines.push("FAIL: overlay: window gone".into());
             }
+            if let Ok(look) = handle.update(cx, |view, _, _| view.look()) {
+                let right = look.dim == 100 && look.geometry == 1 && look.hide_ms == 0 && look.accent == [0xff, 0x80, 0x00];
+                lines.push(format!("overlay: look from the ini {look:?}: {}", if right { "ok" } else { "FAIL" }));
+                ok &= right;
+            }
             // Drag out a region (20%,20% to 60%,50%), then keep it as Enter would.
             let _ = handle.update(cx, |view, _, cx| view.sim_drag((0.2, 0.2), (0.6, 0.5), cx));
             let region = handle.update(cx, |view, _, _| (view.has_selection(), view.selection())).ok();
@@ -151,6 +163,9 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
                     lines.push(format!("FAIL: overlay: dragged region wrong: {other:?} (wanted about {want_w}x{want_h})"));
                 }
             }
+            let badge = handle.update(cx, |view, _, _| view.badge_visible()).unwrap_or(false);
+            lines.push(format!("overlay: size badge after the drag: {}", if badge { "ok" } else { "FAIL (not shown)" }));
+            ok &= badge;
             let t = Instant::now();
             let _ = handle.update(cx, |view, window, cx| view.accept(window, cx));
             let mut got = None;

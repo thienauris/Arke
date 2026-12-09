@@ -11,6 +11,7 @@
 // The editor and the hotkeys that use these come in other parts.
 #![allow(dead_code)]
 
+pub(crate) mod config;
 mod grab;
 pub(crate) mod overlay;
 pub(crate) mod sel;

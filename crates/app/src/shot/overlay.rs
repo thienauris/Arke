@@ -8,6 +8,7 @@
 //! (`place`, like `launcher/winpos.rs`) and sized with `Window::resize`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, Bounds, Context, CursorStyle, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -27,11 +28,41 @@ pub(crate) enum Mode {
     Probe,
 }
 
-/// Flameshot's `contrastOpacity` default (190 of 255).
-const DIM: f32 = 190.0 / 255.0;
-const ACCENT: u32 = 0x9B30D0;
 const HANDLE: f32 = BUTTON_HANDLE;
 const BUTTON_HANDLE: f32 = sel::BUTTON * 0.3;
+
+/// What the overlay looks like, read from `flameshot.ini` when it opens
+/// (`contrastOpacity`, `uiColor`, `showSelectionGeometry`, `showSelectionGeometryHideTime`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Look {
+    /// Alpha of the dimming outside the selection, 0..=255.
+    pub(crate) dim: u8,
+    pub(crate) accent: [u8; 3],
+    /// Where the size badge goes (0 none .. 5 centre).
+    pub(crate) geometry: i32,
+    /// How long the badge stays after a change, ms; 0 keeps it.
+    pub(crate) hide_ms: i32,
+}
+
+impl Look {
+    pub(crate) fn from_config() -> Self {
+        super::config::with(|c| {
+            let col = super::config::parse_color(&c.color("uiColor", super::config::DEFAULT_UI_COLOR))
+                .unwrap_or([0x14, 0xb8, 0xa6, 255]);
+            Self {
+                dim: c.opacity().clamp(0, 255) as u8,
+                accent: [col[0], col[1], col[2]],
+                geometry: c.int("showSelectionGeometry", 4, 0, 5),
+                hide_ms: c.int("showSelectionGeometryHideTime", 3000, 0, i32::MAX),
+            }
+        })
+    }
+
+    fn accent(&self, alpha: u8) -> Rgba {
+        let [r, g, b] = self.accent;
+        rgba((u32::from(r) << 24) | (u32::from(g) << 16) | (u32::from(b) << 8) | u32::from(alpha))
+    }
+}
 
 /// What was grabbed, ready to be shown.
 pub(crate) struct Shot {
@@ -116,6 +147,10 @@ pub(crate) struct Overlay {
     from: (f32, f32),
     start: Rect,
     moved: bool,
+    look: Look,
+    /// The badge shows until then (always when `hide_ms` is 0).
+    badge_until: Option<std::time::Instant>,
+    timer_armed: bool,
     mouse: (f32, f32),
     /// Logical size of the viewport, as last laid out.
     view: (f32, f32),
@@ -136,6 +171,9 @@ impl Overlay {
             from: (0.0, 0.0),
             start: Rect::default(),
             moved: false,
+            look: Look::from_config(),
+            badge_until: None,
+            timer_armed: false,
             mouse: (0.0, 0.0),
             view: (0.0, 0.0),
             renders: 0,
@@ -154,6 +192,21 @@ impl Overlay {
             window.focus(&self.focus, cx);
         }
         cx.notify();
+    }
+
+    fn touch_badge(&mut self) {
+        self.badge_until = Some(std::time::Instant::now() + Duration::from_millis(self.look.hide_ms as u64));
+    }
+
+    pub(crate) fn look(&self) -> Look {
+        self.look
+    }
+
+    /// Whether the size badge is up now.
+    pub(crate) fn badge_visible(&self) -> bool {
+        self.has_sel
+            && self.look.geometry != 0
+            && (self.look.hide_ms == 0 || self.badge_until.is_some_and(|t| std::time::Instant::now() < t))
     }
 
     fn bounds(&self) -> Rect {
@@ -211,6 +264,7 @@ impl Overlay {
                 self.start = Rect::new(self.from.0, self.from.1, 0.0, 0.0);
                 self.drag = Drag::Sel;
                 self.sel = sel::resize(self.start, self.side, self.from, (x, y), shift, self.bounds());
+                self.touch_badge();
             }
             Drag::Sel => {
                 self.sel = if self.side == sel::SIDE_CENTER {
@@ -218,6 +272,7 @@ impl Overlay {
                 } else {
                     sel::resize(self.start, self.side, self.from, (x, y), shift, self.bounds())
                 };
+                self.touch_badge();
             }
         }
     }
@@ -242,11 +297,13 @@ impl Overlay {
     fn select_all(&mut self) {
         self.has_sel = true;
         self.sel = self.bounds();
+        self.touch_badge();
     }
 
     fn nudge(&mut self, l: f32, t: f32, r: f32, b: f32) {
         if self.has_sel {
             self.sel = sel::nudge(self.sel, l, t, r, b, self.bounds());
+            self.touch_badge();
         }
     }
 
@@ -360,8 +417,23 @@ impl Render for Overlay {
         self.view = (f32::from(vp.width), f32::from(vp.height));
         self.renders += 1;
         let (w, h) = self.view;
-        let dim = rgba(((DIM * 255.0) as u32) & 0xFF);
-        let accent = rgba((ACCENT << 8) | 0xFF);
+        let look = self.look;
+        let dim = rgba(u32::from(look.dim));
+        let accent = look.accent(0xFF);
+        if self.badge_visible() && look.hide_ms > 0 && !self.timer_armed {
+            if let Some(until) = self.badge_until {
+                self.timer_armed = true;
+                let wait = until.saturating_duration_since(std::time::Instant::now());
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.timer_armed = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
         let mut root = div()
             .id("shot-overlay")
             .key_context("ShotOverlay")
@@ -430,24 +502,26 @@ impl Render for Overlay {
                         .bg(accent),
                 );
             }
-            // "WxH+X+Y" in physical pixels, at the bottom-right inside corner (Flameshot's default).
+            // "WxH+X+Y" in physical pixels, where `showSelectionGeometry` says (default: bottom-right).
             let text = sel::geometry_text(s, self.k());
             let (bw, bh) = (text.len() as f32 * 7.0 + 12.0, 22.0);
-            root = root.child(
-                div()
-                    .absolute()
-                    .left(px((s.x + s.w - bw).max(0.0)))
-                    .top(px((s.y + s.h - bh).max(0.0)))
-                    .w(px(bw))
-                    .h(px(bh))
-                    .px(px(6.))
-                    .flex()
-                    .items_center()
-                    .bg(rgba((ACCENT << 8) | 0xC8))
-                    .text_size(px(12.))
-                    .text_color(rgba(0xFFFFFFFF))
-                    .child(text),
-            );
+            if let Some((bx, by)) = sel::badge_origin(look.geometry, s, bw, bh).filter(|_| self.badge_visible()) {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(px(bx.max(0.0)))
+                        .top(px(by.max(0.0)))
+                        .w(px(bw))
+                        .h(px(bh))
+                        .px(px(6.))
+                        .flex()
+                        .items_center()
+                        .bg(look.accent(0xC8))
+                        .text_size(px(12.))
+                        .text_color(rgba(0xFFFFFFFF))
+                        .child(text),
+                );
+            }
         } else {
             root = root.child(fill(0.0, 0.0, w, h, dim));
         }
