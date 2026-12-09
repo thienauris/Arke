@@ -28,16 +28,12 @@ PDF page export and OCR (`pages.rs`)
 also come from `crates/atlas-win-space/src/pdf.rs`. Each file's header notes the source and the
 changes.
 
-The format wheel (`crates/ui/src/convert_wheel.rs` and `convert_wheel/`) is ported from
-`crates/atlas-ui/src/ui/converter/{wheel,wheel_view,geometry}.rs`, and "Convert files" in the file
-menu, the command palette and its shortcut from `ui/shell_context_menu.rs` and `ui/converter/mod.rs`.
-Atlas is licensed under the AGPL, version 3.0 or later; here under version 3.0 (see `LICENSE`).
-
 Also ported, from `crates/atlas-ui/src/ui/converter/`: the format wheel
 (`crates/ui/src/convert_wheel.rs` and `convert_wheel/`, from `wheel.rs`, `wheel_view.rs` and
 `geometry.rs`), the Convert / Actions panel (`crates/app/src/converter.rs`, `converter/view.rs`
 and the wording in `crates/app/locales/convert.yml`, from `mod.rs`, `render.rs` and Atlas's
 English strings), and the menu row and shortcut that open it.
+Atlas is licensed under the AGPL, version 3.0 or later; here under version 3.0 (see `LICENSE`).
 
 ## nucleo (0.5) / nucleo-matcher
 

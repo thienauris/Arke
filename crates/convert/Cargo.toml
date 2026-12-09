@@ -18,12 +18,13 @@ md-5 = "0.11"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
 parking_lot.workspace = true
 pulldown-cmark = { workspace = true, features = ["html"] }
-regex = "1"
 # The version GPUI already builds
 resvg = "0.46"
 roxmltree = "0.20"
-serde.workspace = true
 sha2.workspace = true
+# vCard rows (contacts.rs) and subtitle tags (subtitles.rs)
+regex = "1"
+serde.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 tempfile.workspace = true
