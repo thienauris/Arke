@@ -246,7 +246,7 @@ pub(crate) fn start_active_window(cx: &mut gpui::App) {
 pub(crate) enum Mode {
     /// Pick a region with the mouse, then edit (`gui`).
     #[default]
-    CliRegion,
+    Region,
     /// The window in front is pre-selected (the Print key).
     ActiveWindow,
     /// One monitor, no editor (`screen`); `None` is the one under the cursor.

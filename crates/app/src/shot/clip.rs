@@ -53,7 +53,7 @@ pub(crate) fn image_size() -> Option<(u32, u32)> {
             let img = image::load_from_memory_with_format(&p, image::ImageFormat::Png).ok()?;
             Some((img.width(), img.height()))
         }
-        crate::shell::ClipboardData::Text(_) => None,
+        _ => None,
     }
 }
 
