@@ -634,7 +634,7 @@ pub(super) fn archive(command: &Command, output: &Path, cancel: &AtomicBool) -> 
             entry.enclosed_name().context("Unsafe archive path")?;
             // The name as stored: zip 9's `enclosed_name` rewrites `/` to `\` on Windows,
             // which `safe_member` rejects.
-            let path = Path::new(entry.name()).to_path_buf();
+            let path = Path::new(entry.name()?.as_ref()).to_path_buf();
             if entry.is_symlink() {
                 bail!("Symbolic links are not supported during repacking");
             }
