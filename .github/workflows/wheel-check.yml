@@ -1,0 +1,23 @@
+name: wheel-check
+
+# Temporary: tests and lints of the convert wheel. Removed before merging.
+on:
+  push:
+    branches: [hd/conv-wheel]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - if: always()
+        run: cargo test -p arke-ui --features test-support --lib convert_wheel
+      - if: always()
+        run: cargo clippy -p arke-ui --all-targets -- -D warnings
