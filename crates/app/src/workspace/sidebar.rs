@@ -226,6 +226,8 @@ pub(super) struct SidebarProps {
     pub(super) home_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
     pub(super) recycle_open: bool,
+    /// HyperDownload is showing in the active tab: its row is marked.
+    pub(super) hyperdownload_open: bool,
     /// Settings is showing in the active tab: its button is marked, and clicking it closes it.
     pub(super) settings_open: bool,
     /// What's New is showing in the active tab: Back closes it.
@@ -249,6 +251,7 @@ impl SidebarProps {
         self.home_open
             || self.settings_open
             || self.recycle_open
+            || self.hyperdownload_open
             || self.whats_new_open
             || self.welcome_open
     }
@@ -940,6 +943,7 @@ impl Workspace {
         SidebarProps {
             home_open: self.home_open(),
             recycle_open: self.recycle_open(),
+            hyperdownload_open: self.hyperdownload_open(),
             settings_open: self.settings_open(),
             whats_new_open: self.whats_new_open(),
             welcome_open: self.welcome_open(),

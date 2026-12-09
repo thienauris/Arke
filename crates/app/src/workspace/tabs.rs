@@ -34,6 +34,7 @@ enum ClosedPage {
     Home,
     Settings,
     Recycle,
+    HyperDownload,
 }
 
 /// Where the item at `ix` ends up after moving an item from `from` to `to`.
@@ -376,6 +377,7 @@ impl Workspace {
         let page = match self.tab_page(ix) {
             Some(crate::settings::SessionPage::Settings) => Some(ClosedPage::Settings),
             Some(crate::settings::SessionPage::Recycle) => Some(ClosedPage::Recycle),
+            Some(crate::settings::SessionPage::HyperDownload) => Some(ClosedPage::HyperDownload),
             None => self.tab_has_home(ix).then_some(ClosedPage::Home),
         };
         if self.closed.len() >= CLOSED_TABS_MAX {
@@ -408,6 +410,9 @@ impl Workspace {
         let existing = match closed.page {
             Some(ClosedPage::Settings) => self.pages.settings.as_ref().map(|p| p.owner.clone()),
             Some(ClosedPage::Recycle) => self.pages.recycle.as_ref().map(|p| p.owner.clone()),
+            Some(ClosedPage::HyperDownload) => {
+                self.pages.hyperdownload.as_ref().map(|p| p.owner.clone())
+            }
             _ => None,
         };
         if self.go_to_page(existing.as_ref(), window, cx) {
@@ -438,6 +443,7 @@ impl Workspace {
         match closed.page {
             Some(ClosedPage::Home) => self.open_home_fresh(false, false, window, cx),
             Some(ClosedPage::Settings) => self.show_settings(window, cx),
+            Some(ClosedPage::HyperDownload) => self.show_hyperdownload(true, window, cx),
             Some(ClosedPage::Recycle) => {
                 self.show_recycle(true, window, cx);
                 let view = self.active_view().clone();

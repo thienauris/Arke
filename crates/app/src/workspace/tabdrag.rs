@@ -116,6 +116,7 @@ pub(super) struct FavoriteDrag {
 pub(super) enum PlaceRow {
     Pinned(PathBuf, usize),
     Recycle,
+    HyperDownload,
     Shelf(usize),
     After(usize),
 }

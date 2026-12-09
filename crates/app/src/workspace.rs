@@ -33,6 +33,7 @@ mod edit_layout;
 mod events;
 mod follow_rename;
 mod home_page;
+mod hyperdownload_page;
 mod look;
 pub(crate) mod menuprefs;
 mod nav;

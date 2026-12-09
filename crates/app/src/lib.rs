@@ -78,6 +78,7 @@ mod frame_probe;
 mod global_hotkey;
 mod global_search;
 mod home;
+mod hyperdownload;
 mod instance;
 mod key_reorder;
 mod layout;

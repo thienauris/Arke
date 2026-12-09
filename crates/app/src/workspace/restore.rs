@@ -164,6 +164,10 @@ impl Workspace {
                         self.note_navigation(view.entity_id(), cx);
                     }
                 }
+                Some(crate::settings::SessionPage::HyperDownload) => {
+                    self.active = tab_ix;
+                    self.show_hyperdownload(true, window, cx);
+                }
                 None => {}
             }
         }
