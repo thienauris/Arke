@@ -272,9 +272,6 @@ pub(crate) fn toggle(cx: &mut App) {
     for provider in &providers {
         provider.on_open(cx);
     }
-    }
-}
-
     cx.global_mut::<Launcher>().previous = native::foreground();
     let window = view::open(providers, cx);
     cx.global_mut::<Launcher>().window = window;
@@ -290,6 +287,9 @@ pub(crate) fn show_fixed(items: Vec<Item>, cx: &mut App) {
     }
     if let Some(handle) = cx.global::<Launcher>().window {
         let _ = handle.update(cx, |view, _, cx| view.show_fixed(items, cx));
+    }
+}
+
 /// The window that was in front before the palette opened.
 pub(crate) fn previous_window(cx: &App) -> usize {
     cx.global::<Launcher>().previous
