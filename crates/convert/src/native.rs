@@ -1,6 +1,6 @@
 // Ported from Atlas File Manager (https://github.com/neondeex/atlas-filemanager),
 // crates/atlas-core/src/convert/native.rs at af38de5. AGPL-3.0; copyright the Atlas authors.
-// Changed for Arke: xz is read with lzma-rust2 (pure Rust).
+// Changed for Arke: xz is read with lzma-rust2 (pure Rust); zip member names as stored.
 
 //! Conversions Arke does itself: images, data tables, sheets, Markdown, text, archives.
 
@@ -631,7 +631,10 @@ pub(super) fn archive(command: &Command, output: &Path, cancel: &AtomicBool) -> 
         }
         for i in 0..zip.len() {
             let entry = zip.by_index(i)?;
-            let path = entry.enclosed_name().context("Unsafe archive path")?;
+            entry.enclosed_name().context("Unsafe archive path")?;
+            // The name as stored: zip 9's `enclosed_name` rewrites `/` to `\` on Windows,
+            // which `safe_member` rejects.
+            let path = Path::new(entry.name()).to_path_buf();
             if entry.is_symlink() {
                 bail!("Symbolic links are not supported during repacking");
             }
