@@ -14,6 +14,8 @@ use parking_lot::Mutex;
 pub const RATES_URL: &str = "https://open.er-api.com/v6/latest/USD";
 
 const FRESH_FOR: Duration = Duration::from_secs(12 * 3600);
+/// Wait after a failed fetch before trying again.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 type Fetch = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -27,6 +29,9 @@ struct State {
     fetched_at: Option<SystemTime>,
     failed: bool,
     fetching: bool,
+    /// When the last fetch failed: no new try for [`RETRY_AFTER`] (offline, every key press
+    /// would otherwise start a request).
+    failed_at: Option<std::time::Instant>,
     loaded_cache: bool,
     on_updated: Option<Notify>,
 }
@@ -102,18 +107,24 @@ impl Rates {
     /// Loads the cache the first time, and starts a background fetch when there are no rates or
     /// they are older than 12 hours. Cheap to call on every keystroke.
     pub fn ensure_fresh(&self) {
+        // The cache file is read once, outside the lock (snapshot() is called on every key press).
+        let first = {
+            let mut s = self.state.lock();
+            !std::mem::replace(&mut s.loaded_cache, true)
+        };
+        let cached = first
+            .then(|| self.cache.as_ref())
+            .flatten()
+            .and_then(|path| {
+                let (rates, time) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t))?;
+                let at = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+                Some((rates, time, at))
+            });
         let mut s = self.state.lock();
-        if !s.loaded_cache {
-            s.loaded_cache = true;
-            if let Some(path) = &self.cache {
-                if let Some((rates, time)) =
-                    std::fs::read_to_string(path).ok().and_then(|t| parse(&t))
-                {
-                    s.current = Some(Arc::new(rates));
-                    s.updated_at = time;
-                    s.fetched_at = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-                }
-            }
+        if let Some((rates, time, at)) = cached {
+            s.current = Some(Arc::new(rates));
+            s.updated_at = time;
+            s.fetched_at = at;
         }
         // By fetch time, not source time: the source updates daily, going by it would refetch on
         // every keystroke.
@@ -122,7 +133,7 @@ impl Rates {
         let Some(fetch) = self.fetch.clone() else {
             return;
         };
-        if fresh || s.fetching {
+        if fresh || s.fetching || s.failed_at.is_some_and(|t| t.elapsed() < RETRY_AFTER) {
             return;
         }
         s.fetching = true;
@@ -142,6 +153,7 @@ impl Rates {
                 let mut s = state.lock();
                 s.fetching = false;
                 s.failed = !ok;
+                s.failed_at = (!ok).then(std::time::Instant::now);
                 if let Some((rates, time)) = parsed {
                     s.current = Some(Arc::new(rates));
                     s.updated_at = time;
@@ -238,5 +250,28 @@ mod tests {
         r.ensure_fresh();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(r.snapshot().2);
+    }
+
+    #[test]
+    fn a_failed_fetch_is_not_retried_at_once() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c2 = Arc::clone(&calls);
+        let r = Rates::new(std::env::temp_dir().join("arke-rates-backoff-none.json"), move |_| {
+            c2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            None
+        });
+        let _ = std::fs::remove_file(std::env::temp_dir().join("arke-rates-backoff-none.json"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        r.on_updated(move || {
+            let _ = tx.lock().send(());
+        });
+        r.ensure_fresh();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        for _ in 0..20 {
+            r.ensure_fresh(); // key presses
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

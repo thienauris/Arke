@@ -75,7 +75,7 @@ impl Provider for AskProvider {
                 score: 500,
                 ..Item::default()
             });
-            if key::load().is_some() {
+            if key::is_set() {
                 items.push(Item {
                     id: KEY_CLEAR.to_owned(),
                     title: "Xoá Gemini API key đã lưu".to_owned(),

@@ -99,6 +99,9 @@ fn index_path() -> Option<PathBuf> {
 /// Arke just started: one pass in 30 seconds, whatever the last one's age.
 pub(crate) fn schedule_startup(folders: Vec<PathBuf>) {
     crate::platform::spawn_thread("launcher-content-start", move || {
+        // The stored index is read into memory first, so the first search is already fast.
+        let _ = crate::platform::sys::set_thread_background_priority();
+        preload();
         std::thread::sleep(STARTUP_DELAY);
         refresh_if_stale(&folders, Duration::ZERO);
     });
@@ -123,6 +126,7 @@ pub(crate) fn refresh_if_stale(folders: &[PathBuf], min_age: Duration) {
         if let Err(error) = rebuild(&folders) {
             log::warn!("content index pass failed: {error}");
         }
+        preload();
         let mut run = RUN.lock();
         run.running = false;
         run.last = Some(Instant::now());
@@ -389,6 +393,166 @@ fn read_text(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(bytes).into_owned())
 }
 
+/// Folded text kept in memory at most this big (bytes); a bigger index is streamed per search.
+const MEM_CAP: u64 = 192 << 20;
+
+/// The index file read into memory: all folded texts in one string, ranges per document. The
+/// original (accented) text stays on disk, read only for the few hits shown.
+struct Mem {
+    stamp: (std::time::SystemTime, u64),
+    text: String,
+    docs: Vec<MemDoc>,
+}
+
+struct MemDoc {
+    path: String,
+    size: u64,
+    start: usize,
+    end: usize,
+    /// Where the original text starts in the file, and its length.
+    orig_pos: u64,
+    orig_len: usize,
+}
+
+static MEM: Mutex<Option<std::sync::Arc<Mem>>> = Mutex::new(None);
+static LOADING: AtomicBool = AtomicBool::new(false);
+
+fn stamp_of(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// The in-memory copy when it matches the file on disk; otherwise starts loading it in the
+/// background and answers `None` (the caller streams the file this once).
+fn current_mem(path: &Path) -> Option<std::sync::Arc<Mem>> {
+    let stamp = stamp_of(path)?;
+    if stamp.1 > MEM_CAP {
+        return None;
+    }
+    if let Some(mem) = MEM.lock().as_ref().filter(|m| m.stamp == stamp) {
+        return Some(std::sync::Arc::clone(mem));
+    }
+    if !LOADING.swap(true, Ordering::AcqRel) {
+        crate::platform::spawn_thread("launcher-content-load", || {
+            let _ = crate::platform::sys::set_thread_background_priority();
+            preload();
+        });
+    }
+    None
+}
+
+/// Reads the index file into memory (blocking: a background thread). Called at startup, after
+/// each pass, and when a search finds the copy stale.
+pub(crate) fn preload() {
+    LOADING.store(true, Ordering::Release);
+    let loaded = index_path().and_then(|p| load_mem(&p));
+    *MEM.lock() = loaded.map(std::sync::Arc::new);
+    LOADING.store(false, Ordering::Release);
+}
+
+fn load_mem(path: &Path) -> Option<Mem> {
+    use std::io::{Seek, SeekFrom};
+    let file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if meta.len() > MEM_CAP {
+        return None;
+    }
+    let stamp = (meta.modified().ok()?, meta.len());
+    let mut input = BufReader::with_capacity(1 << 20, file);
+    let mut magic = [0u8; MAGIC.len()];
+    input.read_exact(&mut magic).ok()?;
+    if magic != *MAGIC {
+        return None;
+    }
+    let mut text = String::new();
+    let mut docs = Vec::new();
+    let mut body = Vec::new();
+    while let Ok(Some(header)) = read_header(&mut input) {
+        body.resize(header.body_len, 0);
+        if input.read_exact(&mut body).is_err() {
+            break;
+        }
+        let Ok(orig_len) = read_len(&mut input) else {
+            break;
+        };
+        let Ok(orig_pos) = input.stream_position() else {
+            break;
+        };
+        if input.seek(SeekFrom::Current(orig_len as i64)).is_err() {
+            break;
+        }
+        let start = text.len();
+        text.push_str(&String::from_utf8_lossy(&body));
+        docs.push(MemDoc {
+            path: header.record.path,
+            size: header.record.size,
+            start,
+            end: text.len(),
+            orig_pos,
+            orig_len,
+        });
+    }
+    Some(Mem { stamp, text, docs })
+}
+
+/// The original text of one document, when the file is still the one `mem` was read from.
+fn read_original(path: &Path, mem: &Mem, doc: &MemDoc) -> Option<String> {
+    use std::io::{Seek, SeekFrom};
+    if stamp_of(path)? != mem.stamp {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    file.seek(SeekFrom::Start(doc.orig_pos)).ok()?;
+    let mut orig = vec![0u8; doc.orig_len];
+    file.read_exact(&mut orig).ok()?;
+    Some(String::from_utf8_lossy(&orig).into_owned())
+}
+
+/// [`search`] over the in-memory copy: no disk but the few snippets.
+fn search_mem(mem: &Mem, words: &[String], limit: usize, cancel: &AtomicBool) -> Vec<ContentHit> {
+    let phrase = words.join(" ");
+    let (mut phrased, mut scattered): (Vec<(&MemDoc, usize)>, Vec<(&MemDoc, usize)>) =
+        (Vec::new(), Vec::new());
+    for doc in &mem.docs {
+        if phrased.len() >= limit || cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let text = &mem.text[doc.start..doc.end];
+        if !words.iter().all(|w| text.contains(w.as_str())) {
+            continue;
+        }
+        let phrase_hit = text.contains(&phrase);
+        if !phrase_hit && scattered.len() >= limit {
+            continue;
+        }
+        let at = text.find(words[0].as_str()).unwrap_or(0);
+        if phrase_hit {
+            phrased.push((doc, at));
+        } else {
+            scattered.push((doc, at));
+        }
+    }
+    phrased.extend(scattered);
+    phrased.truncate(limit);
+    let path = index_path();
+    phrased
+        .into_iter()
+        .map(|(doc, at)| {
+            let folded = &mem.text[doc.start..doc.end];
+            let folded_pos = folded[..at].chars().count();
+            let snippet = path
+                .as_deref()
+                .and_then(|p| read_original(p, mem, doc))
+                .map_or_else(|| snippet(folded, folded_pos), |orig| snippet(&orig, folded_pos));
+            ContentHit {
+                path: PathBuf::from(&doc.path),
+                size: doc.size,
+                snippet,
+            }
+        })
+        .collect()
+}
+
 /// Documents whose text holds every word of `query` (accents ignored, each word as a prefix or
 /// anywhere inside a word), those with the whole phrase first, at most `limit`. Blocks on the
 /// file: background threads only. Empty while there is no index yet.
@@ -397,7 +561,15 @@ pub(crate) fn search(query: &str, limit: usize, cancel: &AtomicBool) -> Vec<Cont
     if words.is_empty() || limit == 0 {
         return Vec::new();
     }
-    let Some(file) = index_path().and_then(|p| File::open(p).ok()) else {
+    let Some(path) = index_path() else {
+        return Vec::new();
+    };
+    // Normal case: the index is in memory, a search never touches the disk.
+    if let Some(mem) = current_mem(&path) {
+        return search_mem(&mem, &words, limit, cancel);
+    }
+    // Not loaded yet (or too big for memory): stream the file.
+    let Ok(file) = File::open(path) else {
         return Vec::new();
     };
     let mut input = BufReader::with_capacity(1 << 20, file);
@@ -510,6 +682,32 @@ mod tests {
         let pos = folded.find("hop").unwrap();
         let s = snippet(&orig, folded[..pos].chars().count());
         assert!(s.starts_with('…') && s.ends_with('…') && s.contains("hợp đồng"));
+    }
+
+    #[test]
+    fn memory_search_matches_without_accents_and_is_fast() {
+        let dir = std::env::temp_dir().join(format!("arke-content-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("index.bin");
+        let mut bytes = MAGIC.to_vec();
+        for i in 0..20_000 {
+            let orig = format!("tài liệu số {i} hợp đồng thuê nhà và nhiều chữ khác nữa để dài ra một chút");
+            write_record(&mut bytes, &format!(r"C:\d\{i}.txt"), 1, 2, fold(&orig).as_bytes(), orig.as_bytes()).unwrap();
+        }
+        std::fs::write(&file, &bytes).unwrap();
+        let mem = load_mem(&file).unwrap();
+        assert_eq!(mem.docs.len(), 20_000);
+        let never = AtomicBool::new(false);
+        let started = Instant::now();
+        let hits = search_mem(&mem, &words("hop dong 19999"), 8, &never);
+        let took = started.elapsed();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].snippet.contains("hợp đồng") || hits[0].snippet.contains("hop dong"));
+        eprintln!("content search over 20000 docs: {took:?}");
+        // a cancelled search stops at once
+        let stop = AtomicBool::new(true);
+        assert!(search_mem(&mem, &words("hop dong"), 8, &stop).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
