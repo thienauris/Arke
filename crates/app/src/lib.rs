@@ -543,6 +543,7 @@ fn app_main(mut args: Args) {
             // The command palette key (ported from Tinycast); only the resident Arke owns it.
             launcher::init(cx, &services);
             // Shot's keys (Print, Ctrl+Print); only the resident Arke owns them.
+            shot::wire_up(cx);
             shot::init(cx);
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);

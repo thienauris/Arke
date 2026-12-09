@@ -61,6 +61,11 @@ impl Ini {
         Self { vals }
     }
 
+    /// A value as written (`[General]` keys plain, other groups as `Group/key`).
+    pub(crate) fn get(&self, key: &str) -> Option<String> {
+        self.vals.get(key).cloned()
+    }
+
     pub(crate) fn bool(&self, key: &str, default: bool) -> bool {
         match self.vals.get(key).map(String::as_str) {
             Some("true") => true,

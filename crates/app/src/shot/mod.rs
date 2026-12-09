@@ -18,6 +18,7 @@ pub(crate) mod cli;
 mod daemon;
 mod ini;
 mod provider;
+mod wire;
 
 pub(crate) mod config;
 pub(crate) mod keys;
@@ -29,6 +30,7 @@ pub(crate) mod clip;
 pub(crate) mod export;
 pub(crate) mod filename;
 mod st_buttons;
+mod st_e2e;
 mod st_daemon;
 mod grab;
 pub(crate) mod overlay;
@@ -45,6 +47,7 @@ pub(crate) use daemon::{
     init, observe_status, reload_keys, snipping_warning, status, turn_off_snipping,
 };
 pub(crate) use provider::ShotProvider;
+pub(crate) use wire::install as wire_up;
 
 
 /// Name shown to the user.
