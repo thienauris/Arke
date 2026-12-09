@@ -83,6 +83,8 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
                 } else {
                     "no rows (allowed)"
                 };
+                let why = handle.update(cx, |view, _, _| view.diagnostics()).unwrap_or_default();
+                lines.push(why);
                 lines.push(format!(
                     "query {query:?}: {rows} rows, {drawn} drawn, after {:?}: {verdict}",
                     typed.elapsed()

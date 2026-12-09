@@ -82,6 +82,9 @@ pub(super) struct LauncherView {
     probe: bool,
     /// Result rows laid out in a window of the right height (`counts`).
     drawn: usize,
+    /// Frames laid out, and the last viewport width/height seen next to the height asked for.
+    renders: usize,
+    seen: (f32, f32, f32),
     _subscriptions: Vec<Subscription>,
 }
 
@@ -156,6 +159,8 @@ impl LauncherView {
             target: None,
             probe: false,
             drawn: 0,
+            renders: 0,
+            seen: (0., 0., 0.),
             _subscriptions: vec![typing, blur],
         }
     }
@@ -192,6 +197,13 @@ impl LauncherView {
 
     /// Rows in the list, and how many of them were laid out in a viewport as tall as the
     /// window asks for (0 while the window has not taken its size).
+    pub(super) fn diagnostics(&self) -> String {
+        format!(
+            "renders {}, viewport {}x{} wanted height {}, applied {}",
+            self.renders, self.seen.0, self.seen.1, self.seen.2, self.applied
+        )
+    }
+
     pub(super) fn counts(&self) -> (usize, usize) {
         (
             self.rows.iter().filter(|r| matches!(r, Row::Item(_))).count(),
@@ -666,6 +678,12 @@ impl Render for LauncherView {
         }
         // Drawn means the window really has the height asked for: when the system's resize was
         // dropped the list lies outside the viewport and nothing of it shows.
+        self.renders += 1;
+        self.seen = (
+            f32::from(window.viewport_size().width),
+            f32::from(window.viewport_size().height),
+            height,
+        );
         self.drawn = if height > COLLAPSED_H && window.viewport_size().height >= px(height - 1.) {
             self.rows.iter().filter(|r| matches!(r, Row::Item(_))).count()
         } else {
