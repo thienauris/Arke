@@ -33,6 +33,12 @@ The format wheel (`crates/ui/src/convert_wheel.rs` and `convert_wheel/`) is port
 menu, the command palette and its shortcut from `ui/shell_context_menu.rs` and `ui/converter/mod.rs`.
 Atlas is licensed under the AGPL, version 3.0 or later; here under version 3.0 (see `LICENSE`).
 
+Also ported, from `crates/atlas-ui/src/ui/converter/`: the format wheel
+(`crates/ui/src/convert_wheel.rs` and `convert_wheel/`, from `wheel.rs`, `wheel_view.rs` and
+`geometry.rs`), the Convert / Actions panel (`crates/app/src/converter.rs`, `converter/view.rs`
+and the wording in `crates/app/locales/convert.yml`, from `mod.rs`, `render.rs` and Atlas's
+English strings), and the menu row and shortcut that open it.
+
 ## nucleo (0.5) / nucleo-matcher
 
 - License: Mozilla Public License 2.0

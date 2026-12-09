@@ -1,0 +1,163 @@
+_version: 2
+# UI text: the "Convert files" panel. Wording ported from Atlas File Manager (AGPL-3.0).
+
+convert.close:
+  en: Close
+convert.files:
+  en: "%{count} files"
+convert.mode_convert:
+  en: Convert
+convert.mode_actions:
+  en: Actions
+convert.discovering:
+  en: Finding local engines…
+convert.keep_originals:
+  en: Your originals are preserved.
+convert.no_formats:
+  en: No shared output formats
+convert.no_formats_hint:
+  en: Try selecting files of the same type.
+convert.no_actions:
+  en: No actions for this selection
+convert.engine:
+  en: Engine
+convert.output:
+  en: Output
+convert.output_multi:
+  en: "%{count} files · .%{ext}"
+convert.quality:
+  en: Quality
+convert.max_size:
+  en: Maximum size
+convert.original:
+  en: Original
+convert.save_to:
+  en: Save to
+convert.folder:
+  en: Folder…
+convert.reset:
+  en: Reset
+convert.beside:
+  en: Beside each original
+convert.apply:
+  en: Convert
+convert.keys:
+  en: Arrows to choose · Enter to convert · Esc to close
+convert.keys_rings:
+  en: ←→ rotate · ↑↓ ring · Enter convert · Esc close
+convert.engine_needed:
+  en: External engine
+convert.needs:
+  en: Requires %{engine} installed on this computer.
+convert.get_engine:
+  en: Get %{engine}
+convert.rescan:
+  en: Detect engines again
+convert.running:
+  en: Converting files…
+convert.cancelling:
+  en: Canceling…
+convert.background:
+  en: Minimize to keep working.
+convert.minimize:
+  en: Minimize
+convert.cancel:
+  en: Cancel conversion
+convert.cancelled:
+  en: Canceled
+convert.show:
+  en: Show conversion
+convert.show_results:
+  en: Show
+convert.summary:
+  en: "%{created} created · %{failed} failed · %{cancelled} canceled"
+convert.review:
+  en: Conversion results
+convert.reveal:
+  en: Open results folder
+convert.again:
+  en: Choose another format
+convert.done_single:
+  en: "Conversion complete: %{name}"
+convert.done_multi:
+  en: "%{count} files converted successfully"
+convert.action_resize:
+  en: Resize
+convert.action_rotate_right:
+  en: Rotate right
+convert.action_rotate_left:
+  en: Rotate left
+convert.action_strip:
+  en: Remove metadata
+convert.action_compress:
+  en: Compress
+convert.action_compress_pdf:
+  en: Compress PDF
+convert.short_resize:
+  en: Resize
+convert.short_rotate_right:
+  en: ↻ 90°
+convert.short_rotate_left:
+  en: ↺ 90°
+convert.short_strip:
+  en: Clean
+convert.short_compress:
+  en: Shrink
+convert.short_compress_pdf:
+  en: PDF
+convert.desc_resize:
+  en: Scales down to the longest edge below, keeping proportions and format. Images already smaller are skipped.
+convert.desc_rotate:
+  en: Rotates the pixels 90° and saves a copy in the same format.
+convert.desc_strip:
+  en: Removes EXIF, GPS, XMP and text chunks without re-encoding. Colour profiles are kept.
+convert.desc_compress:
+  en: JPEG is re-encoded at the quality below; PNG is recompressed losslessly. Kept only if smaller.
+convert.desc_compress_pdf:
+  en: Ghostscript rewrites the PDF with screen-quality images. Kept only if smaller.
+convert.action_output_multi:
+  en: "%{count} files · name%{suffix}"
+convert.max_edge:
+  en: Longest edge
+convert.action_keys:
+  en: Arrows choose · Enter apply · M switch
+convert.action_keys_rings:
+  en: ←→ rotate · ↑↓ ring · Enter · M switch
+convert.note_all_pages:
+  en: All pages at 300 DPI in a folder. Choosing a smaller size reduces the resolution.
+convert.note_pdf_ocr:
+  en: Windows OCR on all pages. Review recognized text; preserves page breaks without rebuilding the layout. Requires an OCR language installed in Windows.
+convert.note_word_package:
+  en: Preserves the Word package's styles, images, tables and headers. Removes macros and digital signatures when creating DOCX.
+convert.note_first_sheet:
+  en: CSV and TSV export the first sheet. JSON includes every sheet.
+convert.note_jpeg:
+  en: JPEG uses white behind transparent pixels.
+convert.note_webp:
+  en: Native WebP is lossless; the quality setting does not apply.
+convert.note_pdf_text:
+  en: Preserves text without rebuilding the layout. Scanned PDFs need OCR.
+convert.note_doc_text:
+  en: Exports document text without styles or images.
+convert.note_data:
+  en: CSV and TSV require a table; TOML cannot represent null.
+convert.note_windows_audio:
+  en: "Uses Windows codecs. MP3/AAC/M4A: up to stereo; sample rate may change. Tags and cover art are omitted."
+convert.note_windows_video:
+  en: Progressive SDR MP4 with Windows H.264/AAC. First video/audio tracks, up to stereo; may deinterlace. Omits subtitles/metadata.
+convert.note_subtitle:
+  en: "Keeps text and timing; omits styling and placement. LRC/SAMI without a final clear: last cue lasts 5 seconds."
+convert.note_subtitle_linear:
+  en: LRC/SAMI require non-overlapping cues. LRC joins line breaks. Styling is omitted.
+convert.note_contacts:
+  en: Exports common contact fields. Photos, labels and custom properties remain in the original.
+convert.note_book:
+  en: "Text-based book: omits images, styling and chapter structure. Encrypted content is not converted."
+convert.note_pcm:
+  en: "8/16/24/32-bit integer PCM: preserves samples, channels and rate. Metadata is omitted."
+convert.note_flac:
+  en: "Handmade lossless FLAC: 8/16/24/32-bit integer PCM, up to 8 channels. Preserves samples; omits metadata."
+convert.note_opus:
+  en: Lossy audio at 48 kHz; up to 8 channels. Tags and cover art are omitted.
+convert.note_svg_pdf:
+  en: PDF contains a raster image of the SVG; vector paths are not preserved.

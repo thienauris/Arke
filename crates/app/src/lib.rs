@@ -70,6 +70,7 @@ mod child_hosts;
 mod cli;
 mod cloud_places;
 mod commands;
+mod converter;
 mod crashlog;
 mod explorer;
 mod external;
