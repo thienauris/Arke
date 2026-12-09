@@ -8,7 +8,10 @@
 //! [`providers::all`]. `search` runs on a background thread (never block the UI in it);
 //! `run` runs on the UI thread.
 
+mod apps;
 mod providers;
+mod text;
+mod usage;
 mod view;
 
 use std::any::Any;
