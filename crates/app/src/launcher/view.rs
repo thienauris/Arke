@@ -11,6 +11,7 @@ use gpui::{
     actions, div, img, point, prelude::*, px, rgba, size,
 };
 
+use super::winpos::Mode;
 use super::{Icon, Item, Outcome, Provider};
 use crate::components::Keycap;
 use crate::text_input::{InputEvent, TextInput};
@@ -76,6 +77,11 @@ pub(super) struct LauncherView {
     opened_at: Instant,
     /// The window height asked for last (logical px).
     applied: f32,
+    target: Option<super::winpos::Target>,
+    /// The self-test window: it never took the focus, so losing it hides nothing.
+    probe: bool,
+    /// Result rows laid out in a window of the right height (`counts`).
+    drawn: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -124,6 +130,7 @@ impl LauncherView {
         // window may report "inactive" once while the system is still handing it the focus.
         let blur = cx.observe_window_activation(window, |this, window, cx| {
             if this.visible
+                && !this.probe
                 && !window.is_window_active()
                 && this.opened_at.elapsed() > GRACE
             {
@@ -146,6 +153,9 @@ impl LauncherView {
             visible: false,
             opened_at: Instant::now(),
             applied: COLLAPSED_H,
+            target: None,
+            probe: false,
+            drawn: 0,
             _subscriptions: vec![typing, blur],
         }
     }
@@ -156,14 +166,37 @@ impl LauncherView {
 
     /// Shows the window with an empty search box: just the bar (Tinycast's `open`).
     pub(super) fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_as(Mode::Foreground, window, cx);
+    }
+
+    /// `open`, or (the self-test) off the screen's edge without taking the focus.
+    pub(super) fn open_as(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         self.reset(cx);
         self.visible = true;
+        self.probe = mode == Mode::Probe;
         self.opened_at = Instant::now();
         self.applied = COLLAPSED_H;
-        super::winpos::show(window, WIDTH, COLLAPSED_H);
-        window.activate_window();
+        self.target = super::winpos::target(window);
+        if let Some(target) = self.target {
+            target.show(cx, WIDTH, COLLAPSED_H, mode);
+        }
         window.focus(&self.input.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// The self-test types `text` as if at the keyboard.
+    pub(super) fn type_query(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_text(text.to_owned(), cx));
+        self.refresh(cx);
+    }
+
+    /// Rows in the list, and how many of them were laid out in a viewport as tall as the
+    /// window asks for (0 while the window has not taken its size).
+    pub(super) fn counts(&self) -> (usize, usize) {
+        (
+            self.rows.iter().filter(|r| matches!(r, Row::Item(_))).count(),
+            self.drawn,
+        )
     }
 
     /// Hides the window and forgets what it showed (`hide` in `palette.go`).
@@ -172,10 +205,12 @@ impl LauncherView {
             return;
         }
         self.visible = false;
-        super::winpos::hide(window);
         self.reset(cx);
         // The next opening starts as the bar.
-        super::winpos::resize(window, WIDTH, COLLAPSED_H);
+        if let Some(target) = super::winpos::target(window) {
+            target.hide(cx);
+            target.resize(cx, WIDTH, COLLAPSED_H);
+        }
         self.applied = COLLAPSED_H;
     }
 
@@ -625,8 +660,17 @@ impl Render for LauncherView {
         let height = self.wanted_height();
         if self.visible && (height - self.applied).abs() > f32::EPSILON {
             self.applied = height;
-            super::winpos::resize(window, WIDTH, height);
+            if let Some(target) = self.target {
+                target.resize(cx, WIDTH, height);
+            }
         }
+        // Drawn means the window really has the height asked for: when the system's resize was
+        // dropped the list lies outside the viewport and nothing of it shows.
+        self.drawn = if height > COLLAPSED_H && window.viewport_size().height >= px(height - 1.) {
+            self.rows.iter().filter(|r| matches!(r, Row::Item(_))).count()
+        } else {
+            0
+        };
         let expanded = height > COLLAPSED_H;
         let has_footer = expanded && (self.answer.is_some() || self.selected_item().is_some());
         let rows: Vec<_> = self
