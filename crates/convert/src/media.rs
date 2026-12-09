@@ -24,7 +24,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
 };
-use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
@@ -67,8 +67,10 @@ impl Module {
 }
 impl Drop for Module {
     fn drop(&mut self) {
-        // Nothing to do if Windows refuses: the module then stays loaded.
-        let _ = unsafe { FreeLibrary(self.0) };
+        // Never unloaded: these are System32 DLLs that other threads may still be running
+        // in (a worker thread of the reader or writer can outlive its last `Release`), and
+        // an unload under it crashes the process. `Module` keeps the name for the exports.
+        let _ = self.0;
     }
 }
 
