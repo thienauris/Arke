@@ -181,6 +181,26 @@ pub(crate) fn confirm(question: &str) -> bool {
     answer == IDOK
 }
 
+/// A note box that doesn't wait for the caller to care; blocks, so call it off the UI thread.
+#[cfg(windows)]
+pub(crate) fn notify(text: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
+    };
+    use windows::core::{HSTRING, PCWSTR};
+    let text = HSTRING::from(text);
+    let title = HSTRING::from("Arke");
+    // SAFETY: both strings outlive the call; no owner window.
+    let _ = unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(text.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND,
+        )
+    };
+}
+
 #[cfg(windows)]
 mod sys {
     use windows::Win32::Foundation::{LPARAM, WPARAM};

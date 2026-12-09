@@ -2,8 +2,7 @@
 //!
 //! Ported from Tinycast (owner's own project): `native.go`, `commands.go`, `windows.go`.
 //!
-//! The pieces are independent of the palette's look so the shell can list them and bind their
-//! keys: [`entries`] gives every action with its title, search words and default hotkey, [`run`]
+//! [`provider::SysProvider`] plugs them into the palette. The pieces don't depend on its look: [`entries`] gives every action with its title, search words and default hotkey, [`run`]
 //! does one, and [`hotkeys`] registers the global keys (window snapping and custom commands work
 //! without opening the palette, like in Tinycast).
 
@@ -12,12 +11,17 @@
 
 pub(super) mod custom;
 pub(super) mod hotkeys;
+pub(super) mod provider;
 pub(super) mod snap;
 pub(super) mod system;
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+
+pub(super) use provider::{SysProvider, remember_target};
+#[cfg(windows)]
+pub(super) use provider::start_hotkeys;
 
 use custom::CustomCommand;
 use snap::SnapAction;

@@ -9,6 +9,7 @@
 //! `run` runs on the UI thread.
 
 mod providers;
+mod sys;
 mod view;
 
 use std::any::Any;
@@ -122,6 +123,8 @@ impl Global for Launcher {}
 /// process, UI thread, in the resident Arke.
 pub(crate) fn init(cx: &mut App) {
     view::bind_keys(cx);
+    #[cfg(windows)]
+    sys::start_hotkeys();
     let (tx, rx) = flume::bounded::<()>(4);
     cx.set_global(Launcher {
         providers: providers::all(),
@@ -166,6 +169,7 @@ pub(crate) fn toggle(cx: &mut App) {
     if close(cx) {
         return;
     }
+    sys::remember_target();
     let providers = cx.global::<Launcher>().providers.clone();
     let window = view::open(providers, cx);
     cx.global_mut::<Launcher>().window = window;
