@@ -123,9 +123,10 @@ pub(crate) fn open(img: RgbaImage, place: Place, cx: &mut App) -> Result<WindowH
             let b = d.as_ref().map(|d| d.bounds()).unwrap_or_default();
             // GPUI refuses bounds whose centre is off the display, so the window is made with
             // its centre in the corner and then moved to leave only a sliver showing.
-            let (w, h) = wanted_size(&img, 1., 1.);
+            let (_, dpr) = win::monitor_at(0, 0); // the primary display holds the origin
+            let (w, h) = wanted_size(&img, dpr, 1.);
             let o = point(b.origin.x + b.size.width - px(w / 2. + 8.), b.origin.y + b.size.height - px(h / 2. + 8.));
-            (o, d.map(|d| d.id()), 1.)
+            (o, d.map(|d| d.id()), dpr)
         }
     };
     let (w, h) = wanted_size(&img, dpr, 1.);
