@@ -11,6 +11,7 @@
 pub(crate) mod import;
 mod providers;
 pub(crate) mod settings;
+mod sys;
 mod view;
 
 use std::any::Any;
@@ -126,6 +127,8 @@ impl Global for Launcher {}
 /// process, UI thread, in the resident Arke.
 pub(crate) fn init(cx: &mut App) {
     view::bind_keys(cx);
+    #[cfg(windows)]
+    sys::init(cx);
     let (tx, rx) = flume::bounded::<()>(4);
     cx.set_global(Launcher {
         providers: providers::all(),
@@ -164,7 +167,7 @@ const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// Registers, replaces or gives back the key to match the setting. `retry`: try again a key
 /// that failed before.
 fn sync(store: &Entity<SettingsStore>, tx: &flume::Sender<()>, retry: bool, cx: &mut App) {
-    let wanted = canonical(&store.read(cx).settings.launcher_hotkey);
+    let wanted = canonical(&store.read(cx).settings.launcher.arke_key());
     let launcher = cx.global_mut::<Launcher>();
     if launcher.chord == wanted && (launcher.key.is_some() || !retry) {
         return;
@@ -227,9 +230,23 @@ pub(crate) fn toggle(cx: &mut App) {
     if close(cx) {
         return;
     }
+    sys::remember_target();
     let providers = cx.global::<Launcher>().providers.clone();
     let window = view::open(providers, cx);
     cx.global_mut::<Launcher>().window = window;
+}
+
+/// Shows `items` as fixed text rows (Enter copies one), opening the window when it is closed:
+/// a custom command's output, an AI answer. Typing in the box goes back to searching.
+pub(crate) fn show_fixed(items: Vec<Item>, cx: &mut App) {
+    if cx.global::<Launcher>().window.is_none() {
+        let providers = cx.global::<Launcher>().providers.clone();
+        let window = view::open(providers, cx);
+        cx.global_mut::<Launcher>().window = window;
+    }
+    if let Some(handle) = cx.global::<Launcher>().window {
+        let _ = handle.update(cx, |view, _, cx| view.show_fixed(items, cx));
+    }
 }
 
 /// Closes the window if there is one; whether there was.
