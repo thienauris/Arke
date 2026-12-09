@@ -1088,6 +1088,14 @@ pub(crate) struct Settings {
     pub(crate) hyperdownload_exe: String,
     /// The folder HyperDownload saves to by default. Empty: the Downloads folder.
     pub(crate) hyperdownload_downloads: String,
+    /// "Convert files" opens on its Actions side instead of Convert.
+    pub(crate) convert_open_actions: bool,
+    /// Ids of the actions left out of the Actions side (`arke_convert::actions::Action::id`).
+    pub(crate) convert_hidden_actions: Vec<String>,
+    /// The longest edge "Resize" scales to, in pixels.
+    pub(crate) convert_resize_edge: u32,
+    /// The JPEG quality "Compress" re-encodes at.
+    pub(crate) convert_jpeg_quality: u8,
     /// Double click on empty list space goes up one level.
     pub(crate) double_click_up: bool,
     /// Compute folder sizes in the background (local disks only).
@@ -1332,6 +1340,10 @@ impl Default for Settings {
             external_copy: String::new(),
             hyperdownload_exe: String::new(),
             hyperdownload_downloads: String::new(),
+            convert_open_actions: false,
+            convert_hidden_actions: Vec::new(),
+            convert_resize_edge: 1920,
+            convert_jpeg_quality: 80,
             double_click_up: false,
             folder_sizes: true,
             hide_dotfiles: false,
@@ -1402,6 +1414,21 @@ impl Default for Settings {
 const NET_PLACES_MAX: usize = 6;
 /// Most removed shares remembered; the oldest removal is forgotten first.
 const NET_PLACES_REMOVED_MAX: usize = 100;
+
+impl Settings {
+    /// Whether the Actions side offers the action `id`.
+    pub(crate) fn convert_action_shown(&self, id: &str) -> bool {
+        !self.convert_hidden_actions.iter().any(|hidden| hidden == id)
+    }
+
+    /// Shows or hides the action `id` on the Actions side.
+    pub(crate) fn set_convert_action(&mut self, id: &str, shown: bool) {
+        self.convert_hidden_actions.retain(|hidden| hidden != id);
+        if !shown {
+            self.convert_hidden_actions.push(id.to_owned());
+        }
+    }
+}
 
 impl Settings {
     /// Default sort from settings.

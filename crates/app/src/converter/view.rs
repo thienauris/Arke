@@ -7,17 +7,19 @@
 use std::path::{Path, PathBuf};
 
 use arke_convert::actions::Action;
+use arke_convert::engines::{self, Progress};
 use arke_convert::{Backend, ConversionOption, Tool};
 use arke_ui::convert_wheel::{ConvertWheel, WheelOption, diameter};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, MouseButton, NavigationDirection, Pixels, Rgba,
+    AnyElement, ClickEvent, Context, Div, Focusable as _, MouseButton, NavigationDirection, Pixels, Rgba,
     SharedString, Window, deferred, div, prelude::*, px, relative, svg,
 };
 use rust_i18n::t;
 
-use super::{ConvertEvent, ConvertPanel, Mode, Phase};
+use super::{ConvertEvent, ConvertPanel, Mode, Phase, RingAction};
 use crate::assets::Icon;
 use crate::components::{Button, ButtonSize, ButtonVariant, IconButton};
+use crate::net_dialog::{field, label};
 use crate::theme::{self, UiFont as _};
 
 fn text(key: &str) -> String {
@@ -49,6 +51,32 @@ fn action_short(action: Action) -> String {
 
 fn action_engine(action: Action) -> String {
     action.tool().map_or("Arke", Tool::name).to_string()
+}
+
+fn ring_label(action: &RingAction) -> String {
+    match action {
+        RingAction::Native(action) => action_label(*action),
+        RingAction::Extension(command) => command.title.clone(),
+    }
+}
+
+fn ring_short(action: &RingAction) -> String {
+    match action {
+        RingAction::Native(action) => action_short(*action),
+        RingAction::Extension(command) => command.title.clone(),
+    }
+}
+
+fn ring_engine(action: &RingAction) -> String {
+    match action {
+        RingAction::Native(action) => action_engine(*action),
+        RingAction::Extension(command) => command.extension.clone(),
+    }
+}
+
+/// A size as the engine installer states it.
+fn mib(bytes: u64) -> String {
+    format!("{:.1} MiB", bytes as f64 / 1_048_576.0)
 }
 
 fn short_label(option: &ConversionOption) -> &'static str {
@@ -295,6 +323,10 @@ fn progress_bar(fraction: f32) -> Div {
         )
 }
 
+fn ease_out_cubic(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
@@ -354,9 +386,9 @@ impl ConvertPanel {
                     .actions
                     .iter()
                     .map(|action| WheelOption {
-                        label: action_short(*action).into(),
+                        label: ring_short(action).into(),
                         available: true,
-                        engine: action_engine(*action).into(),
+                        engine: ring_engine(action).into(),
                     })
                     .collect(),
             };
@@ -418,6 +450,10 @@ impl ConvertPanel {
                     }))
                     .into_any_element()
             }
+            Phase::Prompting { command, .. } => disc(size)
+                .child(div().font_weight(theme::FW_STRONG).child(command.title.clone()))
+                .child(muted(command.extension.clone()))
+                .into_any_element(),
             Phase::Running {
                 done,
                 total,
@@ -544,8 +580,26 @@ impl ConvertPanel {
     }
 
     /// The scrolling middle of the panel and its pinned foot.
-    fn info(&self, cx: &mut Context<Self>) -> (Div, Option<Div>) {
+    fn info(&self, window: &Window, cx: &mut Context<Self>) -> (Div, Option<Div>) {
         match &self.phase {
+            Phase::Prompting {
+                command, inputs, ..
+            } => {
+                let mut body = column().child(muted(command.extension.clone()));
+                for (prompt, input, _) in inputs {
+                    body = body
+                        .child(label(prompt.label.clone()))
+                        .child(field(input, window, cx));
+                }
+                let run = Button::new("convert-prompt-run", command.title.clone())
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Regular)
+                    .on_click(Self::click(cx, Self::run_prompted));
+                let back = Button::new("convert-prompt-back", text("convert.back"))
+                    .size(ButtonSize::Regular)
+                    .on_click(Self::click(cx, Self::back));
+                (body, Some(column().child(run).child(back)))
+            }
             Phase::Discovering => (column().child(muted(text("convert.keep_originals"))), None),
             Phase::Choosing => match self.mode {
                 Mode::Convert => self.convert_info(cx),
@@ -692,26 +746,8 @@ impl ConvertPanel {
                     .bg(theme::wash()),
             );
         }
-        for tool in &option.missing {
-            let url = tool.url();
-            body = body
-                .child(muted(
-                    t!("convert.needs", engine = tool.name()).into_owned(),
-                ))
-                .child(
-                    Button::new(
-                        tool.executable(),
-                        t!("convert.get_engine", engine = tool.name()).into_owned(),
-                    )
-                    .on_click(Self::click(cx, move |_, cx| cx.open_url(url))),
-                );
-        }
-        if !enabled {
-            body = body.child(
-                Button::new("convert-rescan", text("convert.rescan"))
-                    .on_click(Self::click(cx, Self::discover)),
-            );
-        }
+        body = body.children(self.engine_detail(option, cx));
+        body = body.children(self.locked_engines(cx));
         let apply = Button::new(
             "convert-apply",
             format!("{} · .{extension}", text("convert.apply")),
@@ -726,6 +762,178 @@ impl ConvertPanel {
             "convert.keys"
         };
         (body, Some(column().child(apply).child(keys_hint(keys))))
+    }
+
+    /// Why the picked format cannot run yet, and installing what it needs.
+    fn engine_detail(&self, option: &ConversionOption, cx: &mut Context<Self>) -> Option<Div> {
+        let installing = self.package.as_ref();
+        if option.available() && installing.is_none() && self.package_error.is_none() {
+            return None;
+        }
+        let mut detail = column()
+            .items_center()
+            .text_size(theme::fs_12())
+            .text_color(theme::text_muted());
+        if !option.available()
+            && installing.is_none_or(|package| !option.missing.contains(&package.tool))
+        {
+            let names = option
+                .missing
+                .iter()
+                .map(|tool| tool.name())
+                .collect::<Vec<_>>()
+                .join(" + ");
+            detail = detail.child(
+                div()
+                    .text_center()
+                    .text_color(theme::danger())
+                    .child(t!("convert.needs", engine = names).into_owned()),
+            );
+            for tool in &option.missing {
+                let engine = *tool;
+                if let Some(package) = engines::package(engine).filter(|_| installing.is_none()) {
+                    detail = detail.child(
+                        Button::new(
+                            "convert-install-package",
+                            t!(
+                                "convert.install_package",
+                                engine = tool.name(),
+                                size = mib(package.download_bytes)
+                            )
+                            .into_owned(),
+                        )
+                        .on_click(Self::click(cx, move |this, cx| {
+                            this.install_engine(engine, cx);
+                        })),
+                    );
+                    detail = detail.children(self.package_facts(package, cx));
+                    continue;
+                }
+                let url = tool.url();
+                detail = detail.child(
+                    Button::new(
+                        tool.executable(),
+                        t!("convert.get_engine", engine = tool.name()).into_owned(),
+                    )
+                    .on_click(Self::click(cx, move |_, cx| cx.open_url(url))),
+                );
+            }
+            detail = detail.child(
+                Button::new("convert-rescan", text("convert.rescan"))
+                    .on_click(Self::click(cx, Self::discover)),
+            );
+        }
+        detail = detail.children(self.install_progress(cx));
+        if let Some(error) = &self.package_error {
+            detail = detail.child(
+                div()
+                    .text_center()
+                    .text_color(theme::danger())
+                    .child(error.clone()),
+            );
+        }
+        Some(detail)
+    }
+
+    /// What installing a package puts on disk and where, and its license.
+    fn package_facts(
+        &self,
+        package: &'static engines::Package,
+        cx: &mut Context<Self>,
+    ) -> Vec<Div> {
+        let mut facts = vec![
+            div().text_center().child(
+                t!("convert.package_disk", size = mib(package.installed_bytes)).into_owned(),
+            ),
+        ];
+        if let Some(root) = &self.engines_dir {
+            facts.push(div().text_center().child(
+                t!("convert.install_to", folder = root.display().to_string()).into_owned(),
+            ));
+        }
+        let url = package.license_url;
+        facts.push(
+            div().child(
+                Button::new("convert-package-license", package.license)
+                    .on_click(Self::click(cx, move |_, cx| cx.open_url(url))),
+            ),
+        );
+        facts
+    }
+
+    /// The download or unpacking under way, and its Cancel.
+    fn install_progress(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(package) = &self.package else {
+            return Vec::new();
+        };
+        let engine = package.tool.name();
+        let label = match package.progress {
+            Progress::Download { bytes, total } => t!(
+                "convert.package_downloading",
+                engine = engine,
+                amount = format!("{} / {}", mib(bytes), mib(total))
+            )
+            .into_owned(),
+            Progress::Extracting => {
+                t!("convert.package_extracting", engine = engine).into_owned()
+            }
+        };
+        let mut lines = vec![div().text_center().child(label)];
+        if let Progress::Download { bytes, total } = package.progress {
+            lines.push(div().w_full().child(progress_bar(bytes as f32 / total.max(1) as f32)));
+        }
+        if package.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            lines.push(div().child(text("convert.package_cancelling")));
+        } else {
+            let key = if matches!(package.progress, Progress::Download { .. }) {
+                "convert.package_cancel_download"
+            } else {
+                "convert.package_cancel_install"
+            };
+            lines.push(
+                div().child(
+                    Button::new("convert-package-cancel", text(key))
+                        .on_click(Self::click(cx, Self::cancel_install)),
+                ),
+            );
+        }
+        lines
+    }
+
+    /// Engines that would add formats for this selection, offered to install.
+    fn locked_engines(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.package.is_some() || self.locked.is_empty() {
+            return None;
+        }
+        let mut column = column().text_size(theme::fs_12());
+        let mut any = false;
+        for tool in &self.locked {
+            let engine = *tool;
+            let Some(package) = engines::package(engine) else {
+                continue;
+            };
+            any = true;
+            column = column
+                .child(muted(
+                    t!("convert.more_formats", engine = tool.name()).into_owned(),
+                ))
+                .child(
+                    Button::new(
+                        "convert-unlock-engine",
+                        t!(
+                            "convert.unlock_package",
+                            engine = tool.name(),
+                            size = mib(package.download_bytes)
+                        )
+                        .into_owned(),
+                    )
+                    .on_click(Self::click(cx, move |this, cx| {
+                        this.install_engine(engine, cx);
+                    })),
+                )
+                .children(self.package_facts(package, cx));
+        }
+        any.then_some(column)
     }
 
     fn several_rings(&self) -> bool {
@@ -759,10 +967,27 @@ impl ConvertPanel {
     }
 
     fn action_info(&self, cx: &mut Context<Self>) -> (Div, Option<Div>) {
-        let Some(action) = self.actions.get(self.shown()).copied() else {
+        let Some(ring) = self.actions.get(self.shown()).cloned() else {
             return (column().child(muted(text("convert.no_actions"))), None);
         };
-        let title = action_label(action);
+        let title = ring_label(&ring);
+        let apply = Button::new("convert-action-apply", title.clone())
+            .variant(ButtonVariant::Primary)
+            .size(ButtonSize::Regular)
+            .on_click(Self::click(cx, Self::start));
+        let keys = if self.several_rings() {
+            "convert.action_keys_rings"
+        } else {
+            "convert.action_keys"
+        };
+        let foot = column().child(apply).child(keys_hint(keys));
+        let RingAction::Native(action) = ring.clone() else {
+            let body = column()
+                .child(div().flex().child(chip(title, true)))
+                .child(muted(text("convert.desc_extension")))
+                .child(fact(text("convert.engine"), ring_engine(&ring)));
+            return (body, Some(foot));
+        };
         let description = text(match action {
             Action::Resize => "convert.desc_resize",
             Action::RotateRight | Action::RotateLeft => "convert.desc_rotate",
@@ -832,16 +1057,7 @@ impl ConvertPanel {
             _ => {}
         }
         body = body.children(self.destination(cx));
-        let apply = Button::new("convert-action-apply", title)
-            .variant(ButtonVariant::Primary)
-            .size(ButtonSize::Regular)
-            .on_click(Self::click(cx, Self::start));
-        let keys = if self.several_rings() {
-            "convert.action_keys_rings"
-        } else {
-            "convert.action_keys"
-        };
-        (body, Some(column().child(apply).child(keys_hint(keys))))
+        (body, Some(foot))
     }
 
     /// The corner card shown while it works in the background.
@@ -916,7 +1132,36 @@ impl Render for ConvertPanel {
         let d = wheel_d * place.scale;
         let slot = self.wheel_slot(d, place.scale, cx);
         let header = self.header(cx);
-        let (body, footer) = self.info(cx);
+        let (body, footer) = self.info(window, cx);
+        // The first field of a command's questions takes the keyboard once it is drawn.
+        if let Phase::Prompting {
+            inputs,
+            focus_first,
+            ..
+        } = &mut self.phase
+            && std::mem::take(focus_first)
+            && let Some((_, input, _)) = inputs.first()
+        {
+            window.focus(&input.focus_handle(cx), cx);
+        }
+        // The wheel grows in first; the panel follows, sliding away from it.
+        let progress = if crate::motion::enabled() {
+            (self.opened.elapsed().as_secs_f32() / 0.45).min(1.0)
+        } else {
+            1.0
+        };
+        if progress < 1.0 {
+            window.request_animation_frame();
+        }
+        let appear = ease_out_cubic(((progress - 0.18) / 0.55).clamp(0.0, 1.0));
+        let slide = (1.0 - appear) * 14.0 * theme::scale_pct() as f32 / 100.0;
+        let (slide_x, slide_y) = if place.stack {
+            (0.0, slide)
+        } else if place.info_left {
+            (-slide, 0.0)
+        } else {
+            (slide, 0.0)
+        };
 
         let panel = div()
             .flex_none()
@@ -927,6 +1172,10 @@ impl Render for ConvertPanel {
             .when(place.stack, |d| d.w_full())
             .when(!place.stack, |d| d.w(px(place.info_w)))
             .h(px(place.info_h))
+            .opacity(appear)
+            .relative()
+            .left(px(slide_x))
+            .top(px(slide_y))
             .rounded(theme::r_12())
             .bg(theme::overlay())
             .border_1()
