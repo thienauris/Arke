@@ -1,12 +1,26 @@
 //! `arke.exe --shot-selftest [report-file]`: checks the capture without taking the focus or
-//! opening a window: lists the monitors, grabs a small corner of each (and the foreground
+//! opening a window on screen: lists the monitors, grabs a small corner of each (and the foreground
 //! window when there is one), checks the pixels are not all one colour and the sizes match.
-//! Prints the result, writes the report file when named, exits 0 (pass) or 1 (fail).
+//! Prints the result, writes the report file when named, exits 0 (pass) or 1 (fail). Then opens the selection overlay as a sliver in the
+//! screen's corner (no focus taken), drags a region by code, keeps it and checks the capture
+//! the editor gets, and that the log has no "RefCell already borrowed". Run it with its own
+//! `LOCALAPPDATA` and `APPDATA` so it touches none of the running Arke's data.
 
 use std::process::ExitCode;
-use std::time::Instant;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::App;
+use gpui_platform::application;
+
+use super::overlay::{self, Mode};
+use crate::assets::Assets;
 
 pub(crate) const ARG: &str = "--shot-selftest";
+
+static CAPTURED: Mutex<Option<super::Capture>> = Mutex::new(None);
+static PASSED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn run(report: Option<String>) -> ExitCode {
     let started = Instant::now();
@@ -80,11 +94,118 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             lines.push("FAIL: no monitor under the cursor".into());
         }
     }
+    if !ok {
+        return finish(report, lines, false, started);
+    }
+    // The overlay: opened as a sliver in the screen's corner (no focus taken), dragged by code.
+    super::set_editor(|capture| {
+        if let Ok(mut slot) = CAPTURED.lock() {
+            *slot = Some(capture);
+        }
+    });
+    crate::crashlog::init();
+    application().with_assets(Assets).run(move |cx: &mut App| {
+        cx.spawn(async move |cx| {
+            let mut lines = lines;
+            let mut ok = true;
+            let t = Instant::now();
+            let shot = cx.background_executor().spawn(async { overlay::grab_monitor() }).await;
+            let Some(shot) = shot else {
+                lines.push("FAIL: overlay: grab_monitor failed".into());
+                cx.update(|cx| end(cx, report, lines, false, started));
+                return;
+            };
+            lines.push(format!("overlay: grabbed + texture in {:?}", t.elapsed()));
+            let monitor = shot.monitor.bounds;
+            let handle = cx.update(|cx| overlay::open(shot, Mode::Probe, cx));
+            let Some(handle) = handle else {
+                lines.push("FAIL: overlay: the window could not be made".into());
+                cx.update(|cx| end(cx, report, lines, false, started));
+                return;
+            };
+            cx.background_executor().timer(Duration::from_millis(800)).await;
+            let diag = handle.update(cx, |view, _, _| view.diagnostics()).ok();
+            if let Some((vw, vh, k, mw, mh, renders)) = diag {
+                let (pw, ph) = ((vw * k).round() as i32, (vh * k).round() as i32);
+                let sized = (pw - mw).abs() <= 2 && (ph - mh).abs() <= 2 && renders > 0;
+                lines.push(format!(
+                    "overlay: viewport {vw:.1}x{vh:.1} logical, {renders} renders, monitor {mw}x{mh} physical: {}",
+                    if sized { "ok" } else { "FAIL (the window did not take the monitor's size)" }
+                ));
+                ok &= sized;
+            } else {
+                ok = false;
+                lines.push("FAIL: overlay: window gone".into());
+            }
+            // Drag out a region (20%,20% to 60%,50%), then keep it as Enter would.
+            let _ = handle.update(cx, |view, _, cx| view.sim_drag((0.2, 0.2), (0.6, 0.5), cx));
+            let region = handle.update(cx, |view, _, _| (view.has_selection(), view.selection())).ok();
+            let want_w = (monitor.w as f32 * 0.4) as i32;
+            let want_h = (monitor.h as f32 * 0.3) as i32;
+            match region {
+                Some((true, r)) if (r.w - want_w).abs() <= 4 && (r.h - want_h).abs() <= 4 => {
+                    lines.push(format!("overlay: dragged region {}x{} at ({},{}): ok", r.w, r.h, r.x, r.y));
+                }
+                other => {
+                    ok = false;
+                    lines.push(format!("FAIL: overlay: dragged region wrong: {other:?} (wanted about {want_w}x{want_h})"));
+                }
+            }
+            let t = Instant::now();
+            let _ = handle.update(cx, |view, window, cx| view.accept(window, cx));
+            let mut got = None;
+            while t.elapsed() < Duration::from_secs(5) {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if let Some(c) = CAPTURED.lock().ok().and_then(|mut g| g.take()) {
+                    got = Some(c);
+                    break;
+                }
+            }
+            match got {
+                Some(c) => {
+                    let inside = monitor.intersect(&c.region) == c.region;
+                    let same = c.image.width() as i32 == c.region.w && c.image.height() as i32 == c.region.h;
+                    lines.push(format!(
+                        "overlay: capture {}x{} region ({},{}) {}x{} after {:?}: {}",
+                        c.image.width(), c.image.height(), c.region.x, c.region.y, c.region.w, c.region.h, t.elapsed(),
+                        if inside && same { "ok" } else { "FAIL" }
+                    ));
+                    ok &= inside && same;
+                }
+                None => {
+                    ok = false;
+                    lines.push("FAIL: overlay: the editor got no capture".into());
+                }
+            }
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            crate::crashlog::flush(Duration::from_millis(500));
+            let log = crate::paths::log_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+            let borrowed = log.lines().filter(|l| l.contains("already borrowed")).count();
+            lines.push(format!("log: {borrowed} lines with \"already borrowed\""));
+            ok &= borrowed == 0;
+            cx.update(|cx| end(cx, report, lines, ok, started));
+        })
+        .detach();
+    });
+    if PASSED.load(Ordering::Relaxed) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+fn end(cx: &mut App, report: Option<String>, lines: Vec<String>, ok: bool, started: Instant) {
+    write(report, lines, ok, started);
+    PASSED.store(ok, Ordering::Relaxed);
+    cx.quit();
+}
+
+fn finish(report: Option<String>, lines: Vec<String>, ok: bool, started: Instant) -> ExitCode {
+    write(report, lines, ok, started);
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+fn write(report: Option<String>, mut lines: Vec<String>, ok: bool, started: Instant) {
     lines.push(format!("total {:?}", started.elapsed()));
     let text = format!("shot selftest: {}\n{}\n", if ok { "PASS" } else { "FAIL" }, lines.join("\n"));
     println!("{text}");
     if let Some(path) = report {
         let _ = std::fs::write(path, &text);
     }
-    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

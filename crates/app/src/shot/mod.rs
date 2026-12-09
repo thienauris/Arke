@@ -12,6 +12,7 @@
 #![allow(dead_code)]
 
 mod grab;
+pub(crate) mod overlay;
 pub(crate) mod sel;
 mod selftest;
 
@@ -186,6 +187,27 @@ pub(crate) fn capture_monitor() -> Option<Capture> {
     let m = monitor_at_cursor()?;
     let image = grab::grab(m.bounds)?;
     Some(Capture { image: Arc::new(image), region: m.bounds, monitors, source: Source::Monitor })
+}
+
+/// Ctrl+Print: the selection overlay on the monitor under the cursor.
+pub(crate) fn start_region(cx: &mut gpui::App) {
+    overlay::start(cx);
+}
+
+/// Print: captures the window in front on a background thread and hands it to the editor.
+pub(crate) fn start_active_window(cx: &mut gpui::App) {
+    cx.background_executor()
+        .spawn(async {
+            match capture_active_window() {
+                Some(capture) => {
+                    if let Some(path) = open_editor(capture) {
+                        log::info!("shot: saved to {}", path.display());
+                    }
+                }
+                None => log::info!("shot: no window to capture"),
+            }
+        })
+        .detach();
 }
 
 #[cfg(test)]
