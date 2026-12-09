@@ -114,8 +114,8 @@ struct Launcher {
     key: Option<Box<dyn Any>>,
     /// The key asked for now (stored spelling).
     chord: Option<String>,
-    /// The user was told the key failed (once per key, until it works).
-    warned: bool,
+    /// Why the key asked for is not registered (`hotkey_status`).
+    status: Option<String>,
 }
 
 impl Global for Launcher {}
@@ -130,7 +130,7 @@ pub(crate) fn init(cx: &mut App) {
         window: None,
         key: None,
         chord: None,
-        warned: false,
+        status: None,
     });
     cx.spawn(async move |cx| {
         while rx.recv_async().await.is_ok() {
@@ -169,9 +169,7 @@ fn sync(store: &Entity<SettingsStore>, tx: &flume::Sender<()>, retry: bool, cx: 
     }
     // The old key goes first: the new one may differ in its modifiers only.
     launcher.key = None;
-    if launcher.chord != wanted {
-        launcher.warned = false;
-    }
+    launcher.status = None;
     launcher.chord.clone_from(&wanted);
     let Some(wanted) = wanted else {
         return;
@@ -184,56 +182,42 @@ fn sync(store: &Entity<SettingsStore>, tx: &flume::Sender<()>, retry: bool, cx: 
     match result {
         Ok(key) => {
             launcher.key = Some(key);
-            launcher.warned = false;
+            launcher.status = None;
             log::info!("launcher: {wanted} registered");
         }
         Err(err) => {
             log::warn!("launcher: {wanted} not registered: {err}");
-            // Said once, not at every retry.
-            if !std::mem::replace(&mut launcher.warned, true) {
-                notice(&wanted, &err);
-            }
+            launcher.status = Some(explain(&wanted, &err));
         }
     }
 }
 
-/// Tells the user, in words, why the key does not work.
-fn notice(chord: &str, err: &HotkeyError) {
+/// Why the key does not work, in words, for the Settings page.
+fn explain(chord: &str, err: &HotkeyError) -> String {
     let shown = chips(&chord.replace('-', "+")).join("+");
-    let text = if matches!(err, HotkeyError::Taken) {
+    if matches!(err, HotkeyError::Taken) {
         format!(
-            "{shown} đang bị ứng dụng khác dùng (có thể là Tinycast). Tắt ứng dụng đó hoặc đổi phím.
-
-Arke thử lại mỗi 30 giây."
+            "{shown} đang bị ứng dụng khác dùng (có thể là Tinycast). Tắt ứng dụng đó hoặc đổi phím. Arke thử lại mỗi 30 giây."
         )
     } else {
-        format!("Không đăng ký được phím {shown} cho bảng lệnh. Đổi phím trong Settings > Launcher.")
-    };
-    #[cfg(windows)]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
-        };
-        use windows::core::PCWSTR;
-        // On its own thread: the box waits for a click and must not hold up the UI.
-        let _ = std::thread::Builder::new()
-            .name("launcher-notice".into())
-            .spawn(move || {
-                let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-                let title: Vec<u16> = "Arke".encode_utf16().chain(Some(0)).collect();
-                // SAFETY: both buffers end in NUL and outlive the call.
-                unsafe {
-                    MessageBoxW(
-                        None,
-                        PCWSTR(text.as_ptr()),
-                        PCWSTR(title.as_ptr()),
-                        MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
-                    );
-                }
-            });
+        format!("Không đăng ký được phím {shown} cho bảng lệnh. Đổi phím khác.")
     }
-    #[cfg(not(windows))]
-    log::warn!("{text}");
+}
+
+/// The warning to show beside the key box in Settings > Launcher: `Some` while the key asked
+/// for is not registered. Never a pop-up (it must not take the focus from a game); the page
+/// redraws when it changes (`cx.observe_global::<Launcher>`, see [`observe_status`]).
+pub(crate) fn hotkey_status(cx: &App) -> Option<String> {
+    cx.try_global::<Launcher>()?.status.clone()
+}
+
+/// Calls `f` when [`hotkey_status`] may have changed.
+pub(crate) fn observe_status(
+    cx: &mut App,
+    f: impl FnMut(&mut App) + 'static,
+) -> gpui::Subscription {
+    let mut f = f;
+    cx.observe_global::<Launcher>(move |cx| f(cx))
 }
 
 /// The key: closes the window when it is open, opens it otherwise.
