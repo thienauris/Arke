@@ -793,8 +793,10 @@ fn pdf_pages_are_exported_to_a_new_folder_by_windows() {
         assert!(report.errors().is_empty(), "{:?}", report.errors());
         assert_eq!(report.outputs(), [dir.path().join(folder)]);
         let image = image::open(dir.path().join(folder).join(format!("page-0001.{target}")));
-        // Windows measures the page in 96ths of an inch: 200 x 100 points at 300 dpi.
-        assert_eq!(image.unwrap().to_rgb8().dimensions(), (834, 417));
+        // 200 × 100 points at 300 dpi is 833 × 417; Windows 10 reports the page size in
+        // 96 dpi units that are points, newer Windows in DIPs.
+        let size = image.unwrap().to_rgb8().dimensions();
+        assert!([(625, 313), (834, 417)].contains(&size), "{size:?}");
     }
     let again = run(&source, "png");
     assert_eq!(again.outputs(), [dir.path().join("page - PNG (1)")]);

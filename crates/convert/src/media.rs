@@ -24,7 +24,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
 };
-use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
@@ -46,6 +46,8 @@ pub(crate) enum AudioTarget {
     M4a,
 }
 
+/// A System32 DLL, never unloaded: a worker thread of the reader or writer can outlive its
+/// last `Release`, and an unload under it crashes the process.
 struct Module(HMODULE);
 impl Module {
     fn load(name: &str) -> windows::core::Result<Self> {
@@ -63,12 +65,6 @@ impl Module {
         })?;
         debug_assert_eq!(std::mem::size_of::<T>(), std::mem::size_of_val(&address));
         Ok(unsafe { std::mem::transmute_copy(&address) })
-    }
-}
-impl Drop for Module {
-    fn drop(&mut self) {
-        // Nothing to do if Windows refuses: the module then stays loaded.
-        let _ = unsafe { FreeLibrary(self.0) };
     }
 }
 
