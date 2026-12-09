@@ -387,3 +387,187 @@ mod tests {
         assert!(failed.is_empty(), "{}", failed.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"));
     }
 }
+
+// ------------------------------------------------------------ the editor in a window
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use gpui::App;
+use gpui_platform::application;
+
+use super::window::{self, Mode};
+use crate::shot::{Capture, Region, Source};
+
+static EXPORTED: Mutex<Option<(Tool, RgbaImage)>> = Mutex::new(None);
+static WINDOW_PASSED: AtomicBool = AtomicBool::new(false);
+
+/// `arke.exe --shot-editor-selftest [report-file]`: opens the editor on a made-up capture as a
+/// sliver in the screen's corner (no focus taken), draws with every drawing tool through the
+/// view, picks a color on the wheel, presses Accept, and checks what was painted, what was
+/// exported, what was written to flameshot.ini and that the log has no "already borrowed".
+/// Run it with its own `LOCALAPPDATA` and `APPDATA` (the config path must say `arke-shot-editor-selftest`).
+pub(crate) fn run_window(report: Option<String>) -> ExitCode {
+    let started = Instant::now();
+    let path = crate::shot::config::with(|c| c.path().to_path_buf());
+    if !path.to_string_lossy().contains("arke-shot-editor-selftest") {
+        let msg = format!("FAIL: refusing to run on the real flameshot.ini ({}); put APPDATA in a folder named arke-shot-editor-selftest", path.display());
+        println!("{msg}");
+        if let Some(r) = report {
+            let _ = std::fs::write(r, msg);
+        }
+        return ExitCode::FAILURE;
+    }
+    crate::crashlog::init();
+    window::set_exporter(|t, image, _| {
+        if let Ok(mut slot) = EXPORTED.lock() {
+            *slot = Some((t, image));
+        }
+    });
+    application().with_assets(crate::assets::Assets).with_quit_mode(gpui::QuitMode::Explicit).run(move |cx: &mut App| {
+        cx.spawn(async move |cx| {
+            let mut lines: Vec<String> = Vec::new();
+            let mut ok = true;
+            let monitors = crate::shot::monitors();
+            let Some(m) = monitors.first().cloned() else {
+                lines.push("FAIL: no monitor".into());
+                cx.update(|cx| end_window(cx, report, lines, false, started));
+                return;
+            };
+            let (w, h) = (640u32, 400u32);
+            let capture = Capture {
+                image: std::sync::Arc::new(synthetic(w, h)),
+                region: Region::new(m.bounds.x, m.bounds.y, w as i32, h as i32),
+                monitors,
+                source: Source::Region,
+            };
+            let base = capture.image.clone();
+            let scale = m.scale();
+            let handle = cx.update(|cx| window::open(capture, Mode::Probe, cx));
+            let Some(handle) = handle else {
+                lines.push("FAIL: the editor window could not be made".into());
+                cx.update(|cx| end_window(cx, report, lines, false, started));
+                return;
+            };
+            cx.background_executor().timer(Duration::from_millis(800)).await;
+            let d = handle.update(cx, |v, _, _| v.diagnostics()).ok();
+            let (lw, lh) = (w as f32 / scale, h as f32 / scale);
+            match d {
+                Some((vw, vh, renders, _, painted)) => {
+                    let sized = (vw - lw).abs() <= 2.0 && (vh - lh).abs() <= 2.0 && renders > 0 && painted > 0;
+                    lines.push(format!("window: viewport {vw:.1}x{vh:.1} logical (wanted {lw:.1}x{lh:.1}), {renders} renders, {painted} paints: {}", if sized { "ok" } else { "FAIL (took no size or never painted)" }));
+                    ok &= sized;
+                }
+                None => {
+                    lines.push("FAIL: window gone".into());
+                    ok = false;
+                }
+            }
+            let painted_before = handle.update(cx, |v, _, _| v.diagnostics().4).unwrap_or(0);
+            // draw with every drawing tool, through the view's own state machine
+            let red = Tool::Pencil;
+            let plan: [(Tool, (f32, f32), (f32, f32)); 8] = [
+                (red, (20.0, 20.0), (120.0, 60.0)),
+                (Tool::Line, (20.0, 80.0), (150.0, 80.0)),
+                (Tool::Arrow, (20.0, 100.0), (150.0, 140.0)),
+                (Tool::Rectangle, (180.0, 20.0), (260.0, 70.0)),
+                (Tool::Circle, (180.0, 90.0), (260.0, 150.0)),
+                (Tool::Marker, (20.0, 160.0), (150.0, 160.0)),
+                (Tool::Counter, (300.0, 40.0), (300.0, 40.0)),
+                (Tool::Pixelate, (320.0, 100.0), (420.0, 160.0)),
+            ];
+            let _ = handle.update(cx, |v, _, cx| {
+                for (t, a, b) in plan {
+                    v.sim_draw(t, pt(a.0, a.1), pt(b.0, b.1), cx);
+                }
+            });
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            let d = handle.update(cx, |v, _, _| v.diagnostics()).ok();
+            match d {
+                Some((_, _, _, objs, painted)) => {
+                    let good = objs == 8 && painted > painted_before;
+                    lines.push(format!("draw: {objs} objects, painted {} more times: {}", painted - painted_before.min(painted), if good { "ok" } else { "FAIL" }));
+                    ok &= good;
+                }
+                None => {
+                    lines.push("FAIL: window gone after drawing".into());
+                    ok = false;
+                }
+            }
+            // undo / redo through the buttons
+            let _ = handle.update(cx, |v, _, cx| v.sim_press(Tool::Undo, cx));
+            let n = handle.update(cx, |v, _, _| v.doc.objs.len()).unwrap_or(0);
+            let _ = handle.update(cx, |v, _, cx| v.sim_press(Tool::Redo, cx));
+            let n2 = handle.update(cx, |v, _, _| v.doc.objs.len()).unwrap_or(0);
+            lines.push(format!("undo {n}, redo {n2}: {}", if n == 7 && n2 == 8 { "ok" } else { "FAIL" }));
+            ok &= n == 7 && n2 == 8;
+            // the color wheel: slot 3 of the default palette is yellow
+            let _ = handle.update(cx, |v, _, cx| {
+                v.sim_wheel(pt(300.0, 250.0), 3, cx);
+                v.sim_wheel_release(cx);
+            });
+            let color = handle.update(cx, |v, _, _| v.doc.color).ok();
+            let stored = crate::shot::config::with(|c| c.color("drawColor", "none"));
+            let good = color == Some(Rgb(255, 255, 0)) && stored == "#ffff00";
+            lines.push(format!("wheel: color {color:?}, flameshot.ini drawColor {stored}: {}", if good { "ok" } else { "FAIL" }));
+            ok &= good;
+            // a size, as the scroll wheel sets it
+            let _ = handle.update(cx, |v, _, cx| {
+                v.doc.press(Tool::Line);
+                v.doc.scroll(true, false);
+                v.doc.scroll(true, false);
+                cx.emit(super::view::AnnotEvent::PrefsChanged);
+            });
+            let stored = crate::shot::config::with(|c| c.int("drawThickness", 0, 1, 999));
+            lines.push(format!("size: drawThickness {stored}: {}", if stored == 5 { "ok" } else { "FAIL (wanted 5)" }));
+            ok &= stored == 5;
+            // Accept: the editor hands over the picture and closes
+            let _ = handle.update(cx, |v, _, cx| v.sim_press(Tool::Accept, cx));
+            let t = Instant::now();
+            let mut got = None;
+            while t.elapsed() < Duration::from_secs(5) {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if let Some(x) = EXPORTED.lock().ok().and_then(|mut g| g.take()) {
+                    got = Some(x);
+                    break;
+                }
+            }
+            match got {
+                Some((kind, img)) => {
+                    let same = img.width() == (lw * scale).round() as u32 || img.width() == w;
+                    let drawn = (0..img.height().min(base.height())).any(|y| (0..img.width().min(base.width())).any(|x| img.get_pixel(x, y) != base.get_pixel(x, y)));
+                    lines.push(format!("accept: {kind:?} gave {}x{} (capture {w}x{h}), layers drawn into it: {}", img.width(), img.height(), if same && drawn { "ok" } else { "FAIL" }));
+                    ok &= same && drawn && kind == Tool::Accept;
+                }
+                None => {
+                    lines.push("FAIL: accept: no picture exported".into());
+                    ok = false;
+                }
+            }
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            let gone = handle.update(cx, |_, _, _| ()).is_err();
+            lines.push(format!("window closed after accept: {}", if gone { "ok" } else { "FAIL" }));
+            ok &= gone;
+            crate::crashlog::flush(Duration::from_millis(500));
+            let log = crate::paths::log_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+            let borrowed = log.lines().filter(|l| l.contains("already borrowed")).count();
+            lines.push(format!("log: {borrowed} lines with \"already borrowed\""));
+            ok &= borrowed == 0;
+            cx.update(|cx| end_window(cx, report, lines, ok, started));
+        })
+        .detach();
+    });
+    if WINDOW_PASSED.load(Ordering::Relaxed) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+fn end_window(cx: &mut App, report: Option<String>, mut lines: Vec<String>, ok: bool, started: Instant) {
+    lines.push(format!("total {:?}", started.elapsed()));
+    let text = format!("shot editor selftest: {}\n{}\n", if ok { "PASS" } else { "FAIL" }, lines.join("\n"));
+    println!("{text}");
+    if let Some(path) = report {
+        let _ = std::fs::write(path, &text);
+    }
+    WINDOW_PASSED.store(ok, Ordering::Relaxed);
+    cx.quit();
+}

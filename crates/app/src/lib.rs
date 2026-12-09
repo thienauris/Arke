@@ -213,6 +213,10 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(shot::annot::SELFTEST_ARG) {
         return shot::annot::selftest::run(args.get(2).cloned());
     }
+    // `arke.exe --shot-editor-selftest [report]`: Shot's editor in a window that takes no focus.
+    if args.get(1).map(String::as_str) == Some(shot::annot::WINDOW_SELFTEST_ARG) {
+        return shot::annot::selftest::run_window(args.get(2).cloned());
+    }
     // `arke.exe --api <json>`: asks the running Arke, prints its reply and exits (`api.rs`).
     // `--api -` reads the request from stdin: Windows PowerShell 5.1 drops the quotes inside an
     // argument it passes to a program, so piping the JSON is the way that works everywhere.

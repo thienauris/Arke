@@ -16,6 +16,7 @@ pub(crate) mod overlay;
 pub(crate) mod sel;
 mod selftest;
 pub(crate) mod annot;
+pub(crate) mod config;
 
 use std::sync::{Arc, OnceLock};
 

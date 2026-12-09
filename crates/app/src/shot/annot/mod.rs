@@ -17,6 +17,7 @@ pub(crate) mod selftest;
 pub(crate) mod text;
 pub(crate) mod tool;
 pub(crate) mod view;
+pub(crate) mod window;
 
 pub(crate) use doc::Doc;
 pub(crate) use object::Object;
@@ -24,3 +25,5 @@ pub(crate) use tool::Tool;
 
 /// `arke.exe --shot-annot-selftest [report-file]`.
 pub(crate) const SELFTEST_ARG: &str = "--shot-annot-selftest";
+/// `arke.exe --shot-editor-selftest [report-file]`: the editor in a window.
+pub(crate) const WINDOW_SELFTEST_ARG: &str = "--shot-editor-selftest";
