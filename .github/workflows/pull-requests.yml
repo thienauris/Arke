@@ -12,8 +12,8 @@ permissions:
 jobs:
   close:
     if: >-
-      github.event.pull_request.user.login != github.repository_owner &&
-      github.event.pull_request.user.login != 'dependabot[bot]'
+      github.repository == 'Koimsurai/Arke' &&
+      (github.event.pull_request.user.login != github.repository_owner && github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-latest
     steps:
       - name: close with a note

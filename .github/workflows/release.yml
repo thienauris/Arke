@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   test:
+    if: github.repository == 'Koimsurai/Arke'
     runs-on: windows-latest
     # Same settings and cache key as ci.yml's test job, so the tests reuse the cache main saved
     # (rust-cache keys on CARGO_* variables too) instead of compiling everything again.
@@ -49,6 +50,7 @@ jobs:
   # architecture builds in its own job, at the same time (fat LTO makes each one long); ARM64 is
   # cross-compiled (the runner image has the MSVC ARM64 build tools). Tests run on x64 only.
   build:
+    if: github.repository == 'Koimsurai/Arke'
     runs-on: windows-latest
     strategy:
       matrix:
@@ -122,6 +124,7 @@ jobs:
           retention-days: 1
 
   publish:
+    if: github.repository == 'Koimsurai/Arke'
     needs: [test, build]
     runs-on: windows-latest
     permissions:

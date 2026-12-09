@@ -15,8 +15,8 @@ jobs:
   guard:
     # The same people the script leaves alone, so their comments don't even start a runner.
     if: >-
-      github.event.comment.user.type != 'Bot' &&
-      !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"]'), github.event.comment.author_association)
+      github.repository == 'Koimsurai/Arke' &&
+      (github.event.comment.user.type != 'Bot' && !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

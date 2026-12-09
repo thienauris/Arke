@@ -22,6 +22,7 @@ env:
 
 jobs:
   shots:
+    if: github.repository == 'Koimsurai/Arke'
     name: window shots (Server 2022)
     runs-on: windows-2022
     timeout-minutes: 60

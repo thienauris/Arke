@@ -29,6 +29,7 @@ env:
 # 10 GB limit, leaving every PR to build from scratch.
 jobs:
   changes:
+    if: github.repository == 'Koimsurai/Arke'
     name: changes
     runs-on: ubuntu-latest
     outputs:
@@ -54,6 +55,7 @@ jobs:
 
   # Spelling covers the docs too, so it runs on every PR, docs-only ones included.
   typos:
+    if: github.repository == 'Koimsurai/Arke'
     name: typos
     runs-on: ubuntu-latest
     steps:
@@ -69,7 +71,9 @@ jobs:
   lint:
     name: fmt · shear · clippy
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: >-
+      github.repository == 'Koimsurai/Arke' &&
+      (needs.changes.outputs.code == 'true')
     runs-on: windows-latest
     env:
       RUSTC_WRAPPER: sccache
@@ -100,7 +104,9 @@ jobs:
   test:
     name: test
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: >-
+      github.repository == 'Koimsurai/Arke' &&
+      (needs.changes.outputs.code == 'true')
     runs-on: windows-latest
     env:
       RUSTC_WRAPPER: sccache
@@ -136,7 +142,9 @@ jobs:
   portable:
     name: portable crates (linux)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: >-
+      github.repository == 'Koimsurai/Arke' &&
+      (needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,7 +176,9 @@ jobs:
   live-recycle:
     name: live recycle bin
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: >-
+      github.repository == 'Koimsurai/Arke' &&
+      (needs.changes.outputs.code == 'true')
     runs-on: windows-latest
     env:
       RUSTC_WRAPPER: sccache
@@ -197,7 +207,9 @@ jobs:
 
   coverage:
     name: coverage
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.repository == 'Koimsurai/Arke' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: windows-latest
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -237,7 +249,9 @@ jobs:
   deny:
     name: licenses · advisories · bans
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: >-
+      github.repository == 'Koimsurai/Arke' &&
+      (needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -249,6 +263,7 @@ jobs:
   # from issue and PR text, cache poisoning, credentials left in checkouts). A finding that is safe
   # here gets a `# zizmor: ignore[...]` comment on its line saying why.
   workflows:
+    if: github.repository == 'Koimsurai/Arke'
     name: workflows · actionlint + zizmor
     runs-on: ubuntu-latest
     steps:
@@ -268,7 +283,9 @@ jobs:
   # Dependabot's grouped update titles run past the 72-character limit.
   commits:
     name: conventional commits
-    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+    if: >-
+      github.repository == 'Koimsurai/Arke' &&
+      (github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

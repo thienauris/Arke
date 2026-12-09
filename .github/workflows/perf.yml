@@ -62,9 +62,8 @@ jobs:
     # A push to main only fills the cache. A pull request runs unless it is a
     # draft without the label, or the event is some other label being added.
     if: >-
-      (github.event_name != 'pull_request' ||
-        ((github.event.action != 'labeled' || github.event.label.name == 'perf') &&
-         (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'perf'))))
+      github.repository == 'Koimsurai/Arke' &&
+      ((github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'perf') && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'perf')))))
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -114,7 +113,9 @@ jobs:
   size:
     name: exe size
     needs: build
-    if: github.event_name != 'push'
+    if: >-
+      github.repository == 'Koimsurai/Arke' &&
+      (github.event_name != 'push')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,7 +154,9 @@ jobs:
   bench:
     name: startup · 100k folder · memory
     needs: build
-    if: github.event_name != 'push'
+    if: >-
+      github.repository == 'Koimsurai/Arke' &&
+      (github.event_name != 'push')
     runs-on: windows-latest
     timeout-minutes: 40
     steps:

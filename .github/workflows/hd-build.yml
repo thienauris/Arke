@@ -1,0 +1,50 @@
+name: hd-build
+
+# Builds arke.exe on the fork, so nobody has to compile on their own machine.
+on:
+  push:
+    branches: [main, "hd/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hd-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+  # The release profile's fat LTO with one codegen unit is far too slow for a try-out build.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+jobs:
+  build:
+    name: build arke.exe
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: hd-build
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      # No --locked: a branch may add a dependency without having run cargo to update Cargo.lock.
+      - name: build
+        run: cargo build --release -p arke-app --bin arke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arke-exe
+          path: target/release/arke.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats

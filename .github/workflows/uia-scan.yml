@@ -34,6 +34,7 @@ env:
 
 jobs:
   scan:
+    if: github.repository == 'Koimsurai/Arke'
     name: UI Automation scan
     runs-on: windows-latest
     env:
