@@ -17,6 +17,7 @@ const PARTS: &[&str] = &[
     "daemon",
     "pin",
     "buttons",
+    "bar",
 ];
 
 pub(crate) fn is_arg(a: &str) -> bool {
@@ -39,6 +40,7 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
         "daemon" => super::st_daemon::run(report),
         "pin" => super::st_pin::run(report),
         "buttons" => super::st_buttons::run(args_from(report)),
+        "bar" => super::st_bar::run(report),
         other => {
             eprintln!("unknown Shot selftest part: {other}");
             ExitCode::FAILURE

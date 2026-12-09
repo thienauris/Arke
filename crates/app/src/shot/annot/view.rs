@@ -129,7 +129,7 @@ impl AnnotView {
 
     // ----------------------------------------------------------------- input
 
-    fn press_tool(&mut self, t: Tool, cx: &mut Context<Self>) {
+    pub(crate) fn press_tool(&mut self, t: Tool, cx: &mut Context<Self>) {
         if !self.doc.press(t) {
             cx.emit(AnnotEvent::Leave(t));
         } else if matches!(t, Tool::SizeUp | Tool::SizeDown) {
@@ -221,7 +221,10 @@ impl AnnotView {
             cx.notify();
             return;
         }
-        if !self.doc.pointer_down(p) {
+        if self.doc.pointer_down(p) {
+            // The editor took the press: the selection under it must not move too.
+            cx.stop_propagation();
+        } else {
             cx.emit(AnnotEvent::Unhandled(p));
         }
         cx.notify();

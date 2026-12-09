@@ -282,10 +282,41 @@ fn ring_svg(path: &str) -> Option<String> {
     ))
 }
 
+/// Shot's toolbar icons (Phosphor), `shot/<name>.svg`.
+const SHOT_ICONS: &[(&str, &[u8])] = &[
+    ("pencil-simple", include_bytes!("../assets/shot/pencil-simple.svg")),
+    ("line-segment", include_bytes!("../assets/shot/line-segment.svg")),
+    ("arrow-down-left", include_bytes!("../assets/shot/arrow-down-left.svg")),
+    ("selection", include_bytes!("../assets/shot/selection.svg")),
+    ("square", include_bytes!("../assets/shot/square.svg")),
+    ("circle", include_bytes!("../assets/shot/circle.svg")),
+    ("highlighter", include_bytes!("../assets/shot/highlighter.svg")),
+    ("text-t", include_bytes!("../assets/shot/text-t.svg")),
+    ("checkerboard", include_bytes!("../assets/shot/checkerboard.svg")),
+    ("circle-half", include_bytes!("../assets/shot/circle-half.svg")),
+    ("number-circle-one", include_bytes!("../assets/shot/number-circle-one.svg")),
+    ("arrows-out-cardinal", include_bytes!("../assets/shot/arrows-out-cardinal.svg")),
+    ("arrow-counter-clockwise", include_bytes!("../assets/shot/arrow-counter-clockwise.svg")),
+    ("arrow-clockwise", include_bytes!("../assets/shot/arrow-clockwise.svg")),
+    ("copy", include_bytes!("../assets/shot/copy.svg")),
+    ("floppy-disk", include_bytes!("../assets/shot/floppy-disk.svg")),
+    ("check", include_bytes!("../assets/shot/check.svg")),
+    ("x", include_bytes!("../assets/shot/x.svg")),
+    ("push-pin", include_bytes!("../assets/shot/push-pin.svg")),
+    ("plus", include_bytes!("../assets/shot/plus.svg")),
+    ("minus", include_bytes!("../assets/shot/minus.svg")),
+];
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if path.starts_with("ring/") {
             return Ok(ring_svg(path).map(|svg| Cow::Owned(svg.into_bytes())));
+        }
+        if let Some(name) = path.strip_prefix("shot/").and_then(|p| p.strip_suffix(".svg")) {
+            return Ok(SHOT_ICONS
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, bytes)| Cow::Borrowed(*bytes)));
         }
         let name = path
             .strip_prefix("icons/")
@@ -302,6 +333,7 @@ impl AssetSource for Assets {
         Ok(ICONS
             .iter()
             .map(|(n, _)| SharedString::from(format!("icons/{n}.svg")))
+            .chain(SHOT_ICONS.iter().map(|(n, _)| SharedString::from(format!("shot/{n}.svg"))))
             .filter(|p| p.starts_with(path))
             .collect())
     }
