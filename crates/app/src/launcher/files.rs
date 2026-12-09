@@ -244,8 +244,8 @@ fn default_folders(shell: &dyn Shell) -> Vec<PathBuf> {
 
 fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy()
-        .trim_end_matches('\')
-        .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches('\'))
+        .trim_end_matches('\\')
+        .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches('\\'))
 }
 
 /// The launcher's file source: names from Arke's index, then contents.
