@@ -97,13 +97,14 @@ fn index_path() -> Option<PathBuf> {
 }
 
 /// Arke just started: one pass in 30 seconds, whatever the last one's age.
-pub(crate) fn schedule_startup(folders: Vec<PathBuf>) {
+pub(crate) fn schedule_startup(folders: impl FnOnce() -> Vec<PathBuf> + Send + 'static) {
     crate::platform::spawn_thread("launcher-content-start", move || {
         // The stored index is read into memory first, so the first search is already fast.
         let _ = crate::platform::sys::set_thread_background_priority();
         preload();
         std::thread::sleep(STARTUP_DELAY);
-        refresh_if_stale(&folders, Duration::ZERO);
+        // Read after the wait: the settings may have changed meanwhile.
+        refresh_if_stale(&folders(), Duration::ZERO);
     });
 }
 
