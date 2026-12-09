@@ -10,7 +10,7 @@ use rust_i18n::t;
 
 use crate::assets::Icon;
 use crate::components::{Button, ButtonSize, ButtonVariant, IconButton};
-use crate::hd_finished::FinishedSection;
+use crate::hd_finished::{FinishedSection, ShowInFolder};
 use crate::hyperdownload::active::HdActive;
 use crate::shell::Shell;
 use crate::theme::{self, UiFont as _};
@@ -19,6 +19,7 @@ use crate::theme::{self, UiFont as _};
 pub(crate) struct AddLinkPressed;
 
 impl EventEmitter<AddLinkPressed> for HyperDownloadView {}
+impl EventEmitter<ShowInFolder> for HyperDownloadView {}
 
 pub(crate) struct HyperDownloadView {
     focus: FocusHandle,
@@ -30,10 +31,16 @@ pub(crate) struct HyperDownloadView {
 
 impl HyperDownloadView {
     pub(crate) fn new(shell: Arc<dyn Shell>, cx: &mut Context<Self>) -> Self {
+        let finished = cx.new(|cx| FinishedSection::new(shell, cx));
+        // The workspace hears the page only.
+        cx.subscribe(&finished, |_, _, event: &ShowInFolder, cx| {
+            cx.emit(event.clone());
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             active: cx.new(HdActive::new),
-            finished: cx.new(|cx| FinishedSection::new(shell, cx)),
+            finished,
         }
     }
 }

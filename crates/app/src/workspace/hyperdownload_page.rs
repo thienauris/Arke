@@ -1,11 +1,15 @@
 //! HyperDownload page. Opened from its row in the sidebar; replaces the panes, like Settings.
 //! The page itself is in `hyperdownload/view.rs`; this handles open/close and the top bar.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use gpui::{AnyElement, App, Context, Entity, Focusable as _, Window, div, prelude::*};
 use rust_i18n::t;
 
 use super::Workspace;
 use crate::assets::Icon;
+use crate::hd_finished::ShowInFolder;
 use crate::hyperdownload::view::{AddLinkPressed, HyperDownloadView};
 use crate::theme;
 
@@ -50,7 +54,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shell = std::sync::Arc::clone(&self.services.shell);
+        let shell = Arc::clone(&self.services.shell);
         let view = cx.new(|cx| HyperDownloadView::new(shell, cx));
         let focus = view.focus_handle(cx);
         // Lasts as long as the view does.
@@ -58,11 +62,30 @@ impl Workspace {
             this.open_add_link(None, None, false, window, cx);
         })
         .detach();
+        cx.subscribe_in(&view, window, |this, _, event: &ShowInFolder, window, cx| {
+            this.show_download(&event.0, window, cx);
+        })
+        .detach();
         self.pages.hyperdownload = Some(HyperDownloadPage {
             view,
             owner: self.owner_here(new_tab, cx),
         });
         window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Shows a downloaded file, selected and scrolled to, in a tab on its folder (not in File
+    /// Explorer), as "Open file location in new tab" does: the HyperDownload tab stays, and a
+    /// tab already on that folder comes forward.
+    fn show_download(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+            return;
+        };
+        let names = vec![Arc::from(name.to_string_lossy().as_ref())];
+        self.open_child_tab(self.active, dir.to_path_buf(), true, window, cx);
+        self.active_view().update(cx, |explorer, cx| {
+            explorer.select_in_folder(dir, names, cx);
+        });
         cx.notify();
     }
 

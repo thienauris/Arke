@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gpui::{AnyElement, ClickEvent, Context, SharedString, Task, Window, div, prelude::*};
+use gpui::{
+    AnyElement, ClickEvent, Context, EventEmitter, SharedString, Task, Window, div, prelude::*,
+};
 use rust_i18n::t;
 
 use arke_core::format::format_size;
@@ -96,6 +98,12 @@ fn ago(minutes: i64) -> String {
     }
     .into_owned()
 }
+
+/// "Show in folder" on a row: the workspace shows this file, selected, in a folder tab.
+#[derive(Clone, Debug)]
+pub(crate) struct ShowInFolder(pub(crate) PathBuf);
+
+impl EventEmitter<ShowInFolder> for FinishedSection {}
 
 /// The "Finished" block.
 pub(crate) struct FinishedSection {
@@ -178,16 +186,6 @@ impl FinishedSection {
         cx.background_spawn(async move {
             if let Err(error) = shell.open(&path, None) {
                 log::warn!("could not open a finished download: {error}");
-            }
-        })
-        .detach();
-    }
-
-    fn reveal(&self, path: PathBuf, cx: &mut Context<Self>) {
-        let shell = Arc::clone(&self.shell);
-        cx.background_spawn(async move {
-            if let Err(error) = shell.reveal_in_explorer(&path, true) {
-                log::warn!("could not show a finished download: {error}");
             }
         })
         .detach();
@@ -311,8 +309,8 @@ impl FinishedSection {
                     .quiet()
                     .key_stop()
                     .tooltip(crate::workspace::tooltip(show_label))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.reveal(reveal.clone(), cx);
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        cx.emit(ShowInFolder(reveal.clone()));
                     })),
             )
             .child(
