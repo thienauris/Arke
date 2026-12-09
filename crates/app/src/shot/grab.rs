@@ -27,6 +27,8 @@ pub(super) fn grab(_: Region) -> Option<image::RgbaImage> {
 mod imp {
     use std::ffi::c_void;
 
+    use super::{MonitorInfo, Region};
+
     use windows::Win32::Foundation::{LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
     use windows::Win32::Graphics::Gdi::{
