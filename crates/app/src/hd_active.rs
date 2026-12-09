@@ -89,7 +89,8 @@ impl Row {
                 }
             }
         }
-        parts.join(&t!("ops.separator"))
+        let separator = t!("ops.separator");
+        parts.join(&*separator)
     }
 }
 
