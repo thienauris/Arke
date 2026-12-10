@@ -587,7 +587,7 @@ async fn from_the_editor(lines: &mut Vec<String>, ok: &mut bool, cx: &mut AsyncA
         return None;
     };
     lines.push(format!("editor: opened after {:?} with {}x{}", t.elapsed(), img.width(), img.height()));
-    Some(img)
+    Some(std::sync::Arc::unwrap_or_clone(img))
 }
 
 /// Brings another process's window to the front.
