@@ -1655,6 +1655,13 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["tinycast"]),
     // Clip.
     Row::new(
+        (P::Clip, G::ClipHistory, 5),
+        "clip-enabled",
+        "clip.enabled",
+        clip_page::enabled,
+    )
+    .words(&["clipboard", "bật", "tắt"]),
+    Row::new(
         (P::Clip, G::ClipHistory, 10),
         "clip-hotkey",
         "clip.hotkey",
@@ -1695,6 +1702,13 @@ pub(super) static ROWS: &[Row] = &[
         clip_page::sounds,
     )
     .words(&["sound"]),
+    Row::new(
+        (P::Clip, G::ClipHistory, 70),
+        "clip-clear",
+        "clip.clear",
+        clip_page::clear,
+    )
+    .words(&["delete", "xoá"]),
     Row::new(
         (P::Clip, G::ClipPanel, 10),
         "clip-side",

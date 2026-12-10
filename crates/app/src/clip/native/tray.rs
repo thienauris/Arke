@@ -31,6 +31,11 @@ pub(super) fn publish(s: &Settings, displays: &[DisplayEntry]) {
     *MENU.lock() = Some((menu, displays.iter().map(|d| d.id).collect()));
 }
 
+/// Clip is off: no menu of its own.
+pub(super) fn withdraw() {
+    *MENU.lock() = None;
+}
+
 /// For the tray's labels, asked each time the menu opens.
 pub(crate) fn menu() -> Option<ClipMenu> {
     MENU.lock().as_ref().map(|(menu, _)| menu.clone())

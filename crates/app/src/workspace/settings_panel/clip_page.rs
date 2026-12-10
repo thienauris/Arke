@@ -151,6 +151,43 @@ pub(super) fn hotkey(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElemen
     )
 }
 
+pub(super) fn enabled(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    toggle(
+        cx,
+        Icon::Power,
+        ("clip-enabled", "clip.enabled", "clip.enabled_desc"),
+        |s| s.enabled,
+        |s, on| s.enabled = on,
+    )
+}
+
+/// Deleting can't be undone, so the first press only asks for a second one.
+pub(super) fn clear(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let armed = p.panel.clip_clear_armed;
+    let label = if armed {
+        text("clip.clear_confirm")
+    } else {
+        text("clip.clear_button")
+    };
+    let button = Button::new("clip-clear", label.into_owned())
+        .in_row()
+        .key_stop()
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            if std::mem::replace(&mut this.clip_clear_armed, false) {
+                native::clear_history(cx);
+            } else {
+                this.clip_clear_armed = true;
+            }
+            cx.notify();
+        }));
+    card(
+        Icon::Trash,
+        text("clip.clear"),
+        Some(text("clip.clear_desc")),
+        button.into_any_element(),
+    )
+}
+
 pub(super) fn paused(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     toggle(
         cx,
@@ -190,7 +227,7 @@ pub(super) fn auto_delete(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyE
 pub(super) fn clear_on_restart(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     toggle(
         cx,
-        Icon::Trash,
+        Icon::History,
         ("clip-clear-restart", "clip.clear_restart", "clip.clear_restart_desc"),
         |s| s.clear_unpinned_on_restart,
         |s, on| s.clear_unpinned_on_restart = on,
