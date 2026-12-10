@@ -85,8 +85,6 @@ pub(crate) struct Options {
     pub(crate) max_height: u32,
     /// Stop after this many scroll steps.
     pub(crate) max_steps: u32,
-    /// This many scrolls in a row that change nothing mean the page has ended.
-    pub(crate) still_to_stop: u32,
 }
 
 impl Default for Options {
@@ -100,7 +98,6 @@ impl Default for Options {
             settle_timeout: Duration::from_millis(2000),
             max_height: stitch::MAX_HEIGHT,
             max_steps: 200,
-            still_to_stop: 2,
         }
     }
 }
@@ -225,7 +222,6 @@ fn capture(io: &mut dyn Io, opts: &Options, stitcher: &mut dyn Sink, frames: &mu
     if matches!(stitcher.push(&last), Pushed::Added(_)) {
         *frames += 1;
     }
-    let mut still = 0;
     for _ in 0..opts.max_steps {
         if stitcher.height() >= opts.max_height {
             return Ok(Stop::MaxHeight);
@@ -238,22 +234,14 @@ fn capture(io: &mut dyn Io, opts: &Options, stitcher: &mut dyn Sink, frames: &mu
         }
         let mut now = settle(io, opts)?;
         let mut pushed = if same(&last, &now) { Pushed::Nothing } else { stitcher.push(&now) };
-        if pushed == Pushed::NoOverlap {
-            // Perhaps the page was still loading: one more look.
+        if pushed == Pushed::Nothing {
+            // The end of the page, or it has not repainted yet: wait and look once more.
             now = settle(io, opts)?;
-            pushed = stitcher.push(&now);
+            pushed = if same(&last, &now) { Pushed::Nothing } else { stitcher.push(&now) };
         }
         match pushed {
-            Pushed::Added(_) => {
-                *frames += 1;
-                still = 0;
-            }
-            Pushed::Nothing => {
-                still += 1;
-                if still >= opts.still_to_stop {
-                    return Ok(Stop::EndOfPage);
-                }
-            }
+            Pushed::Added(_) => *frames += 1,
+            Pushed::Nothing => return Ok(Stop::EndOfPage),
             Pushed::NoOverlap => return Ok(Stop::NoOverlap),
             Pushed::Full => return Ok(Stop::MaxHeight),
         }
