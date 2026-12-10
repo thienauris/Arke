@@ -1,26 +1,28 @@
-//! The controller: runs the edge state machine against the real screen, owns the overlay
-//! window and the global key, pastes and drags. ported from Tinycast EdgeDrop (owner's own
-//! project): `core.go`, `main.go`.
+//! The controller: watches the pointer at the screen edge, owns the global key and the
+//! indicator's window, keeps the history fed, pastes and drags. ported from Tinycast EdgeDrop
+//! (owner's own project): `core.go`, `main.go`.
 //!
-//! The panel view gets an [`Entity<Edge>`], observes it to redraw, reads its state and calls its
-//! methods; what the Windows part cannot decide itself comes out as [`EdgeEvent`]s.
+//! The panel is another window with its own life; it is reached through [`Host`].
 
 use std::any::Any;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, Global, Render, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
-    size,
+    App, AppContext as _, Bounds, Context, Entity, Global, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px, size,
 };
 
-use super::config::EdgeConfig;
+use super::capture::{self, History};
 use super::drag::{self, DragContent};
-use super::geometry::{self, Blade, DisplayEntry, Monitor, RectI};
-use super::machine::{Effect, Machine};
+use super::geometry::{self, Spot};
+use super::indicator::Indicator;
+use super::machine::Machine;
 use super::overlay::{self, Target};
 use super::{dragicon, flyout, sound, system, tray, win};
+use crate::clip::clipboard;
+use crate::clip::format::Monitor;
+use crate::clip::model::{self, RectI, Settings};
 use crate::global_hotkey::{Backend, SystemBackend};
 use crate::platform::hotkey::{Chord, HotkeyError};
 
@@ -29,36 +31,30 @@ const GAME_EVERY: Duration = Duration::from_secs(3);
 const BATTERY_EVERY: u64 = 5000;
 const KEY_RETRY: Duration = Duration::from_secs(30);
 
-/// What the panel (or whoever persists settings) hears from the Windows part.
-#[derive(Clone, Debug)]
-pub(crate) enum EdgeEvent {
-    Opened,
-    Closed,
-    /// Closed for good: drop thumbnails and rows built for it.
-    Trim,
-    /// A setting changed (Settings, tray or style picker): save it.
-    ConfigChanged(EdgeConfig),
-    /// The tray asks for Clip's settings.
-    OpenSettings,
-    /// The tray asks to delete the history that is not pinned.
-    ClearHistory,
-    /// One of our cards was let go. `on_panel` is where, if over the overlay: logical pixels
-    /// from the sticky edge and from the top. The panel merges or splits from that.
-    DragEnded {
-        id: String,
-        sub_item: bool,
-        on_panel: Option<(f32, f32)>,
-    },
+/// What the Windows part asks of the rest of Clip. All called on the UI thread.
+#[derive(Clone, Copy)]
+pub(crate) struct Host {
+    /// The pointer rested at the edge: show the panel without taking the focus.
+    pub(crate) open_hover: fn(&mut App),
+    /// The tray: show the panel with the keyboard.
+    pub(crate) open: fn(&mut App),
+    /// The global key.
+    pub(crate) toggle: fn(&mut App),
+    pub(crate) close: fn(&mut App),
+    pub(crate) is_open: fn(&mut App) -> bool,
+    /// The history changed.
+    pub(crate) refresh: fn(&mut App),
+    pub(crate) settings: fn(&App) -> Settings,
+    /// Saves settings changed from the tray or the style picker.
+    pub(crate) update_settings: fn(Settings, &mut App),
+    /// Arke's Settings on the Clip page.
+    pub(crate) open_settings: fn(&mut App),
 }
 
-/// What the free functions ([`super::paste_into_previous`], [`super::begin_drag`]) ask for.
+/// What [`super::paste_into_previous`] and [`super::begin_drag`] ask for.
 pub(super) enum Request {
     Paste,
-    Drag {
-        id: String,
-        content: DragContent,
-        sub_item: bool,
-    },
+    Drag(DragContent),
 }
 
 static REQUESTS: OnceLock<flume::Sender<Request>> = OnceLock::new();
@@ -77,64 +73,100 @@ struct Running(Entity<Edge>);
 impl Global for Running {}
 
 /// The running controller.
-pub(crate) fn running(cx: &App) -> Option<Entity<Edge>> {
+pub(super) fn running(cx: &App) -> Option<Entity<Edge>> {
     cx.try_global::<Running>().map(|r| r.0.clone())
 }
 
 pub(crate) struct Edge {
-    config: EdgeConfig,
+    pub(super) host: Host,
+    /// `None` in the self-test.
+    pub(super) history: Option<History>,
+    settings: Settings,
     pub(super) machine: Machine,
     started: Instant,
     monitors: Vec<Monitor>,
-    display: i64,
-    /// The overlay's rectangle in physical pixels.
-    rect: RectI,
-    scale: f64,
-    blade: Blade,
-    target: Option<Target>,
+    spot: Spot,
+    indicator: Option<Target>,
+    indicator_shown: bool,
     flyout: Option<WindowHandle<flyout::Flyout>>,
+    flyout_wanted: bool,
+    watcher: Option<clipboard::Watcher>,
+    /// Locked or asleep.
+    away: bool,
     /// The last window in front that is not Clip's: pastes go there.
     previous: isize,
     key: Option<Box<dyn Any>>,
     chord: String,
     key_problem: Option<String>,
     key_presses: Option<flume::Sender<()>>,
-    hidden: bool,
     game: bool,
     fullscreen_checked: u64,
     battery_checked: u64,
     battery: bool,
-    /// The card being dragged.
-    dragging: Option<String>,
-    /// Where the pointer is during our drag (logical, from the sticky edge and the top).
-    drag_at: Option<(f32, f32)>,
+    dragging: bool,
 }
 
-impl EventEmitter<EdgeEvent> for Edge {}
-
-/// Makes the overlay window holding the view `panel` builds, and starts watching the edge, the
-/// key and the system. Once per process, UI thread. The window never takes the focus.
-pub(crate) fn start_edge_watch<V: Render>(
-    mut config: EdgeConfig,
-    panel: impl FnOnce(Entity<Edge>, &mut Window, &mut gpui::Context<V>) -> V + 'static,
-    cx: &mut App,
-) -> Option<Entity<Edge>> {
-    if let Some(edge) = running(cx) {
-        return Some(edge);
+/// Starts Clip's Windows part: the edge watch, the key, the clipboard watcher (when there is a
+/// history), the tray menu. Once per process, UI thread. Opens no window that takes the focus.
+pub(crate) fn start(host: Host, history: Option<History>, cx: &mut App) {
+    if running(cx).is_some() {
+        return;
     }
-    config.clamp();
-    sound::set_enabled(config.sound_effects);
-    super::set_incognito(config.incognito);
-    drag::clean_staging();
-    let edge = cx.new(|_| Edge::new(config));
-    let (rect, scale) = {
-        let e = edge.read(cx);
-        (e.rect, e.scale as f32)
-    };
+    let mut settings = (host.settings)(cx);
+    settings.clamp();
+    sound::set_enabled(settings.sound_effects);
+    if let Some(history) = &history {
+        if let Some(dir) = model::data_dir() {
+            model::clean_temp(&dir);
+        }
+        let mut store = history.borrow_mut();
+        if settings.clear_unpinned_on_restart {
+            store.clear_unpinned();
+        }
+        store.prune_expired(settings.auto_delete_hours);
+        store.set_limit(settings.limit());
+    }
+    let monitors = win::monitors();
+    let spot = Spot::new(&monitors, &settings);
+    let edge = cx.new(|_| Edge {
+        host,
+        history,
+        settings,
+        machine: Machine::default(),
+        started: Instant::now(),
+        monitors,
+        spot,
+        indicator: None,
+        indicator_shown: false,
+        flyout: None,
+        flyout_wanted: false,
+        watcher: None,
+        away: false,
+        previous: 0,
+        key: None,
+        chord: String::new(),
+        key_problem: None,
+        key_presses: None,
+        game: false,
+        fullscreen_checked: 0,
+        battery_checked: 0,
+        battery: false,
+        dragging: false,
+    });
+    cx.set_global(Running(edge.clone()));
+    let indicator = open_indicator(&edge, cx);
+    edge.update(cx, |edge, cx| edge.begin(indicator, cx));
+}
+
+/// The indicator's window, made once and kept hidden until there is something to show.
+fn open_indicator(edge: &Entity<Edge>, cx: &mut App) -> Option<Target> {
+    let spot = edge.read(cx).spot.clone();
+    let at = spot.indicator();
+    let scale = spot.scale as f32;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            point(px(rect.x as f32 / scale), px(rect.y as f32 / scale)),
-            size(px(geometry::WINDOW_WIDTH as f32), px(rect.height as f32 / scale)),
+            point(px(at.x as f32 / scale), px(at.y as f32 / scale)),
+            size(px(at.width as f32 / scale), px(at.height as f32 / scale)),
         ))),
         titlebar: None,
         focus: false,
@@ -146,57 +178,26 @@ pub(crate) fn start_edge_watch<V: Render>(
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let for_view = edge.clone();
+    let view = edge.clone();
     let handle = cx
-        .open_window(options, move |window, cx| {
-            cx.new(|cx| panel(for_view, window, cx))
-        })
-        .inspect_err(|err| log::warn!("clip: cannot make the overlay window: {err:#}"))
+        .open_window(options, move |_, cx| cx.new(|cx| Indicator::new(view, cx)))
+        .inspect_err(|err| log::warn!("clip: cannot make the indicator's window: {err:#}"))
         .ok()?;
-    let target = handle
-        .update(cx, |_, window, _| overlay::target(window))
+    handle
+        .update(cx, |_, window, cx| {
+            let target = overlay::target(window);
+            if let Some(target) = target {
+                target.prepare(at, true, cx);
+            }
+            target
+        })
         .ok()
-        .flatten();
-    cx.set_global(Running(edge.clone()));
-    edge.update(cx, |edge, cx| edge.start(target, cx));
-    Some(edge)
+        .flatten()
 }
 
 impl Edge {
-    fn new(config: EdgeConfig) -> Self {
-        let mut edge = Self {
-            config,
-            machine: Machine::default(),
-            started: Instant::now(),
-            monitors: Vec::new(),
-            display: 0,
-            rect: RectI { x: 0, y: 0, width: geometry::WINDOW_WIDTH as i32, height: 800 },
-            scale: 1.0,
-            blade: Blade::default(),
-            target: None,
-            flyout: None,
-            previous: 0,
-            key: None,
-            chord: String::new(),
-            key_problem: None,
-            key_presses: None,
-            hidden: false,
-            game: false,
-            fullscreen_checked: 0,
-            battery_checked: 0,
-            battery: false,
-            dragging: None,
-            drag_at: None,
-        };
-        edge.measure();
-        edge
-    }
-
-    fn start(&mut self, target: Option<Target>, cx: &mut Context<Self>) {
-        self.target = target;
-        if let Some(target) = target {
-            target.present(self.rect, true, cx);
-        }
+    fn begin(&mut self, indicator: Option<Target>, cx: &mut Context<Self>) {
+        self.indicator = indicator;
         self.track_foreground();
 
         let (tx, requests) = flume::bounded::<Request>(8);
@@ -214,7 +215,7 @@ impl Edge {
         self.key_presses = Some(tx);
         cx.spawn(async move |this, cx| {
             while presses.recv_async().await.is_ok() {
-                if this.update(cx, |edge, cx| edge.toggle(cx)).is_err() {
+                if this.update(cx, |edge, cx| (edge.host.toggle)(cx)).is_err() {
                     break;
                 }
             }
@@ -226,7 +227,12 @@ impl Edge {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(KEY_RETRY).await;
-                if this.update(cx, |edge, cx| edge.sync_key(true).then(|| cx.notify())).is_err() {
+                let alive = this.update(cx, |edge, cx| {
+                    if edge.sync_key(true) {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
                     break;
                 }
             }
@@ -264,6 +270,11 @@ impl Edge {
             }
         })
         .detach();
+
+        if let Some(history) = self.history.clone() {
+            self.watcher = capture::start(&history, cx);
+            self.sync_pause();
+        }
         self.publish_tray();
     }
 
@@ -272,61 +283,46 @@ impl Edge {
         self.started.elapsed().as_millis() as u64 + 1
     }
 
-    /// Looks at the screens again and works out where the overlay goes.
-    fn measure(&mut self) {
-        self.monitors = win::monitors();
-        let at = self.target.map(|_| (self.rect.x, self.rect.y));
-        if let Some(m) = geometry::resolve_display(&self.monitors, &self.config, at) {
-            self.display = m.id;
-            self.scale = m.scale.max(0.5);
-            self.rect = geometry::window_rect(m, self.config.is_right());
-        }
-        self.blade = geometry::blade_layout(f64::from(self.rect.height) / self.scale, &self.config);
-    }
-
-    fn reposition(&mut self, cx: &mut Context<Self>) {
-        self.measure();
-        if let Some(target) = self.target {
-            target.place(self.rect, cx);
-        }
-        if let Some(handle) = self.flyout {
-            let at = self.flyout_rect();
-            cx.defer(move |cx| flyout::place(handle, at, cx));
-        }
-        self.publish_tray();
-        cx.notify();
-    }
-
-    fn publish_tray(&self) {
-        tray::publish(&self.config, &self.displays());
+    pub(super) fn settings(&self) -> &Settings {
+        &self.settings
     }
 
     /// One poll; returns how long until the next.
     fn tick(&mut self, cx: &mut Context<Self>) -> Duration {
         let now = self.now();
-        self.machine.expire(now);
+        let mut changed = self.machine.expire(now);
         self.track_foreground();
         if now.saturating_sub(self.fullscreen_checked) >= FULLSCREEN_EVERY {
             self.fullscreen_checked = now;
             let active = self.game || win::fullscreen_app_active();
-            self.machine.set_fullscreen(now, active, &self.config);
+            if active != self.machine.fullscreen {
+                log::info!("clip: full-screen app or game: {active}");
+            }
+            if self.machine.set_fullscreen(active, &self.settings) {
+                (self.host.close)(cx);
+            }
         }
         if now.saturating_sub(self.battery_checked) >= BATTERY_EVERY {
             self.battery_checked = now;
             self.battery = win::on_battery();
         }
-        if let Some((x, y)) = win::cursor().and_then(|(px, py)| self.local(px, py)) {
-            if self.machine.internal_drag {
-                let at = Some((x as f32, y as f32));
-                if at != self.drag_at {
-                    self.drag_at = at;
-                    cx.notify();
-                }
+        if !self.dragging
+            && let Some(at) = win::cursor().and_then(|(x, y)| self.spot.local(x, y))
+        {
+            // Asking the panel costs a window update: only when the answer matters.
+            let open = Machine::near_edge(at.0, &self.settings) && (self.host.is_open)(cx);
+            let hint = self.machine.hint;
+            if self.machine.pointer(now, at, &self.settings, &self.spot.blade, open) {
+                sound::play(sound::Sfx::ExpandOpen);
+                (self.host.open_hover)(cx);
             }
-            self.machine.pointer(now, x, y, &self.config, &self.blade);
+            changed |= hint != self.machine.hint;
         }
-        self.apply(cx);
-        Duration::from_millis(if self.hidden {
+        if changed {
+            cx.notify();
+        }
+        self.sync_indicator(cx);
+        Duration::from_millis(if self.machine.quiet(&self.settings) {
             100
         } else if self.machine.fast {
             16
@@ -337,91 +333,50 @@ impl Edge {
         })
     }
 
-    /// A screen point as logical pixels from the sticky edge and the overlay's top; `None`
-    /// when it is far away.
-    fn local(&self, px: i32, py: i32) -> Option<(f64, f64)> {
-        let from_edge = if self.config.is_right() {
-            self.rect.x + self.rect.width - px
-        } else {
-            px - self.rect.x
-        };
-        let from_top = py - self.rect.y;
-        let near = |v: i32| (-5000..=15000).contains(&v);
-        (near(from_edge) && near(from_top)).then(|| {
-            (
-                f64::from(from_edge) / self.scale,
-                f64::from(from_top) / self.scale,
-            )
-        })
-    }
-
-    /// Does what the state machine decided.
-    fn apply(&mut self, cx: &mut Context<Self>) {
-        for effect in self.machine.take() {
-            match effect {
-                Effect::Opened => {
-                    sound::play(sound::Sfx::ExpandOpen);
-                    cx.emit(EdgeEvent::Opened);
-                }
-                Effect::Closed => {
-                    sound::play(sound::Sfx::ExpandClose);
-                    self.release_keyboard();
-                    cx.emit(EdgeEvent::Closed);
-                    self.reposition(cx);
-                }
-                Effect::Interactive(on) => {
-                    if let Some(target) = self.target {
-                        target.set_click_through(!on, cx);
-                    }
-                    cx.notify();
-                }
-                Effect::Redraw => cx.notify(),
-                Effect::HideFlyout => self.close_flyout(cx),
-                Effect::Trim => cx.emit(EdgeEvent::Trim),
-            }
+    /// Shows or hides the indicator's window.
+    fn sync_indicator(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.machine.indicator_wanted(self.now(), &self.settings);
+        if wanted == self.indicator_shown {
+            return;
         }
-        let hidden = self.machine.hidden(&self.config);
-        if hidden != self.hidden {
-            self.hidden = hidden;
-            log::info!("clip: overlay {}", if hidden { "hidden (full screen)" } else { "back" });
-            if let Some(target) = self.target {
-                target.set_visible(!hidden, cx);
+        self.indicator_shown = wanted;
+        if let Some(target) = self.indicator {
+            if wanted {
+                target.place(self.spot.indicator(), cx);
             }
+            target.set_visible(wanted, cx);
         }
-    }
-
-    fn is_clip_window(&self, hwnd: isize) -> bool {
-        self.target.is_some_and(|t| t.0 == hwnd)
-            || (win::own_window(hwnd)
-                && matches!(win::class_name(hwnd).as_str(), "ArkeTray" | "ArkeClipSystem"))
     }
 
     fn track_foreground(&mut self) {
         let front = win::foreground();
-        if front == 0 || self.is_clip_window(front) {
+        if front == 0 {
             return;
         }
-        // Clicking the tray icon puts the taskbar in front; nothing is pasted into that.
-        if matches!(
-            win::class_name(front).as_str(),
+        let class = win::class_name(front);
+        // Not Clip's own windows (nor any of Arke's popups and its tray), and not the taskbar:
+        // clicking the tray icon puts it in front.
+        let ours = win::own_window(front) && (win::is_tool_window(front) || class == "ArkeTray");
+        let taskbar = matches!(
+            class.as_str(),
             "Shell_TrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland"
-        ) {
-            return;
+        );
+        if !ours && !taskbar {
+            self.previous = front;
         }
-        self.previous = front;
     }
 
     fn handle(&mut self, request: Request, cx: &mut Context<Self>) {
         match request {
             Request::Paste => self.paste(cx),
-            Request::Drag { id, content, sub_item } => self.drag(id, content, sub_item, cx),
+            Request::Drag(content) => self.drag(content, cx),
         }
     }
 
     /// The clipboard holds the item already: close, give the focus back, type Ctrl+V.
     fn paste(&mut self, cx: &mut Context<Self>) {
         let previous = self.previous;
-        self.close(cx);
+        (self.host.close)(cx);
         cx.spawn(async move |_, cx| {
             // A moment for the panel to let go of the focus, if it had it.
             cx.background_executor().timer(Duration::from_millis(60)).await;
@@ -435,20 +390,22 @@ impl Edge {
         .detach();
     }
 
-    fn drag(&mut self, id: String, content: DragContent, sub_item: bool, cx: &mut Context<Self>) {
-        if self.machine.internal_drag {
+    fn drag(&mut self, content: DragContent, cx: &mut Context<Self>) {
+        if self.dragging {
             return;
         }
-        self.machine.internal_drag = true;
-        self.dragging = Some(id.clone());
-        cx.notify();
-        let scale = self.scale.max(1.0) as f32;
+        self.dragging = true;
+        let scale = self.spot.scale.max(1.0) as f32;
         let colors = dragicon::Colors::current();
+        let temp = model::data_dir().map_or_else(
+            || std::env::temp_dir().join("arke-clip-drag"),
+            |d| model::temp_dir(&d),
+        );
         cx.spawn(async move |this, cx| {
             let ready = cx
                 .background_executor()
                 .spawn(async move {
-                    let content = drag::stage(content)?;
+                    let content = drag::stage(content, &temp)?;
                     let image = dragicon::compose(&content, scale, colors);
                     Some((content, image))
                 })
@@ -458,28 +415,15 @@ impl Edge {
                 // drag loop may dispatch whatever it likes.
                 drag::run(&content, image.as_ref());
             }
-            let _ = this.update(cx, |edge, cx| edge.drag_ended(id, sub_item, cx));
+            let _ = this.update(cx, |edge, _| edge.dragging = false);
         })
         .detach();
-    }
-
-    fn drag_ended(&mut self, id: String, sub_item: bool, cx: &mut Context<Self>) {
-        self.machine.internal_drag = false;
-        self.machine.external_drag = false;
-        self.dragging = None;
-        self.drag_at = None;
-        let on_panel = win::cursor()
-            .filter(|&(x, y)| self.rect.contains(x, y))
-            .and_then(|(x, y)| self.local(x, y))
-            .map(|(x, y)| (x as f32, y as f32));
-        cx.emit(EdgeEvent::DragEnded { id, sub_item, on_panel });
-        cx.notify();
     }
 
     /// Registers, replaces or gives back the key to match the setting; `retry` tries again one
     /// that failed. Whether anything changed.
     fn sync_key(&mut self, retry: bool) -> bool {
-        let wanted = self.config.hotkey.clone();
+        let wanted = self.settings.hotkey.clone();
         if self.chord == wanted && (self.key.is_some() || wanted.is_empty() || !retry) {
             return false;
         }
@@ -517,198 +461,145 @@ impl Edge {
         true
     }
 
+    /// Nothing is recorded while paused by the user, locked or asleep.
+    fn sync_pause(&self) {
+        if let Some(watcher) = &self.watcher {
+            watcher.set_paused(self.settings.incognito || self.away);
+        }
+    }
+
     fn system(&mut self, event: system::Event, cx: &mut Context<Self>) {
         match event {
             system::Event::Screens => self.reposition(cx),
             system::Event::Away => {
-                super::set_away(true);
-                self.close(cx);
+                self.away = true;
+                self.sync_pause();
+                (self.host.close)(cx);
             }
             system::Event::Back => {
-                super::set_away(false);
-                // What is on the clipboard now is old news.
-                super::suppress_capture(Duration::from_millis(1500));
+                self.away = false;
+                self.sync_pause();
                 self.reposition(cx);
             }
         }
     }
 
-    // ---- what the panel, Settings and the tray call
-
-    pub(crate) fn config(&self) -> &EdgeConfig {
-        &self.config
-    }
-
-    /// Takes new settings, applies what changed and reports them ([`EdgeEvent::ConfigChanged`]).
-    pub(crate) fn set_config(&mut self, mut config: EdgeConfig, cx: &mut Context<Self>) {
-        config.clamp();
-        if config == self.config {
-            return;
+    /// Looks at the screens again and moves Clip's windows.
+    fn reposition(&mut self, cx: &mut Context<Self>) {
+        self.monitors = win::monitors();
+        self.spot = Spot::new(&self.monitors, &self.settings);
+        if let Some(target) = self.indicator
+            && self.indicator_shown
+        {
+            target.place(self.spot.indicator(), cx);
         }
-        let old = std::mem::replace(&mut self.config, config);
-        let new = self.config.clone();
-        sound::set_enabled(new.sound_effects);
-        if old.incognito != new.incognito {
-            super::set_incognito(new.incognito);
-        }
-        let moved_screen = old.stick_position != new.stick_position
-            || old.stick_display_id != new.stick_display_id;
-        let moved = moved_screen
-            || old.vertical_offset != new.vertical_offset
-            || old.panel_height != new.panel_height
-            || old.hot_zone_height != new.hot_zone_height
-            || old.trigger_alignment != new.trigger_alignment;
-        if moved {
-            self.machine.position_changed(self.now());
-            self.reposition(cx);
-        }
-        if moved_screen {
-            self.machine.pop_up(self.now(), 1500);
-        }
-        if old.hotkey != new.hotkey {
-            self.sync_key(false);
+        if let Some(handle) = self.flyout {
+            let at = self.spot.flyout();
+            cx.defer(move |cx| flyout::place(handle, at, cx));
         }
         self.publish_tray();
+        cx.notify();
+    }
+
+    fn publish_tray(&self) {
+        let displays = geometry::display_list(&self.monitors, self.spot.display);
+        tray::publish(&self.settings, &displays);
+    }
+
+    /// Reads the settings again and applies what changed.
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        let mut new = (self.host.settings)(cx);
+        new.clamp();
+        if new == self.settings {
+            return;
+        }
+        let old = std::mem::replace(&mut self.settings, new);
+        sound::set_enabled(self.settings.sound_effects);
+        self.sync_pause();
+        if old.hotkey != self.settings.hotkey {
+            self.sync_key(false);
+        }
+        let hours = self.settings.auto_delete_hours;
+        let limit = self.settings.limit();
+        let trimmed = self.history.as_ref().is_some_and(|h| {
+            let mut store = h.borrow_mut();
+            let pruned = store.prune_expired(hours);
+            store.set_limit(limit) || pruned
+        });
+        if trimmed {
+            self.history_changed(cx);
+        }
+        // A new edge or screen: show where Clip now is.
+        let moved = old.stick_position != self.settings.stick_position
+            || old.stick_display_id != self.settings.stick_display_id;
+        self.reposition(cx);
+        if moved {
+            self.captured(cx);
+        }
         if let Some(flyout) = self.flyout {
             cx.defer(move |cx| {
                 let _ = flyout.update(cx, |_, _, cx| cx.notify());
             });
         }
-        cx.emit(EdgeEvent::ConfigChanged(new));
-        self.apply(cx);
-        cx.notify();
     }
 
-    /// Sticks to another screen, remembering its shape so a restart can find it again.
-    pub(crate) fn set_display(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(m) = self.monitors.iter().find(|m| m.id == id) else {
-            return;
-        };
-        let mut config = self.config.clone();
-        config.stick_display_id = Some(id);
-        config.stick_display_work_area = Some(m.work);
-        config.stick_display_scale_factor = Some(m.scale);
-        self.set_config(config, cx);
-    }
-
-    pub(crate) fn displays(&self) -> Vec<DisplayEntry> {
-        geometry::display_list(&self.monitors, self.display)
-    }
-
-    /// Why the global key does not work, for Settings; `None` while it does.
-    pub(crate) fn hotkey_problem(&self) -> Option<&str> {
-        self.key_problem.as_deref()
-    }
-
-    pub(crate) fn is_open(&self) -> bool {
-        self.machine.open
-    }
-
-    /// The pointer is coming: worth building the cards now.
-    pub(crate) fn is_prewarmed(&self) -> bool {
-        self.machine.prewarmed
-    }
-
-    pub(crate) fn is_flaring(&self) -> bool {
-        self.machine.flare
-    }
-
-    pub(crate) fn edge_hint(&self) -> bool {
-        self.machine.edge_hint
-    }
-
-    /// Where the panel and the trigger strip are, in the overlay's logical pixels.
-    pub(crate) fn blade(&self) -> Blade {
-        self.blade
-    }
-
-    /// The card being dragged and where the pointer is (from the sticky edge, from the top).
-    /// While this is `Some`, a drop GPUI reports on the panel is our own: ignore it there.
-    pub(crate) fn dragging(&self) -> Option<(&str, Option<(f32, f32)>)> {
-        self.dragging.as_deref().map(|id| (id, self.drag_at))
-    }
-
-    /// Opens it and keeps it open until the pointer has visited (tray, command palette).
-    pub(crate) fn open(&mut self, cx: &mut Context<Self>) {
-        self.machine.open_by_request();
-        self.apply(cx);
-    }
-
-    pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
-        self.machine.close(self.now());
-        self.apply(cx);
-    }
-
-    pub(crate) fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.machine.toggle(self.now());
-        self.apply(cx);
-    }
-
-    pub(crate) fn pointer_entered(&mut self) {
-        self.machine.cancel_close();
-    }
-
-    pub(crate) fn pointer_left(&mut self) {
-        self.machine.schedule_close(self.now());
-    }
-
-    /// Files from another program entered (true) or left the panel.
-    pub(crate) fn set_external_drag(&mut self, on: bool, cx: &mut Context<Self>) {
-        let on = on && !self.machine.internal_drag;
-        self.machine.external_drag = on;
-        if on {
-            self.machine.open();
-        }
-        self.apply(cx);
-    }
-
-    /// A slider of the panel is being dragged: do not close.
-    pub(crate) fn set_slider_active(&mut self, on: bool) {
-        self.machine.slider_active = on;
-        if !on {
-            self.machine.position_changed(self.now());
-        }
+    /// Tells the panel, after the history changed here.
+    pub(super) fn history_changed(&self, cx: &mut Context<Self>) {
+        (self.host.refresh)(cx);
     }
 
     /// A new copy went into the history: raise the indicator.
-    pub(crate) fn captured(&mut self, cx: &mut Context<Self>) {
-        self.machine.flare(self.now(), &self.config);
-        self.apply(cx);
+    pub(super) fn captured(&mut self, cx: &mut Context<Self>) {
+        self.machine.flare(self.now(), &self.settings);
+        self.sync_indicator(cx);
+        cx.notify();
     }
 
-    /// Gives the panel the keyboard (a text box in it): the window never takes it by itself.
-    pub(crate) fn take_keyboard(&mut self) {
-        if let Some(target) = self.target {
-            win::activate(target.0);
+    /// The tray's "delete history": everything that is not pinned, and the clipboard.
+    pub(super) fn clear_history(&mut self, cx: &mut Context<Self>) {
+        if let Some(history) = &self.history {
+            history.borrow_mut().clear_unpinned();
+            clipboard::clear();
+            self.history_changed(cx);
         }
     }
 
-    pub(crate) fn release_keyboard(&mut self) {
-        if self.target.is_some_and(|t| t.0 == win::foreground()) && self.previous != 0 {
-            win::activate(self.previous);
-        }
+    /// The settings that stick to the screen of this id (with its shape, so a restart can
+    /// find it again).
+    pub(super) fn on_display(&self, id: i64) -> Option<Settings> {
+        let m = self.monitors.iter().find(|m| m.id == id)?;
+        let mut settings = self.settings.clone();
+        settings.stick_display_id = Some(id);
+        settings.stick_display_work_area = Some(m.work_area);
+        settings.stick_display_scale_factor = Some(m.scale);
+        Some(settings)
+    }
+
+    /// Why the global key does not work, for Settings; `None` while it does.
+    pub(super) fn key_problem(&self) -> Option<&str> {
+        self.key_problem.as_deref()
+    }
+
+    pub(super) fn right_side(&self) -> bool {
+        self.spot.right
     }
 
     // ---- the style picker
 
-    pub(crate) fn style_picker_open(&self) -> bool {
-        self.machine.flyout
-    }
-
-    pub(crate) fn set_style_picker(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.machine.flyout == on {
+    pub(super) fn set_style_picker(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.flyout_wanted == on {
             return;
         }
-        self.machine.flyout = on;
+        self.flyout_wanted = on;
         if on {
-            let at = self.flyout_rect();
-            let scale = self.scale as f32;
+            let at = self.spot.flyout();
+            let scale = self.spot.scale as f32;
             let edge = cx.entity();
             cx.defer(move |cx| {
                 if let Some(handle) = flyout::open(edge.clone(), at, scale, cx) {
                     edge.update(cx, |edge, cx| {
                         // Closed again before the window was made.
-                        if edge.machine.flyout {
+                        if edge.flyout_wanted {
                             edge.flyout = Some(handle);
                         } else {
                             cx.defer(move |cx| flyout::close(handle, cx));
@@ -716,32 +607,18 @@ impl Edge {
                     });
                 }
             });
-        } else {
-            self.close_flyout(cx);
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn pick_style(&mut self, style: &str, cx: &mut Context<Self>) {
-        let mut config = self.config.clone();
-        style.clone_into(&mut config.copy_indicator_style);
-        self.set_config(config, cx);
-        self.captured(cx);
-    }
-
-    fn flyout_rect(&self) -> RectI {
-        geometry::flyout_rect(self.rect, self.scale, &self.blade, self.config.is_right())
-    }
-
-    fn close_flyout(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.flyout.take() {
+        } else if let Some(handle) = self.flyout.take() {
             // Deferred: the request may come from a click inside that very window.
             cx.defer(move |cx| flyout::close(handle, cx));
         }
     }
 
-    /// The overlay as Windows has it, for the self-test.
-    pub(super) fn window_facts(&self) -> Option<(overlay::Facts, RectI, isize)> {
-        self.target.map(|t| (overlay::facts(t), self.rect, t.0))
+    pub(super) fn style_picker_open(&self) -> bool {
+        self.flyout.is_some()
+    }
+
+    /// The indicator's window as Windows has it and where it should be, for the self-test.
+    pub(super) fn indicator_facts(&self) -> Option<(overlay::Facts, RectI)> {
+        self.indicator.map(|t| (overlay::facts(t), self.spot.indicator()))
     }
 }

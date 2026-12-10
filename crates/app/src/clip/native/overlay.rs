@@ -1,5 +1,5 @@
-//! The overlay window: never takes the focus, no DWM border or rounding, lets clicks through
-//! until the pointer is on the panel. ported from Tinycast EdgeDrop (owner's own project):
+//! Clip's own windows (the indicator, the style picker): they never take the focus and have no
+//! DWM border or rounding; the indicator lets clicks through. ported from Tinycast EdgeDrop (owner's own project):
 //! `native.go` (`styleOverlay`, `setBounds`, `showOverlay`).
 //!
 //! Every call is deferred to the foreground executor: `SetWindowPos`/`ShowWindow` send messages
@@ -8,7 +8,7 @@
 
 use gpui::{App, Window};
 
-use super::geometry::RectI;
+use crate::clip::model::RectI;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Target(pub(super) isize);
@@ -34,12 +34,11 @@ impl Target {
         cx.foreground_executor().spawn(async move { f(self.0) }).detach();
     }
 
-    /// Sets the styles once, puts the window at `at` and shows it without activating.
-    pub(super) fn present(self, at: RectI, click_through: bool, cx: &App) {
+    /// Sets the styles once and puts the window at `at`, still hidden.
+    pub(super) fn prepare(self, at: RectI, click_through: bool, cx: &App) {
         self.later(cx, move |hwnd| {
             imp::style(hwnd, click_through);
             imp::place(hwnd, at);
-            imp::show(hwnd, true);
         });
     }
 
@@ -54,10 +53,6 @@ impl Target {
                 imp::place(self.0, at);
             })
             .detach();
-    }
-
-    pub(super) fn set_click_through(self, on: bool, cx: &App) {
-        self.later(cx, move |hwnd| imp::click_through(hwnd, on));
     }
 
     pub(super) fn set_visible(self, on: bool, cx: &App) {
@@ -151,20 +146,6 @@ mod imp {
         }
     }
 
-    pub(super) fn click_through(hwnd: isize, on: bool) {
-        let hwnd = handle(hwnd);
-        let ex = ex_style(hwnd);
-        let wanted = if on {
-            ex | WS_EX_TRANSPARENT.0
-        } else {
-            ex & !WS_EX_TRANSPARENT.0
-        };
-        if wanted != ex {
-            set_ex_style(hwnd, wanted);
-        }
-        top(hwnd);
-    }
-
     fn top(hwnd: HWND) {
         // SAFETY: our own window.
         let _ = unsafe {
@@ -253,7 +234,6 @@ mod imp {
 mod imp {
     use super::{Facts, RectI};
     pub(super) fn style(_: isize, _: bool) {}
-    pub(super) fn click_through(_: isize, _: bool) {}
     pub(super) fn place(_: isize, _: RectI) {}
     pub(super) fn show(_: isize, _: bool) {}
     pub(super) fn facts(_: isize) -> Facts {

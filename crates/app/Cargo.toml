@@ -40,6 +40,8 @@ minisign-verify.workspace = true
 # HWND of the GPUI window, so shell dialogs are owned by it
 raw-window-handle = "0.6"
 image.workspace = true
+# Clip: the history's encrypted envelope
+base64.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
 thiserror.workspace = true

@@ -3,13 +3,15 @@
 //!
 //! Nothing here moves or shows a window (that is `overlay.rs`, which defers).
 
-use super::geometry::{Monitor, RectI, monitor_id};
+use super::geometry::monitor_id;
+use crate::clip::format::Monitor;
+use crate::clip::model::RectI;
 
 /// Games that count as "full screen" while they run, whatever mode their window is in.
 const GAMES: [&str; 1] = ["League of Legends.exe"];
 
 /// Every screen, primary first.
-pub(super) fn monitors() -> Vec<Monitor> {
+pub(crate) fn monitors() -> Vec<Monitor> {
     let rect = |r: crate::shot::Region| RectI { x: r.x, y: r.y, width: r.w, height: r.h };
     crate::shot::monitors()
         .into_iter()
@@ -19,18 +21,18 @@ pub(super) fn monitors() -> Vec<Monitor> {
             Monitor {
                 id: monitor_id(&device),
                 bounds,
-                work: rect(m.work),
+                work_area: rect(m.work),
                 scale: f64::from(m.scale()),
-                primary: m.primary,
-                name,
+                is_primary: m.primary,
+                friendly: name,
             }
         })
         .collect()
 }
 
 pub(super) use imp::{
-    activate, class_name, cursor, foreground, fullscreen_app_active, game_running, on_battery,
-    own_window, send_paste,
+    activate, class_name, cursor, foreground, fullscreen_app_active, game_running,
+    is_tool_window, on_battery, own_window, send_paste,
 };
 
 #[cfg(windows)]
@@ -54,8 +56,8 @@ mod imp {
         SHQueryUserNotificationState,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
-        SetForegroundWindow,
+        GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
+        GetWindowThreadProcessId, SetForegroundWindow, WS_EX_TOOLWINDOW,
     };
     use windows::core::PCWSTR;
 
@@ -121,6 +123,13 @@ mod imp {
         // SAFETY: pid is a valid out pointer; a stale handle leaves it 0.
         unsafe { GetWindowThreadProcessId(handle(hwnd), Some(&raw mut pid)) };
         pid == std::process::id()
+    }
+
+    /// A popup or palette: not a window anything is pasted into.
+    pub(in super::super) fn is_tool_window(hwnd: isize) -> bool {
+        // SAFETY: a plain query; a stale handle gives 0.
+        let style = unsafe { GetWindowLongPtrW(handle(hwnd), GWL_EXSTYLE) };
+        style as u32 & WS_EX_TOOLWINDOW.0 != 0
     }
 
     pub(in super::super) fn class_name(hwnd: isize) -> String {
@@ -229,6 +238,9 @@ mod imp {
         0
     }
     pub(in super::super) fn own_window(_: isize) -> bool {
+        false
+    }
+    pub(in super::super) fn is_tool_window(_: isize) -> bool {
         false
     }
     pub(in super::super) fn class_name(_: isize) -> String {

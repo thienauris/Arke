@@ -2,7 +2,7 @@
 //! floating glyph, and the short line that shows where the trigger strip is. ported from
 //! Tinycast EdgeDrop (owner's own project): `indicator.go`.
 //!
-//! The panel view makes one [`Indicator`] and adds it as a child of its (full-window) root.
+//! It fills its own small click-through window.
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -16,10 +16,17 @@ use crate::assets::Icon;
 use crate::theme;
 
 const GROW_SECONDS: f32 = 0.38;
-/// The box the bulge is drawn in, and how far it reaches.
-const WIDTH: f32 = 75.;
+/// How far the bulge reaches.
 const REACH: f32 = 48.;
 const GLYPH: f32 = 26.;
+
+/// The looks the indicator can have: the stored name and what the picker calls it.
+pub(crate) const STYLES: [(&str, &str); 4] = [
+    ("logo", "Logo"),
+    ("check", "Dấu tích"),
+    ("copy", "Sao chép"),
+    ("sparkle", "Lấp lánh"),
+];
 
 /// One slow sine, about 5.75 s a cycle, -1 to 1.
 fn float_phase() -> f32 {
@@ -50,7 +57,7 @@ pub(super) fn glyph(style: &str, size: f32, phase: f32) -> AnyElement {
         .into_any_element()
 }
 
-pub(crate) struct Indicator {
+pub(super) struct Indicator {
     edge: Entity<Edge>,
     /// The growth goes from `from` toward `to`, starting at `since`.
     from: f32,
@@ -60,7 +67,7 @@ pub(crate) struct Indicator {
 }
 
 impl Indicator {
-    pub(crate) fn new(edge: Entity<Edge>, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(edge: Entity<Edge>, cx: &mut Context<Self>) -> Self {
         let observe = cx.observe(&edge, |_, _, cx| cx.notify());
         Self {
             edge,
@@ -82,14 +89,11 @@ impl Indicator {
 impl Render for Indicator {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let edge = self.edge.read(cx);
-        let config = edge.config();
-        let shown = config.show_copy_indicator && edge.is_flaring() && !edge.is_open();
-        let hint = edge.edge_hint() && !edge.is_open() && !shown;
-        let right = config.is_right();
-        let style = config.copy_indicator_style.clone();
-        let hot = config.hot_zone_width as f32;
-        let blade = edge.blade();
-        let (top, height) = (blade.trigger_top as f32, blade.trigger_height as f32);
+        let shown = edge.machine.flare;
+        let hint = edge.machine.hint && !shown;
+        let right = edge.right_side();
+        let style = edge.settings().copy_indicator_style.clone();
+        let hot = edge.settings().hot_zone_width as f32;
 
         let wanted = if shown { 1. } else { 0. };
         if wanted != self.to {
@@ -101,14 +105,9 @@ impl Render for Indicator {
         if shown || self.since.elapsed().as_secs_f32() < GROW_SECONDS {
             window.request_animation_frame();
         }
+        let height = f32::from(window.viewport_size().height);
 
-        let strip = div()
-            .absolute()
-            .top(px(top))
-            .h(px(height))
-            .w(px(WIDTH))
-            .when(right, |d| d.right_0())
-            .when(!right, |d| d.left_0());
+        let strip = div().relative().size_full();
         if grown < 0.01 {
             return strip.when(hint, |d| {
                 d.child(
@@ -125,7 +124,7 @@ impl Render for Indicator {
             });
         }
         let phase = if shown { float_phase() } else { 0. };
-        let fill = theme::overlay();
+        let fill = gpui::Hsla::from(theme::overlay());
         let bulge = (REACH * grown).max(hot);
         let size = GLYPH * grown.max(0.3);
         // The glyph slides out with the bulge and floats.
@@ -137,7 +136,7 @@ impl Render for Indicator {
                     |_, _, _| (),
                     move |bounds, (), window, _| {
                         if let Some(path) = outline(bounds, hot, bulge, right) {
-                            window.paint_path(path, gpui::Hsla::from(fill));
+                            window.paint_path(path, fill);
                         }
                     },
                 )

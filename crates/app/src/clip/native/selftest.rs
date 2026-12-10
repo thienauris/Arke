@@ -1,7 +1,8 @@
-//! `arke.exe --clip-selftest [report-file]`: makes the overlay window (it never takes the
-//! focus and lets clicks through), then checks what Windows says about it while the panel opens,
-//! closes, flares and shows the style picker, and that the log has no "RefCell already
-//! borrowed". No global key is registered and the clipboard is not touched.
+//! `arke.exe --clip-native-selftest [report-file]`: starts Clip's Windows part with a pretend
+//! panel and no history, then checks what Windows says about the indicator's window (it never
+//! takes the focus, lets clicks through, sits on the edge, hides when idle), opens the style
+//! picker, and that the log has no "RefCell already borrowed". No global key is registered and
+//! the clipboard is not touched.
 //!
 //! Run it with its own `LOCALAPPDATA` and `APPDATA` so it touches none of the running Arke's
 //! data.
@@ -10,28 +11,31 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Entity, IntoElement, Render, Window, div, prelude::*};
+use gpui::App;
 use gpui_platform::application;
 
-use super::config::EdgeConfig;
-use super::edge::{Edge, start_edge_watch};
-use super::indicator::Indicator;
+use super::edge::{Edge, Host, running, start};
 use super::win;
 use crate::assets::Assets;
+use crate::clip::model::Settings;
 
-pub(crate) const ARG: &str = "--clip-selftest";
+pub(crate) const ARG: &str = "--clip-native-selftest";
 
 static PASSED: AtomicBool = AtomicBool::new(false);
+static SETTINGS: parking_lot::Mutex<Option<Settings>> = parking_lot::Mutex::new(None);
 
-/// A panel with nothing but the indicator.
-struct Bare {
-    indicator: Entity<Indicator>,
-}
-
-impl Render for Bare {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.indicator.clone())
-    }
+fn settings(_: &App) -> Settings {
+    // Nothing here may depend on where the pointer is or what runs on this machine.
+    SETTINGS
+        .lock()
+        .get_or_insert_with(|| Settings {
+            hover_activation: false,
+            suppress_in_fullscreen: false,
+            sound_effects: false,
+            hotkey: String::new(),
+            ..Settings::default()
+        })
+        .clone()
 }
 
 pub(crate) fn run(report: Option<String>) -> ExitCode {
@@ -42,23 +46,20 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
     application().with_assets(Assets).run(move |cx: &mut App| {
         crate::platform::sys::sync_ui_settings(cx);
         let front = win::foreground();
-        // Nothing here may depend on where the pointer is or what runs on this machine.
-        let config = EdgeConfig {
-            hover_activation: false,
-            suppress_in_fullscreen: false,
-            sound_effects: false,
-            hotkey: String::new(),
-            ..EdgeConfig::default()
+        let host = Host {
+            open_hover: |_| {},
+            open: |_| {},
+            toggle: |_| {},
+            close: |_| {},
+            is_open: |_| false,
+            refresh: |_| {},
+            settings,
+            update_settings: |new, _| *SETTINGS.lock() = Some(new),
+            open_settings: |_| {},
         };
-        let edge = start_edge_watch(
-            config,
-            |edge, _, cx| Bare {
-                indicator: cx.new(|cx| Indicator::new(edge, cx)),
-            },
-            cx,
-        );
-        let Some(edge) = edge else {
-            finish(cx, report.as_deref(), vec!["FAIL: no overlay window".into()], false);
+        start(host, None, cx);
+        let Some(edge) = running(cx) else {
+            finish(cx, report.as_deref(), vec!["FAIL: did not start".into()], false);
             return;
         };
         cx.spawn(async move |cx| {
@@ -69,62 +70,55 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
                 lines.push(format!("{}: {what}", if pass { "ok" } else { "FAIL" }));
             };
             let wait = Duration::from_millis(700);
+            let facts = |edge: &Edge| edge.indicator_facts();
             cx.background_executor().timer(wait).await;
-            let read = |edge: &Edge| (edge.window_facts(), edge.is_open(), edge.is_flaring(), edge.displays());
-            let (facts, open, _, displays) = cx.update(|cx| read(edge.read(cx)));
-            check(!displays.is_empty(), format!("screens: {:?}", displays.iter().map(|d| &d.label).collect::<Vec<_>>()));
-            match facts {
-                Some((f, wanted, hwnd)) => {
-                    check(f.visible, "the overlay shows".into());
-                    check(f.no_activate && f.topmost, format!("no-activate and topmost: {f:?}"));
-                    check(f.click_through && !open, "closed: clicks pass through".into());
-                    check(f.client == wanted, format!("client area {:?}, wanted {wanted:?}", f.client));
-                    check(win::foreground() != hwnd, format!("focus stayed away (was {front:#x})"));
-                }
-                None => check(false, "no window handle".into()),
-            }
+            let screens = win::monitors();
+            check(!screens.is_empty(), format!("screens: {screens:?}"));
+            let idle = cx.update(|cx| facts(edge.read(cx)));
+            check(idle.is_some_and(|(f, _)| !f.visible), format!("idle: hidden {idle:?}"));
 
             cx.update(|cx| edge.update(cx, |e, cx| e.captured(cx)));
             cx.background_executor().timer(wait).await;
-            let (_, _, flaring, _) = cx.update(|cx| read(edge.read(cx)));
-            check(flaring, "a capture raises the indicator".into());
+            match cx.update(|cx| facts(edge.read(cx))) {
+                Some((f, wanted)) => {
+                    check(f.visible, "a capture shows the indicator".into());
+                    check(
+                        f.no_activate && f.topmost && f.click_through,
+                        format!("no-activate, topmost, click-through: {f:?}"),
+                    );
+                    check(f.client == wanted, format!("client area {:?}, wanted {wanted:?}", f.client));
+                }
+                None => check(false, "no indicator window".into()),
+            }
 
-            cx.update(|cx| edge.update(cx, |e, cx| e.open(cx)));
-            cx.background_executor().timer(wait).await;
-            let (facts, open, flaring, _) = cx.update(|cx| read(edge.read(cx)));
-            check(open && !flaring, "opened on request and stays open".into());
-            check(
-                facts.is_some_and(|(f, _, hwnd)| f.no_activate && win::foreground() != hwnd),
-                "open: still no focus taken".into(),
-            );
+            cx.background_executor().timer(Duration::from_millis(2000)).await;
+            let after = cx.update(|cx| facts(edge.read(cx)));
+            check(after.is_some_and(|(f, _)| !f.visible), "then hides again".into());
 
             cx.update(|cx| edge.update(cx, |e, cx| e.set_style_picker(true, cx)));
             cx.background_executor().timer(wait).await;
             check(cx.update(|cx| edge.read(cx).style_picker_open()), "style picker open".into());
-            cx.update(|cx| edge.update(cx, |e, cx| e.pick_style("sparkle", cx)));
+            cx.update(|cx| edge.update(cx, |e, cx| e.set_style_picker(false, cx)));
             cx.background_executor().timer(wait).await;
-
-            cx.update(|cx| edge.update(cx, |e, cx| e.close(cx)));
-            cx.background_executor().timer(wait).await;
-            let (facts, open, flaring, _) = cx.update(|cx| read(edge.read(cx)));
-            check(!open && facts.is_some_and(|(f, ..)| f.click_through), "closed again, clicks pass through".into());
-            check(!flaring || !open, "indicator state settles".into());
+            check(!cx.update(|cx| edge.read(cx).style_picker_open()), "style picker closed".into());
 
             cx.update(|cx| {
-                edge.update(cx, |e, cx| {
-                    let mut c = e.config().clone();
-                    c.stick_position = "right".into();
-                    e.set_config(c, cx);
-                });
+                let mut s = settings(cx);
+                s.stick_position = "right".into();
+                *SETTINGS.lock() = Some(s);
+                super::settings_changed(cx);
             });
-            cx.background_executor().timer(Duration::from_millis(2500)).await;
-            let (facts, open, _, _) = cx.update(|cx| read(edge.read(cx)));
+            cx.background_executor().timer(wait).await;
+            let moved = cx.update(|cx| facts(edge.read(cx)));
             check(
-                facts.is_some_and(|(f, wanted, _)| f.client == wanted),
-                format!("moved to the right edge: {:?}", facts.map(|(f, w, _)| (f.client, w))),
+                moved.is_some_and(|(f, wanted)| f.visible && f.client == wanted),
+                format!("moved to the right edge: {moved:?}"),
             );
-            // Moving to another edge pops the panel up for a moment to point it out.
-            check(true, format!("after the pop-up: open = {open}"));
+            let now = win::foreground();
+            check(
+                now == front || !win::own_window(now),
+                format!("focus never taken (front was {front:#x}, is {now:#x})"),
+            );
 
             crate::crashlog::flush(Duration::from_millis(500));
             let log = crate::paths::log_file()
@@ -145,7 +139,7 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
 
 fn finish(cx: &mut App, report: Option<&std::path::Path>, lines: Vec<String>, ok: bool) {
     let text = format!(
-        "clip selftest: {}\n{}\n",
+        "clip native selftest: {}\n{}\n",
         if ok { "PASS" } else { "FAIL" },
         lines.join("\n")
     );

@@ -59,14 +59,14 @@ jobs:
       - name: test clip
         run: 'cargo test --release -p arke-app --lib clip:: -- --test-threads=1'
       # Opens Clip's overlay window on the runner's desktop and checks what Windows says of it.
-      - name: selftest clip
+      - name: selftest clip native
         shell: pwsh
         run: |
           $env:APPDATA = "$env:RUNNER_TEMP\clip-appdata"
           $env:LOCALAPPDATA = "$env:RUNNER_TEMP\clip-localappdata"
           New-Item -ItemType Directory -Force $env:APPDATA, $env:LOCALAPPDATA | Out-Null
           $report = "$env:RUNNER_TEMP\clip-selftest.txt"
-          $p = Start-Process -FilePath target\release\arke.exe -ArgumentList '--clip-selftest', $report -PassThru
+          $p = Start-Process -FilePath target\release\arke.exe -ArgumentList '--clip-native-selftest', $report -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host '::error::clip selftest hung'; exit 1 }
           if (Test-Path $report) {
             Get-Content $report -Encoding utf8

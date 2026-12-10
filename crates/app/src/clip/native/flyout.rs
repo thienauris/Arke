@@ -8,11 +8,12 @@ use gpui::{
     div, point, prelude::*, px, size,
 };
 
-use super::config::STYLES;
 use super::edge::Edge;
-use super::geometry::{FLYOUT_HEIGHT, FLYOUT_WIDTH, RectI};
-use super::{indicator, overlay, sound};
+use super::geometry::{FLYOUT_HEIGHT, FLYOUT_WIDTH};
+use super::indicator::{self, STYLES};
+use super::{overlay, sound};
 use crate::assets::Icon;
+use crate::clip::model::RectI;
 use crate::theme::{self, UiFont as _};
 
 pub(super) struct Flyout {
@@ -53,7 +54,8 @@ pub(super) fn open(
         .ok()?;
     let _ = handle.update(cx, |_, window, cx| {
         if let Some(target) = overlay::target(window) {
-            target.present(at, false, cx);
+            target.prepare(at, false, cx);
+            target.set_visible(true, cx);
         }
     });
     Some(handle)
@@ -109,14 +111,24 @@ impl Flyout {
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 sound::play(sound::Sfx::ButtonClick);
-                this.edge.update(cx, |edge, cx| edge.pick_style(style, cx));
+                let (host, mut settings) = {
+                    let edge = this.edge.read(cx);
+                    (edge.host, edge.settings().clone())
+                };
+                style.clone_into(&mut settings.copy_indicator_style);
+                (host.update_settings)(settings, cx);
+                this.edge.update(cx, |edge, cx| {
+                    edge.reload(cx);
+                    // Picked: show how it looks.
+                    edge.captured(cx);
+                });
             }))
     }
 }
 
 impl Render for Flyout {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.edge.read(cx).config().copy_indicator_style.clone();
+        let active = self.edge.read(cx).settings().copy_indicator_style.clone();
         let first = div()
             .flex()
             .gap(theme::s_8())
@@ -140,11 +152,6 @@ impl Render for Flyout {
             .border_1()
             .border_color(theme::line())
             .bg(theme::overlay())
-            .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                if *over {
-                    this.edge.update(cx, |edge, _| edge.pointer_entered());
-                }
-            }))
             .child(
                 div()
                     .flex()

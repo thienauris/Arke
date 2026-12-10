@@ -1,18 +1,34 @@
-//! Clip's Windows part: the overlay window at the screen edge, the pointer watch that slides
-//! it out, the global key, paste, drag-out, the copy indicator, sounds and the tray menu.
-//! ported from Tinycast EdgeDrop (owner's own project).
+//! Clip's Windows part: the pointer watch at the screen edge, the global key, paste, drag-out,
+//! the copy indicator and its style picker, sounds, the tray menu, and the clipboard watcher's
+//! end. ported from Tinycast EdgeDrop (owner's own project).
 //!
-//! How the other parts use it:
-//! - [`start_edge_watch`] makes the window around the panel view and returns the controller
-//!   ([`Edge`]); subscribe to it for [`EdgeEvent`]s, call [`Edge::captured`] on a new copy.
-//! - [`paste_into_previous`] and [`begin_drag`] act on a card.
-//! - [`capture_allowed`] says whether what the clipboard watcher sends should be kept.
-//! - [`Indicator`] is a child for the panel's root element.
+//! Wiring it up (once, in the resident Arke, UI thread):
+//!
+//! ```text
+//! let history = Rc::new(RefCell::new(ClipStore::open_default()?));
+//! panel::init(Rc::new(StoreBackend::new(history.clone(), Hooks {
+//!     paste: native::paste_into_previous,
+//!     begin_drag: native::begin_drag,
+//!     open_settings: Box::new(open_clip_settings),
+//! })), cx);
+//! native::start(native::Host {
+//!     open_hover: |cx| panel::open(panel::Open::Hover, cx),
+//!     open: |cx| panel::open(panel::Open::Key, cx),
+//!     toggle: panel::toggle,
+//!     close: |cx| { panel::close(cx); },
+//!     is_open: panel::is_open,
+//!     refresh: panel::refresh,
+//!     settings: panel::prefs::get,
+//!     update_settings: |new, cx| panel::prefs::update(cx, |s| *s = new),
+//!     open_settings: open_clip_settings,
+//! }, Some(history), cx);
+//! panel::prefs::observe(cx, native::settings_changed).detach();
+//! ```
 
 // What the panel and Settings call comes with those parts.
 #![allow(dead_code)]
 
-mod config;
+mod capture;
 mod drag;
 mod dragicon;
 mod edge;
@@ -28,76 +44,64 @@ mod system;
 mod tray;
 mod win;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::LazyLock;
-use std::time::{Duration, Instant};
-
-pub(crate) use config::{EdgeConfig, STYLES};
-pub(crate) use drag::DragContent;
-pub(crate) use edge::{Edge, EdgeEvent, running, start_edge_watch};
-pub(crate) use geometry::{BLADE_WIDTH, Blade, DisplayEntry, WINDOW_WIDTH};
-pub(crate) use indicator::Indicator;
+pub(crate) use capture::History;
+pub(crate) use edge::{Host, start};
+pub(crate) use indicator::STYLES;
 pub(crate) use selftest::{ARG as SELFTEST_ARG, run as run_selftest};
 pub(crate) use sound::{Sfx, play};
 pub(crate) use tray::{command as tray_command, menu as tray_menu};
+/// Every screen with the ids EdgeDrop saved (a hash of the device name), primary first.
+pub(crate) use win::monitors;
 
-use super::model::ClipItem;
+use gpui::App;
+
+use super::clipboard;
+use super::model::{self, ClipItem};
 
 /// A second paste this soon is a double click.
-const PASTE_GUARD: Duration = Duration::from_millis(600);
-
-static INCOGNITO: AtomicBool = AtomicBool::new(false);
-static AWAY: AtomicBool = AtomicBool::new(false);
-/// Until when (ms since [`CLOCK`]) clipboard changes are our own doing.
-static QUIET_UNTIL: AtomicU64 = AtomicU64::new(0);
-static LAST_PASTE: AtomicU64 = AtomicU64::new(0);
-static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
-
-fn clock_ms() -> u64 {
-    CLOCK.elapsed().as_millis() as u64 + 1
-}
-
-fn set_incognito(on: bool) {
-    INCOGNITO.store(on, Ordering::Relaxed);
-}
-
-fn set_away(away: bool) {
-    AWAY.store(away, Ordering::Relaxed);
-}
-
-/// Whether a clipboard change should go into the history now: not while paused, locked or
-/// asleep, and not right after Clip wrote to the clipboard itself.
-pub(crate) fn capture_allowed() -> bool {
-    !INCOGNITO.load(Ordering::Relaxed)
-        && !AWAY.load(Ordering::Relaxed)
-        && clock_ms() >= QUIET_UNTIL.load(Ordering::Relaxed)
-}
-
-/// Call before writing to the clipboard, so the watcher's report of it is not kept.
-pub(crate) fn suppress_capture(for_how_long: Duration) {
-    QUIET_UNTIL.fetch_max(clock_ms() + for_how_long.as_millis() as u64, Ordering::Relaxed);
-}
+const PASTE_GUARD: std::time::Duration = std::time::Duration::from_millis(600);
 
 /// Puts the item on the clipboard, closes the panel and types Ctrl+V into the window that was
 /// in front before.
 pub(crate) fn paste_into_previous(item: &ClipItem) {
-    let now = clock_ms();
-    let last = LAST_PASTE.load(Ordering::Relaxed);
-    if last != 0 && now - last < PASTE_GUARD.as_millis() as u64 {
-        return;
+    static LAST: parking_lot::Mutex<Option<std::time::Instant>> = parking_lot::Mutex::new(None);
+    {
+        let mut last = LAST.lock();
+        if last.is_some_and(|at| at.elapsed() < PASTE_GUARD) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
     }
-    LAST_PASTE.store(now, Ordering::Relaxed);
-    suppress_capture(Duration::from_millis(1000));
-    let _ = super::clipboard::write(item);
-    edge::request(edge::Request::Paste);
+    match clipboard::write(item) {
+        Ok(()) => edge::request(edge::Request::Paste),
+        Err(err) => log::warn!("clip: paste: {err}"),
+    }
 }
 
 /// Starts dragging the item out. Call while the mouse button is down on its card.
 pub(crate) fn begin_drag(item: &ClipItem) {
-    begin_drag_content(item.id.clone(), item::content(item), false);
+    let Some(dir) = model::data_dir() else {
+        return;
+    };
+    let content = item::content(item, &model::images_dir(&dir));
+    edge::request(edge::Request::Drag(content));
 }
 
-/// The same for one file or picture out of a bundle (`sub_item`).
-pub(crate) fn begin_drag_content(id: String, content: DragContent, sub_item: bool) {
-    edge::request(edge::Request::Drag { id, content, sub_item });
+/// The settings were changed elsewhere (the Settings page, the panel): apply them.
+pub(crate) fn settings_changed(cx: &mut App) {
+    if let Some(edge) = edge::running(cx) {
+        edge.update(cx, |edge, cx| edge.reload(cx));
+    }
+}
+
+/// Opens the picker of the copy indicator's look, beside the screen edge.
+pub(crate) fn open_style_picker(cx: &mut App) {
+    if let Some(edge) = edge::running(cx) {
+        edge.update(cx, |edge, cx| edge.set_style_picker(true, cx));
+    }
+}
+
+/// Why the global key (`Settings::hotkey`) does not work, for the Settings page.
+pub(crate) fn hotkey_problem(cx: &App) -> Option<String> {
+    edge::running(cx)?.read(cx).key_problem().map(str::to_owned)
 }

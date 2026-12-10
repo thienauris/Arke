@@ -209,7 +209,7 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).is_some_and(|a| shot::selftest::is_arg(a)) {
         return shot::selftest::run(&args[1..]);
     }
-    // `arke.exe --clip-selftest [report]`: checks Clip's overlay window in this process
+    // `arke.exe --clip-native-selftest [report]`: checks Clip's Windows part in this process
     // (`clip/native/selftest.rs`), with no resident Arke, tray or hotkey.
     if args.get(1).map(String::as_str) == Some(clip::native::SELFTEST_ARG) {
         return clip::native::run_selftest(args.get(2).cloned());
@@ -552,8 +552,6 @@ fn app_main(mut args: Args) {
             shot::set_services(services.clone());
             shot::wire_up(cx);
             shot::init(cx);
-            // Clip's edge panel and its key (Alt+C); only the resident Arke shows it.
-            clip::init(cx);
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);

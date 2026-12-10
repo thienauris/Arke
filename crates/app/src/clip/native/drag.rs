@@ -19,18 +19,9 @@ pub(crate) enum DragContent {
     Images(Vec<PathBuf>),
 }
 
-fn staging_dir() -> PathBuf {
-    std::env::temp_dir().join("arke-clip-drag")
-}
-
-/// Removes the copies left from earlier drags.
-pub(super) fn clean_staging() {
-    let _ = std::fs::remove_dir_all(staging_dir());
-}
-
 /// Makes the content real files or text, ready to drag; `None` when nothing is left of it.
-/// Reads and writes files: call it off the UI thread.
-pub(super) fn stage(content: DragContent) -> Option<DragContent> {
+/// Pictures are copied into `temp`. Reads and writes files: call it off the UI thread.
+pub(super) fn stage(content: DragContent, temp: &Path) -> Option<DragContent> {
     match content {
         DragContent::Text(text) => (!text.is_empty()).then_some(DragContent::Text(text)),
         DragContent::Files(paths) => {
@@ -38,9 +29,8 @@ pub(super) fn stage(content: DragContent) -> Option<DragContent> {
             (!there.is_empty()).then_some(DragContent::Files(there))
         }
         DragContent::Images(paths) => {
-            let dir = staging_dir();
-            std::fs::create_dir_all(&dir).ok()?;
-            let copies: Vec<PathBuf> = paths.iter().filter_map(|p| copy_into(p, &dir)).collect();
+            std::fs::create_dir_all(temp).ok()?;
+            let copies: Vec<PathBuf> = paths.iter().filter_map(|p| copy_into(p, temp)).collect();
             (!copies.is_empty()).then_some(DragContent::Files(copies))
         }
     }
@@ -168,16 +158,17 @@ mod tests {
     #[test]
     fn pictures_are_dragged_as_copies_and_missing_files_are_dropped() {
         let dir = tempfile::tempdir().unwrap();
-        let original = dir.path().join(format!("clip-stage-{}.png", std::process::id()));
+        let temp = dir.path().join("temp");
+        let original = dir.path().join("a.png");
         std::fs::write(&original, b"png").unwrap();
-        let Some(DragContent::Files(staged)) = stage(DragContent::Images(vec![original.clone()]))
+        let Some(DragContent::Files(staged)) =
+            stage(DragContent::Images(vec![original.clone()]), &temp)
         else {
             panic!("a picture stages as a file");
         };
         assert_ne!(staged[0], original);
         assert_eq!(std::fs::read(&staged[0]).unwrap(), b"png");
-        let _ = std::fs::remove_file(&staged[0]);
-        assert_eq!(stage(DragContent::Files(vec![dir.path().join("gone")])), None);
-        assert_eq!(stage(DragContent::Text(String::new())), None);
+        assert_eq!(stage(DragContent::Files(vec![dir.path().join("gone")]), &temp), None);
+        assert_eq!(stage(DragContent::Text(String::new()), &temp), None);
     }
 }
