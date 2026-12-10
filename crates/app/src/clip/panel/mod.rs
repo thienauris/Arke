@@ -12,7 +12,7 @@ mod demo;
 mod entry;
 pub(crate) mod prefs;
 mod rows;
-mod selftest;
+pub(super) mod selftest;
 mod text;
 mod view;
 mod winpos;
@@ -25,7 +25,6 @@ pub(crate) use winpos::{chosen, monitors};
 
 pub(crate) use adapter::{Hooks, StoreBackend};
 pub(crate) use entry::{Backend, Content, Entry, FileRef, Part, Picture};
-pub(crate) use selftest::{ARG as SELFTEST_ARG, run as run_selftest};
 
 /// Why the panel is being opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +97,13 @@ pub(crate) fn refresh(cx: &mut App) {
     if let Some(handle) = handle(cx) {
         let _ = handle.update(cx, |view, _, cx| view.history_changed(cx));
     }
+}
+
+/// Items listed, and cards laid out since the panel opened (the self-test).
+pub(super) fn counts(cx: &mut App) -> (usize, usize) {
+    handle(cx)
+        .and_then(|h| h.update(cx, |view, _, _| view.counts()).ok())
+        .unwrap_or_default()
 }
 
 /// Where the open panel is, in physical screen pixels: (x, y, width, height).

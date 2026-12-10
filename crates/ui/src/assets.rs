@@ -149,6 +149,8 @@ icons![
     WinClose => "win-close",
     // Menu check mark
     Check => "check",
+    // Clip's copy indicator (lucide)
+    Sparkles => "sparkles",
     Settings => "settings",
     Menu => "menu",
     Sidebar => "sidebar",

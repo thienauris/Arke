@@ -42,27 +42,9 @@ pub(super) fn place_in(work: RectI, scale: f32, width: f32, s: &Settings) -> Pla
     }
 }
 
-/// The screens, in Settings' order (the primary one first).
+/// The screens, in Settings' order (the primary one first), with the ids EdgeDrop saved.
 pub(crate) fn monitors() -> Vec<Monitor> {
-    let rect = |r: crate::shot::Region| RectI {
-        x: r.x,
-        y: r.y,
-        width: r.w,
-        height: r.h,
-    };
-    crate::shot::monitors()
-        .iter()
-        .zip(0i64..)
-        .map(|(m, n)| Monitor {
-            // Never an id EdgeDrop saved: those screens are found by their work area.
-            id: i64::MIN + n,
-            bounds: rect(m.bounds),
-            work_area: rect(m.work),
-            scale: f64::from(m.dpi.max(96)) / 96.,
-            is_primary: m.primary,
-            friendly: String::new(),
-        })
-        .collect()
+    crate::clip::native::monitors()
 }
 
 /// The screen the settings ask for.

@@ -252,6 +252,8 @@ pub struct Settings {
     pub language: String,
     pub background_color: String,
     pub custom_colors: Vec<String>,
+    /// The global key that shows and hides the panel, as Arke stores shortcuts; empty = none.
+    pub hotkey: String,
 }
 
 pub const MAX_CUSTOM_COLORS: usize = 12;
@@ -289,6 +291,7 @@ impl Default for Settings {
             language: "system".into(),
             background_color: "#000000".into(),
             custom_colors: Vec::new(),
+            hotkey: "alt-c".into(),
         }
     }
 }

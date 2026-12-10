@@ -33,5 +33,6 @@ fn labels(update: Option<&str>) -> super::windows::tray::Labels {
         shot_scroll: "Shot: Chụp cuộn".to_owned(),
         shot_scroll_window: "Shot: Chụp cuộn cửa sổ".to_owned(),
         update: update.map(|version| t!("tray.update", version = version).into_owned()),
+        clip: crate::clip::native::tray_menu(),
     }
 }

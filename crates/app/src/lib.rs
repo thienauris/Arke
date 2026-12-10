@@ -204,10 +204,10 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(launcher::SELFTEST_ARG) {
         return launcher::run_selftest(args.get(2).cloned());
     }
-    // `arke.exe --clip-selftest [folder]`: draws the Clip panel into pictures
-    // (`clip/panel/selftest.rs`).
-    if args.get(1).map(String::as_str) == Some(clip::panel::SELFTEST_ARG) {
-        return clip::panel::run_selftest(args.get(2).cloned());
+    // `arke.exe --clip-selftest [folder]` runs Clip's self-checks in child processes
+    // (`clip/selftest.rs`), on data folders of their own.
+    if args.get(1).is_some_and(|a| clip::is_selftest_arg(a)) {
+        return clip::run_selftest(&args[1..]);
     }
     // `arke.exe --shot-selftest [report]` runs every Shot part's self-check in child processes;
     // `--shot-selftest-<part>` runs one (`shot/selftest.rs`).
@@ -552,6 +552,8 @@ fn app_main(mut args: Args) {
             shot::set_services(services.clone());
             shot::wire_up(cx);
             shot::init(cx);
+            // Clip's edge panel and its key (Alt+C); only the resident Arke shows it.
+            clip::init(cx, &services);
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);

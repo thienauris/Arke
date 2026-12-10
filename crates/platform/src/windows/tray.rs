@@ -20,15 +20,15 @@ use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos,
-    GetSystemMetrics, HICON, HWND_MESSAGE, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    GetCursorPos, GetSystemMetrics, HICON, HMENU, HWND_MESSAGE, MF_POPUP, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
     MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, RegisterClassW, RegisterWindowMessageW,
     SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
 use windows::core::{Owned, PCWSTR, w};
 
-use crate::tray::TrayCommand;
+use crate::tray::{ClipMenu, ClipTray, TrayCommand};
 
 /// Message the notification area uses to report mouse actions
 const WM_TRAY: u32 = WM_APP + 1;
@@ -41,6 +41,15 @@ const MENU_SHOT_REGION: usize = 5;
 const MENU_SHOT_WINDOW: usize = 6;
 const MENU_SHOT_SCROLL: usize = 7;
 const MENU_SHOT_SCROLL_WINDOW: usize = 8;
+const MENU_CLIP_OPEN: usize = 20;
+const MENU_CLIP_SETTINGS: usize = 21;
+const MENU_CLIP_PAUSE: usize = 22;
+const MENU_CLIP_HOVER: usize = 23;
+const MENU_CLIP_LEFT: usize = 24;
+const MENU_CLIP_RIGHT: usize = 25;
+const MENU_CLIP_CLEAR: usize = 26;
+/// The screens follow from here, one id each.
+const MENU_CLIP_DISPLAY: usize = 100;
 
 /// The menu's words, in the user's language when the menu opens.
 pub struct Labels {
@@ -60,6 +69,8 @@ pub struct Labels {
     pub shot_scroll_window: String,
     /// Shows the update that was found; `None` when there is none.
     pub update: Option<String>,
+    /// Clip's submenu; `None` while Clip is not running.
+    pub clip: Option<ClipMenu>,
 }
 
 static COMMANDS: OnceLock<flume::Sender<TrayCommand>> = OnceLock::new();
@@ -295,6 +306,11 @@ fn show_menu(hwnd: HWND) {
     };
     // SAFETY: the menu is ours.
     let _ = unsafe { AppendMenuW(*menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+    if let Some(clip) = &labels.clip {
+        append_clip(*menu, clip);
+        // SAFETY: the menu is ours.
+        let _ = unsafe { AppendMenuW(*menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+    }
     // SAFETY: the menu is ours; the string outlives the call.
     let _ = unsafe { AppendMenuW(*menu, MF_STRING, MENU_QUIT, PCWSTR(quit.as_ptr())) };
     let mut at = POINT::default();
@@ -328,8 +344,74 @@ fn show_menu(hwnd: HWND) {
         MENU_SHOT_WINDOW => send(TrayCommand::ShotWindow),
         MENU_SHOT_SCROLL => send(TrayCommand::ShotScroll),
         MENU_SHOT_SCROLL_WINDOW => send(TrayCommand::ShotScrollWindow),
-        _ => {}
+        MENU_CLIP_OPEN => send(TrayCommand::Clip(ClipTray::Open)),
+        MENU_CLIP_SETTINGS => send(TrayCommand::Clip(ClipTray::Settings)),
+        MENU_CLIP_PAUSE => send(TrayCommand::Clip(ClipTray::TogglePause)),
+        MENU_CLIP_HOVER => send(TrayCommand::Clip(ClipTray::ToggleHover)),
+        MENU_CLIP_LEFT => send(TrayCommand::Clip(ClipTray::StickLeft)),
+        MENU_CLIP_RIGHT => send(TrayCommand::Clip(ClipTray::StickRight)),
+        MENU_CLIP_CLEAR => send(TrayCommand::Clip(ClipTray::ClearHistory)),
+        other => {
+            if let Some(index) = other
+                .checked_sub(MENU_CLIP_DISPLAY)
+                .and_then(|i| u8::try_from(i).ok())
+            {
+                send(TrayCommand::Clip(ClipTray::Display(index)));
+            }
+        }
     }
+}
+
+/// Adds one line; `checked` draws a check mark beside it.
+fn item(menu: HMENU, id: usize, text: &str, checked: bool) {
+    let text = wide(text);
+    let mark = if checked { MF_CHECKED } else { MF_UNCHECKED };
+    // SAFETY: the menu is ours; the string outlives the call.
+    let _ = unsafe { AppendMenuW(menu, MF_STRING | mark, id, PCWSTR(text.as_ptr())) };
+}
+
+/// Adds a submenu filled by `fill`. The parent owns it once appended.
+fn submenu(parent: HMENU, title: &str, fill: impl FnOnce(HMENU)) {
+    // SAFETY: a new popup menu; nothing is passed.
+    let Ok(child) = (unsafe { CreatePopupMenu() }) else {
+        return;
+    };
+    fill(child);
+    let title = wide(title);
+    // SAFETY: both menus are ours; the string outlives the call.
+    let appended =
+        unsafe { AppendMenuW(parent, MF_POPUP, child.0 as usize, PCWSTR(title.as_ptr())) };
+    if appended.is_err() {
+        // SAFETY: not attached to anything, so it is destroyed here.
+        let _ = unsafe { DestroyMenu(child) };
+    }
+}
+
+fn separator(menu: HMENU) {
+    // SAFETY: the menu is ours.
+    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+}
+
+fn append_clip(menu: HMENU, clip: &ClipMenu) {
+    submenu(menu, &clip.title, |m| {
+        item(m, MENU_CLIP_OPEN, &clip.open, false);
+        item(m, MENU_CLIP_SETTINGS, &clip.settings, false);
+        separator(m);
+        item(m, MENU_CLIP_PAUSE, &clip.pause, clip.paused);
+        item(m, MENU_CLIP_HOVER, &clip.hover, clip.hover_on);
+        separator(m);
+        submenu(m, &clip.side, |s| {
+            item(s, MENU_CLIP_LEFT, &clip.left, !clip.on_right);
+            item(s, MENU_CLIP_RIGHT, &clip.right, clip.on_right);
+        });
+        submenu(m, &clip.display, |s| {
+            for (index, (name, current)) in clip.displays.iter().enumerate() {
+                item(s, MENU_CLIP_DISPLAY + index, name, *current);
+            }
+        });
+        separator(m);
+        item(m, MENU_CLIP_CLEAR, &clip.clear, false);
+    });
 }
 
 unsafe extern "system" fn window_proc(

@@ -156,9 +156,9 @@ pub(super) fn monitor(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEleme
         &options,
         current,
         |s, n| {
-            // Remembered by its work area, which survives a restart.
+            // Its shape is remembered too, to find it again if Windows renames it.
             if let Some(m) = crate::clip::panel::monitors().get(n) {
-                s.stick_display_id = None;
+                s.stick_display_id = Some(m.id);
                 s.stick_display_work_area = Some(m.work_area);
                 s.stick_display_scale_factor = Some(m.scale);
             }

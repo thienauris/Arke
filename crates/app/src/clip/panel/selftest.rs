@@ -1,4 +1,4 @@
-//! `arke.exe --clip-selftest [folder]`: opens the panel on a made-up history, without taking the
+//! The `panel` part of `arke.exe --clip-selftest`: opens the panel on a made-up history, without taking the
 //! focus, in a few states, and saves a picture of each into the folder (EdgeDrop's `TestShots`).
 //! Checks that cards were really laid out, that something was painted, and that the log has no
 //! "RefCell already borrowed". Writes `report.txt` there too. Exit 0 when all pass.
@@ -20,8 +20,6 @@ use super::prefs;
 use super::rows::Filter;
 use crate::assets::Assets;
 use crate::settings::{SettingsStore, ThemeMode};
-
-pub(crate) const ARG: &str = "--clip-selftest";
 
 static PASSED: AtomicBool = AtomicBool::new(false);
 

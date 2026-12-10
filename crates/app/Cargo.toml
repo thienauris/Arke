@@ -63,6 +63,8 @@ features = [
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    # Clip: its interface sounds (PlaySoundW)
+    "Win32_Media_Audio",
     "Win32_Security",
     # Launcher AI key kept encrypted (DPAPI)
     "Win32_Security_Cryptography",
@@ -76,6 +78,10 @@ features = [
     "Win32_System_IO",
     # Crash log: which module faulted
     "Win32_System_Diagnostics_Debug",
+    # Clip: is a game running
+    "Win32_System_Diagnostics_ToolHelp",
+    # Clip: the hidden window that hears screen, lock and sleep changes
+    "Win32_System_LibraryLoader",
     "Win32_System_Kernel",
     "Win32_System_Memory",
     "Win32_System_Ole",
