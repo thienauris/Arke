@@ -194,6 +194,8 @@ pub(crate) struct SettingsPanel {
     hd_downloads_input: Entity<TextInput>,
     /// Launcher: the key, folders, AI and the boxes that add an entry (`launcher_page.rs`).
     launcher_inputs: Vec<Entity<TextInput>>,
+    /// Clip: the box of its key (`clip_page.rs`).
+    clip_hotkey: Entity<TextInput>,
     /// Shot: its text boxes and the shortcut being recorded (`shot_page.rs`).
     shot: shot_page::State,
     /// Keyboard shortcuts: search and the key being recorded.
@@ -746,6 +748,7 @@ impl SettingsPanel {
         let launcher_inputs =
             launcher_page::new_inputs(&settings, &mut subscriptions, window, cx);
         let shot = shot_page::State::new(&mut subscriptions, window, cx);
+        let clip_hotkey = clip_page::new_input(&mut subscriptions, window, cx);
         // The settings change from anywhere (the swatches, an image's context menu, another
         // window): the boxes follow and the page redraws.
         let store = SettingsStore::global(cx);
@@ -754,6 +757,7 @@ impl SettingsPanel {
             this.sync_text_boxes(window, cx);
             this.sync_launcher_inputs(window, cx);
             this.sync_shot_inputs(window, cx);
+            this.sync_clip_input(window, cx);
             cx.notify();
         }));
         // What the pages show of the rest of the app: the update and the problem report (About),
@@ -823,6 +827,7 @@ impl SettingsPanel {
             hd_downloads_input,
             launcher_inputs,
             shot,
+            clip_hotkey,
             shortcuts,
             backup: None,
             dropdown: None,

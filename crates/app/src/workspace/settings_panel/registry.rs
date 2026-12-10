@@ -1655,6 +1655,13 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["tinycast"]),
     // Clip.
     Row::new(
+        (P::Clip, G::ClipHistory, 10),
+        "clip-hotkey",
+        "clip.hotkey",
+        clip_page::hotkey,
+    )
+    .words(&["shortcut", "alt+c", "clipboard", "phím tắt"]),
+    Row::new(
         (P::Clip, G::ClipHistory, 20),
         "clip-paused",
         "clip.paused",
@@ -1760,6 +1767,13 @@ pub(super) static ROWS: &[Row] = &[
         clip_page::indicator,
     )
     .words(&["flare"]),
+    Row::new(
+        (P::Clip, G::ClipEdge, 80),
+        "clip-indicator-style",
+        "clip.style",
+        clip_page::indicator_style,
+    )
+    .words(&["logo", "sparkle"]),
     // Shot.
     Row::new(
         (P::Shot, G::ShotGeneral, 10),
