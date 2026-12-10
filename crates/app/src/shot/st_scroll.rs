@@ -154,7 +154,8 @@ fn words(img: &mut RgbaImage, x: u32, w: u32, from: u32, rows: u32, seed: u32) {
         }
         let mut at = 12;
         let mut k = seed.wrapping_add(line.wrapping_mul(2_654_435_761));
-        while at + 24 < w {
+        // The last 40 pixels stay blank: a sidebar has padding before the page.
+        while at + 40 < w {
             k = k.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             let len = 4 + (k >> 16) % 14;
             let shade = 120 + ((k >> 8) % 120) as u8;
@@ -193,14 +194,16 @@ pub(crate) fn check_desk(img: &RgbaImage) -> (bool, Vec<String>) {
     let first = desk_view(&page(), 0);
     // The last rows may be moved to the bottom as a footer.
     let kept = VIEW_H - 48;
+    // Up to the sidebar's padding, which looks the same wherever it is cut.
+    let beside = SIDES_W - 40;
     let differ = (0..kept)
-        .flat_map(|y| (0..SIDES_W - 8).map(move |x| (x, y)))
+        .flat_map(|y| (0..beside).map(move |x| (x, y)))
         .filter(|&(x, y)| img.get_pixel(x, y) != first.get_pixel(x, y))
         .count();
     ok &= differ == 0;
     lines.push(format!("taskbar and sidebars at the top: {differ} pixels differ from the first view: {}", verdict(differ == 0)));
     let repeated = (VIEW_H..img.height().saturating_sub(48))
-        .filter(|&y| (0..SIDES_W - 8).any(|x| img.get_pixel(x, y) != img.get_pixel(x, VIEW_H)))
+        .filter(|&y| (0..beside).any(|x| img.get_pixel(x, y) != img.get_pixel(x, VIEW_H)))
         .count();
     ok &= repeated == 0;
     lines.push(format!("below them: {repeated} rows with something repeated beside the page: {}", verdict(repeated == 0)));

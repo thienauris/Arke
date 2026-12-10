@@ -10,8 +10,6 @@ use image::RgbaImage;
 
 /// Width of a strip, in pixels.
 const STRIP: usize = 8;
-/// Fewest rows that must have moved by a shift before it is considered.
-const MIN_FIT: u32 = 6;
 /// How many shifts [`shifts`] returns at most.
 const CANDIDATES: usize = 4;
 
@@ -63,7 +61,7 @@ impl Strips {
 ///
 /// Counting rows would not do: in a list of like rows every shift by a row's height fits all the
 /// parts the rows share, and a short shift has more rows to fit. Only the right one also fits the
-/// parts that differ, so it is the one that explains the most of the width.
+/// parts that differ, so it explains nearly every strip that changed.
 pub(super) fn shifts(a: &Strips, b: &Strips) -> Vec<usize> {
     if a.n != b.n {
         return Vec::new();
@@ -79,18 +77,19 @@ pub(super) fn shifts(a: &Strips, b: &Strips) -> Vec<usize> {
             pairs.take_while(|(x, y)| x == y).count()
         })
         .collect();
-    // (strips explained, rows explained, shift)
-    let mut scored: Vec<(u32, u32, usize)> = Vec::new();
+    let mut scored: Vec<(f32, usize)> = Vec::new();
     for d in 1..a.h {
         // The new frame must reach below the previous one.
         if b.h + d <= a.h {
             continue;
         }
-        let (mut strips, mut rows) = (0u32, 0u32);
-        for s in (0..a.n).step_by(strip_step) {
+        // Strips that changed, those the shift explains, and how well it explains them (a
+        // shift one row off still explains most of a solid block, but never all of it).
+        let (mut changed, mut explained, mut worth) = (0u32, 0u32, 0.0f32);
+        for (s, &footer) in still.iter().enumerate().step_by(strip_step) {
             let (pa, pb) = (a.strip(s), b.strip(s));
             let (mut fit, mut miss) = (0u32, 0u32);
-            for y in (0..b.h.min((a.h - still[s]).saturating_sub(d))).step_by(row_step) {
+            for y in (0..b.h.min((a.h - footer).saturating_sub(d))).step_by(row_step) {
                 let now = pb[y];
                 let moved = pa[y + d];
                 if (y < a.h && now == pa[y]) || (now == background[s] && moved == background[s]) {
@@ -102,17 +101,21 @@ pub(super) fn shifts(a: &Strips, b: &Strips) -> Vec<usize> {
                     miss += 1;
                 }
             }
+            if fit + miss < 3 {
+                continue;
+            }
+            changed += 1;
             if fit >= 3 && fit >= (fit + miss) * 3 / 4 {
-                strips += 1;
-                rows += fit.min(40);
+                explained += 1;
+                worth += (fit as f32 / (fit + miss) as f32).powi(3);
             }
         }
-        if rows >= MIN_FIT {
-            scored.push((strips, rows, d));
+        if explained > 0 {
+            scored.push((worth * worth / changed as f32, d));
         }
     }
-    scored.sort_by(|x, y| (y.1, y.0).cmp(&(x.1, x.0)).then(x.2.cmp(&y.2)));
-    scored.into_iter().take(CANDIDATES).map(|s| s.2).collect()
+    scored.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+    scored.into_iter().take(CANDIDATES).map(|s| s.1).collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

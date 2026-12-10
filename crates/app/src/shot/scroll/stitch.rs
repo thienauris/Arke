@@ -305,7 +305,12 @@ fn align(prev: &RgbaImage, cur: &RgbaImage, hint: Option<usize>) -> Align {
         let inset = (span.len() / 40).min(side);
         let (x0, x1) = (span.start + inset, span.end - inset);
         if let Some(mut found) = best_shift(&row_hashes(prev, x0, x1), &row_hashes(cur, x0, x1), hint) {
-            found.columns = Some(span);
+            // The rows may say another distance than the one the columns were told apart
+            // with: tell them apart again with that one.
+            found.columns = match found.shift == d {
+                true => Some(span),
+                false => columns::scrolling(prev, cur, &a, &b, found.shift).or(Some(span)),
+            };
             return Align::Shift(found);
         }
     }
