@@ -201,11 +201,6 @@ pub(crate) fn monitors() -> Vec<MonitorInfo> {
     grab::monitors()
 }
 
-/// The screen's pixels in `region` (Clip's self-test pictures its panel with this).
-pub(crate) fn grab_region(region: Region) -> Option<image::RgbaImage> {
-    grab::grab(region)
-}
-
 /// The monitor holding the cursor.
 pub(crate) fn monitor_at_cursor() -> Option<MonitorInfo> {
     grab::monitor_at_cursor()
