@@ -73,6 +73,13 @@ pub(crate) fn settings_changed(cx: &mut App) {
     }
 }
 
+/// Deletes everything that is not pinned, and empties the clipboard.
+pub(crate) fn clear_history(cx: &mut App) {
+    if let Some(edge) = edge::running(cx) {
+        edge.update(cx, |edge, cx| edge.clear_history(cx));
+    }
+}
+
 /// Opens the picker of the copy indicator's look, beside the screen edge.
 pub(crate) fn open_style_picker(cx: &mut App) {
     if let Some(edge) = edge::running(cx) {

@@ -196,6 +196,8 @@ pub(crate) struct SettingsPanel {
     launcher_inputs: Vec<Entity<TextInput>>,
     /// Clip: the box of its key (`clip_page.rs`).
     clip_hotkey: Entity<TextInput>,
+    /// Clip: "clear history" was pressed once and waits for the second press.
+    clip_clear_armed: bool,
     /// Shot: its text boxes and the shortcut being recorded (`shot_page.rs`).
     shot: shot_page::State,
     /// Keyboard shortcuts: search and the key being recorded.
@@ -828,6 +830,7 @@ impl SettingsPanel {
             launcher_inputs,
             shot,
             clip_hotkey,
+            clip_clear_armed: false,
             shortcuts,
             backup: None,
             dropdown: None,

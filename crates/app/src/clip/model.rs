@@ -215,6 +215,8 @@ pub struct RectI {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    /// Off: nothing is recorded, no key, no edge, no indicator. The history stays.
+    pub enabled: bool,
     pub hot_zone_height: f64,
     pub hot_zone_width: i32,
     pub history_limit: i64,
@@ -261,6 +263,7 @@ pub const MAX_CUSTOM_COLORS: usize = 12;
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            enabled: true,
             hot_zone_height: 0.25,
             hot_zone_width: 3,
             history_limit: 500,

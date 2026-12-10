@@ -293,6 +293,9 @@ impl Edge {
 
     /// One poll; returns how long until the next.
     fn tick(&mut self, cx: &mut Context<Self>) -> Duration {
+        if !self.settings.enabled {
+            return Duration::from_millis(500);
+        }
         let now = self.now();
         let mut changed = self.machine.expire(now);
         self.track_foreground();
@@ -342,7 +345,8 @@ impl Edge {
 
     /// Shows or hides the indicator's window.
     fn sync_indicator(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.machine.indicator_wanted(self.now(), &self.settings);
+        let wanted = self.settings.enabled
+            && self.machine.indicator_wanted(self.now(), &self.settings);
         if wanted == self.indicator_shown {
             return;
         }
@@ -436,7 +440,11 @@ impl Edge {
     /// Registers, replaces or gives back the key to match the setting; `retry` tries again one
     /// that failed. Whether anything changed.
     fn sync_key(&mut self, retry: bool) -> bool {
-        let wanted = self.settings.hotkey.clone();
+        let wanted = if self.settings.enabled {
+            self.settings.hotkey.clone()
+        } else {
+            String::new()
+        };
         if self.chord == wanted && (self.key.is_some() || wanted.is_empty() || !retry) {
             return false;
         }
@@ -474,10 +482,10 @@ impl Edge {
         true
     }
 
-    /// Nothing is recorded while paused by the user, locked or asleep.
+    /// Nothing is recorded while Clip is off, paused by the user, locked or asleep.
     fn sync_pause(&self) {
         if let Some(watcher) = &self.watcher {
-            watcher.set_paused(self.settings.incognito || self.away);
+            watcher.set_paused(!self.settings.enabled || self.settings.incognito || self.away);
         }
     }
 
@@ -515,6 +523,9 @@ impl Edge {
     }
 
     fn publish_tray(&self) {
+        if !self.settings.enabled {
+            return tray::withdraw();
+        }
         let displays = geometry::display_list(&self.monitors, self.spot.display);
         tray::publish(&self.settings, &displays);
     }
@@ -529,7 +540,7 @@ impl Edge {
         let old = std::mem::replace(&mut self.settings, new);
         sound::set_enabled(self.settings.sound_effects);
         self.sync_pause();
-        if old.hotkey != self.settings.hotkey {
+        if old.hotkey != self.settings.hotkey || old.enabled != self.settings.enabled {
             self.sync_key(false);
         }
         let hours = self.settings.auto_delete_hours;
@@ -549,6 +560,11 @@ impl Edge {
         if moved {
             self.captured(cx);
         }
+        if !self.settings.enabled {
+            (self.host.close)(cx);
+            self.set_style_picker(false, cx);
+        }
+        self.sync_indicator(cx);
         if let Some(flyout) = self.flyout {
             cx.defer(move |cx| {
                 let _ = flyout.update(cx, |_, _, cx| cx.notify());
