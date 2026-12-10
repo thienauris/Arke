@@ -101,6 +101,7 @@ pub(super) fn run(dir: PathBuf) -> ExitCode {
                 copies(&mut report, &out, cx).await;
                 sorting(&mut report, cx);
                 panel(&mut report, cx).await;
+                dragging(&mut report, &out, cx).await;
                 paste(&mut report, &out, cx).await;
                 match had {
                     Some(text) => {
@@ -314,6 +315,95 @@ async fn panel(report: &mut Report, cx: &mut AsyncApp) {
     report.check(!open_now(cx), format!("{how} closes it"));
 }
 
+fn paths_of(item: &ClipItem) -> Vec<String> {
+    match &item.data {
+        ItemData::Files { paths } => paths.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// With the real mouse: drags one file card onto another (they merge), then one file of that
+/// bundle to the screen edge (it splits off). Only on CI: it moves the pointer.
+async fn dragging(report: &mut Report, dir: &Path, cx: &mut AsyncApp) {
+    if std::env::var_os("CI").is_none() || keys::game_running() {
+        report.skip("dragging a card onto another: only on CI, it moves the mouse");
+        return;
+    }
+    let files: Vec<String> = ["keo-mot.txt", "keo-hai.txt"]
+        .iter()
+        .map(|name| {
+            let path = dir.join(name);
+            let _ = std::fs::write(&path, name.as_bytes());
+            path.to_string_lossy().into_owned()
+        })
+        .collect();
+    let (first, second) = {
+        let store = store(cx);
+        let mut store = store.borrow_mut();
+        let all: Vec<String> = store.items().iter().map(|i| i.id.clone()).collect();
+        for id in all {
+            store.remove(&id);
+        }
+        let first = store.add(ItemData::files([files[0].clone()]));
+        let second = store.add(ItemData::files([files[1].clone()]));
+        (first, second)
+    };
+    cx.update(|cx| clip_panel::open(clip_panel::Open::Probe, cx));
+    cx.update(clip_panel::refresh);
+    pause(1200, cx).await;
+
+    let from = cx.update(|cx| clip_panel::point_of(&second, None, cx));
+    let to = cx.update(|cx| clip_panel::point_of(&first, None, cx));
+    let (Some(from), Some(to)) = (from, to) else {
+        report.check(false, format!("both cards are on screen: {from:?} {to:?}"));
+        cx.update(clip_panel::close);
+        return;
+    };
+    // The mouse works from its own thread: Windows' drag loop holds the UI thread's task.
+    cx.background_executor()
+        .spawn(async move { keys::drag_mouse(from, to) })
+        .await;
+    pause(1200, cx).await;
+    let all = items(cx);
+    let merged = all.len() == 1 && all[0].id == first && paths_of(&all[0]) == files;
+    report.check(
+        merged,
+        format!(
+            "dragging a card onto another merges them: {:?}",
+            all.iter().map(paths_of).collect::<Vec<_>>()
+        ),
+    );
+    if !merged {
+        cx.update(clip_panel::close);
+        return;
+    }
+
+    cx.update(|cx| clip_panel::unfold(&first, cx));
+    pause(800, cx).await;
+    let row = cx.update(|cx| clip_panel::point_of(&first, Some(1), cx));
+    let panel = cx.update(clip_panel::screen_rect);
+    let (Some(row), Some((left, ..))) = (row, panel) else {
+        report.check(false, format!("the unfolded bundle is on screen: {row:?} {panel:?}"));
+        cx.update(clip_panel::close);
+        return;
+    };
+    let edge = (left + 20, row.1);
+    cx.background_executor()
+        .spawn(async move { keys::drag_mouse(row, edge) })
+        .await;
+    pause(1200, cx).await;
+    let all = items(cx);
+    report.check(
+        all.len() == 2 && all.iter().map(paths_of).collect::<Vec<_>>() == [vec![files[0].clone()], vec![files[1].clone()]],
+        format!(
+            "dragging a file to the edge splits it off: {:?}",
+            all.iter().map(paths_of).collect::<Vec<_>>()
+        ),
+    );
+    cx.update(clip_panel::close);
+    pause(500, cx).await;
+}
+
 async fn paste(report: &mut Report, dir: &Path, cx: &mut AsyncApp) {
     if keys::game_running() {
         report.skip("paste: a game is running, no window is brought forward");
@@ -387,8 +477,9 @@ mod keys {
         TH32CS_SNAPPROCESS,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-        VIRTUAL_KEY, VK_C, VK_CONTROL, VK_MENU, VK_S,
+        INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+        KEYEVENTF_KEYUP, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+        MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_MENU, VK_S,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DispatchMessageW, FindWindowW, GetForegroundWindow, GetMessageW,
@@ -399,6 +490,54 @@ mod keys {
 
     fn handle(hwnd: isize) -> HWND {
         HWND(hwnd as *mut _)
+    }
+
+    fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32) {
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        // SAFETY: one whole INPUT struct and its size.
+        unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+    }
+
+    /// Puts the pointer at a screen point, with the move events a hand would make.
+    fn point_at((x, y): (i32, i32)) {
+        // SAFETY: plain call.
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetCursorPos(x, y) };
+        mouse(MOUSEEVENTF_MOVE, 1);
+        mouse(MOUSEEVENTF_MOVE, -1);
+    }
+
+    /// Presses the left button at `from`, moves to `to` and lets go. Sleeps: background
+    /// thread.
+    pub(super) fn drag_mouse(from: (i32, i32), to: (i32, i32)) {
+        let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        point_at(from);
+        wait(300);
+        mouse(MOUSEEVENTF_LEFTDOWN, 0);
+        wait(150);
+        // Past the few pixels that tell a drag from a click.
+        for step in 1..=4 {
+            point_at((from.0 + step * 5, from.1));
+            wait(60);
+        }
+        wait(500);
+        for step in 1..=8 {
+            point_at((from.0 + (to.0 - from.0) * step / 8, from.1 + (to.1 - from.1) * step / 8));
+            wait(60);
+        }
+        wait(400);
+        mouse(MOUSEEVENTF_LEFTUP, 0);
     }
 
     fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {

@@ -111,6 +111,18 @@ pub(super) fn foreground() -> isize {
     imp::foreground()
 }
 
+/// A screen point as physical pixels inside the window's drawn area.
+pub(super) fn to_client(hwnd: isize, screen: (i32, i32)) -> Option<(i32, i32)> {
+    let origin = imp::client_origin(hwnd)?;
+    Some((screen.0.saturating_sub(origin.0), screen.1.saturating_sub(origin.1)))
+}
+
+/// The opposite of [`to_client`].
+pub(super) fn to_screen(hwnd: isize, client: (i32, i32)) -> Option<(i32, i32)> {
+    let origin = imp::client_origin(hwnd)?;
+    Some((client.0 + origin.0, client.1 + origin.1))
+}
+
 #[cfg(windows)]
 mod imp {
     use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -139,6 +151,15 @@ mod imp {
         } else {
             (0, 0)
         }
+    }
+
+    /// Where the drawn area starts on the screen.
+    pub(super) fn client_origin(hwnd: isize) -> Option<(i32, i32)> {
+        let mut origin = POINT::default();
+        // SAFETY: Arke's own window and an out-parameter on the stack.
+        unsafe { ClientToScreen(handle(hwnd), &mut origin) }
+            .as_bool()
+            .then_some((origin.x, origin.y))
     }
 
     pub(super) fn show(hwnd: isize, rect: (i32, i32, i32, i32), take_focus: bool) {
@@ -191,6 +212,9 @@ mod imp {
 mod imp {
     pub(super) fn show(_: isize, _: (i32, i32, i32, i32), _: bool) {}
     pub(super) fn focus(_: isize) {}
+    pub(super) fn client_origin(_: isize) -> Option<(i32, i32)> {
+        None
+    }
     pub(super) fn hide(_: isize, _: isize) {}
     pub(super) fn foreground() -> isize {
         0

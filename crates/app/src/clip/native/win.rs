@@ -31,7 +31,7 @@ pub(crate) fn monitors() -> Vec<Monitor> {
 }
 
 pub(super) use imp::{
-    activate, class_name, cursor, foreground, fullscreen_app_active, game_running,
+    activate, class_name, cursor, escape_down, foreground, fullscreen_app_active, game_running,
     is_tool_window, on_battery, own_window, send_paste,
 };
 
@@ -49,7 +49,7 @@ mod imp {
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-        KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_SHIFT,
+        KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_SHIFT,
     };
     use windows::Win32::UI::Shell::{
         QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
@@ -163,6 +163,12 @@ mod imp {
         }
     }
 
+    /// Whether Esc is held (how a drag is given up).
+    pub(in super::super) fn escape_down() -> bool {
+        // SAFETY: a plain query.
+        unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) } < 0
+    }
+
     /// Types Ctrl+V into the foreground app, releasing held modifiers that would spoil it.
     pub(in super::super) fn send_paste() {
         let mut keys = Vec::new();
@@ -248,6 +254,9 @@ mod imp {
     }
     pub(in super::super) fn activate(_: isize) {}
     pub(in super::super) fn send_paste() {}
+    pub(in super::super) fn escape_down() -> bool {
+        false
+    }
     pub(in super::super) fn fullscreen_app_active() -> bool {
         false
     }

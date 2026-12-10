@@ -115,6 +115,10 @@ impl Backend for Demo {
     fn split(&self, id: &str, _: &Part, _: &mut App) {
         log::info!("clip demo: split {id}");
     }
+    fn merge(&self, source: &str, target: &str, _: &mut App) -> Option<&'static str> {
+        log::info!("clip demo: merge {source} into {target}");
+        None
+    }
     fn add_files(&self, paths: &[PathBuf], _: &mut App) {
         log::info!("clip demo: {} files dropped", paths.len());
     }

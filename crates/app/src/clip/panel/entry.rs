@@ -69,6 +69,9 @@ pub(crate) trait Backend {
     fn clear_unpinned(&self, cx: &mut App);
     /// Takes one part out of a bundle, as an item of its own.
     fn split(&self, id: &str, part: &Part, cx: &mut App);
+    /// Puts card `source` into card `target` (pictures into a collection, files into a
+    /// bundle); when they cannot go together, says why.
+    fn merge(&self, source: &str, target: &str, cx: &mut App) -> Option<&'static str>;
     /// Files dropped on the panel.
     fn add_files(&self, paths: &[PathBuf], cx: &mut App);
     /// The pointer dragged an item (or a part) out of its card: start the system drag.

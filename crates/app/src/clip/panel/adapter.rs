@@ -12,7 +12,7 @@ use gpui::App;
 
 use super::entry::{Backend, Content, Entry, FileRef, Part, Picture};
 use crate::clip::model::{ClipItem, DragRequest, ImageRef, ItemData};
-use crate::clip::store::ClipStore;
+use crate::clip::store::{ClipStore, MergeError};
 use crate::clip::{clipboard, format, images};
 
 /// Image files bigger than this are listed by name only: the panel would decode them whole.
@@ -173,6 +173,11 @@ impl Backend for StoreBackend {
         self.store.borrow_mut().split(&request);
     }
 
+    fn merge(&self, source: &str, target: &str, _: &mut App) -> Option<&'static str> {
+        let merged = self.store.borrow_mut().merge(source, target);
+        merged.err().and_then(MergeError::message)
+    }
+
     fn add_files(&self, paths: &[PathBuf], _: &mut App) {
         let paths: Vec<String> = paths
             .iter()
@@ -215,5 +220,32 @@ mod tests {
         let part = Part::File(PathBuf::from(r"C:\gone\b.txt"));
         let piece = backend.piece(&id, Some(&part)).unwrap();
         assert_eq!(piece.data, ItemData::files([r"C:\gone\b.txt"]));
+    }
+
+    #[gpui::test]
+    fn cards_merge_and_say_why_when_they_cannot(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ClipStore::open_with(dir.path(), None);
+        let text = store.add(ItemData::text("hello", None));
+        let one = store.add(ItemData::files([r"C:\gone\a.txt"]));
+        let two = store.add(ItemData::files([r"C:\gone\b.txt"]));
+        let hooks = Hooks {
+            paste: |_| {},
+            begin_drag: |_| {},
+            open_settings: Box::new(|_| {}),
+        };
+        let backend = StoreBackend::new(Rc::new(RefCell::new(store)), hooks);
+        cx.update(|cx| {
+            assert!(backend.merge(&two, &text, cx).is_some(), "files do not go into text");
+            assert_eq!(backend.items().len(), 3);
+            assert_eq!(backend.merge(&two, &one, cx), None);
+            assert_eq!(backend.merge(&one, &one, cx), None, "on itself: nothing to say");
+            let items = backend.items();
+            assert_eq!(items.len(), 2);
+            let bundle = backend.piece(&one, None).unwrap();
+            assert_eq!(bundle.data, ItemData::files([r"C:\gone\a.txt", r"C:\gone\b.txt"]));
+            backend.split(&one, &Part::File(PathBuf::from(r"C:\gone\b.txt")), cx);
+            assert_eq!(backend.items().len(), 3);
+        });
     }
 }

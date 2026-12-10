@@ -2,7 +2,8 @@
 //! EdgeDrop (owner's own project): `view.go`, `scroll.go`, `onboarding.go`, drawn with Arke's
 //! theme and components.
 
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,6 +18,7 @@ use gpui::{
 };
 
 use super::Open;
+use super::dropping::{self, LetGo, SPLIT_ZONE, Spot};
 use super::entry::{Backend, Content, Entry, FileRef, Part, Picture};
 use super::rows::{self, Filter, Row};
 use super::{prefs, text, winpos};
@@ -45,6 +47,9 @@ const WHEEL_STEP: f32 = 50.;
 const GLIDE_SPEED: f32 = 14.;
 /// The pointer moves this far with the button down: a drag, not a click.
 const DRAG_START: f32 = 6.;
+/// The panel's own drag, dropped back on it, also arrives as files dropped from outside; that
+/// is ignored this long after the drag ended.
+const OWN_DROP: Duration = Duration::from_secs(1);
 
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -63,6 +68,36 @@ struct Press {
     id: String,
     part: Option<Part>,
     at: Point<Pixels>,
+}
+
+/// A card, or one part of it, being dragged.
+struct Dragging {
+    id: String,
+    part: Option<Part>,
+    /// The card it would merge into.
+    over: Option<String>,
+    /// Letting go now splits the part off at the edge.
+    split_over: bool,
+    /// Since when the pointer has been off the panel.
+    outside: Option<Instant>,
+}
+
+/// Where the last frame laid things out, in the window's logical pixels.
+#[derive(Default)]
+struct Layout {
+    list: Cell<Bounds<Pixels>>,
+    cards: RefCell<HashMap<String, Bounds<Pixels>>>,
+    /// The rows of unfolded bundles, by card and place in it (the self-test).
+    parts: RefCell<HashMap<(String, usize), Bounds<Pixels>>>,
+}
+
+/// Reports the bounds of the element it is put in.
+fn measure(report: impl FnOnce(Bounds<Pixels>) + 'static) -> impl IntoElement {
+    canvas(move |bounds, _, _| report(bounds), |_, (), _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
 }
 
 pub(super) struct PanelView {
@@ -94,6 +129,9 @@ pub(super) struct PanelView {
     press: Option<Press>,
     /// The press became a drag, so its release is no click.
     dragged: bool,
+    drag: Option<Dragging>,
+    drag_ended_at: Option<Instant>,
+    layout: Rc<Layout>,
     toast: Option<SharedString>,
     toasts: usize,
     /// Cards laid out since the last open (the self-test).
@@ -245,6 +283,9 @@ impl PanelView {
             glided_at: None,
             press: None,
             dragged: false,
+            drag: None,
+            drag_ended_at: None,
+            layout: Rc::default(),
             toast: None,
             toasts: 0,
             drawn: 0,
@@ -282,6 +323,7 @@ impl PanelView {
         self.previous = winpos::foreground();
         self.rect = Some(place.rect);
         self.open = Some(how);
+        self.drag = None;
         self.generation += 1;
         self.opened_at = Instant::now();
         self.drawn = 0;
@@ -518,7 +560,8 @@ impl PanelView {
 
     fn hovered(&mut self, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.leaving += 1;
-        if inside || self.open != Some(Open::Hover) {
+        // While dragging, Windows' drag loop has the mouse: `drag_moved` watches instead.
+        if inside || self.open != Some(Open::Hover) || self.drag.is_some() {
             return;
         }
         let serial = self.leaving;
@@ -566,6 +609,7 @@ impl PanelView {
 
     fn pressed(&mut self, id: &str, part: Option<Part>, at: Point<Pixels>) {
         self.dragged = false;
+        self.drag = None;
         self.press = Some(Press {
             id: id.to_owned(),
             part,
@@ -584,8 +628,173 @@ impl PanelView {
         });
         if far && let Some(p) = self.press.take() {
             self.dragged = true;
+            self.start_drag(&p.id, p.part.clone(), cx);
             self.backend.begin_drag(&p.id, p.part.as_ref(), cx);
         }
+    }
+
+    // ---------------------------------------------------------------- dragging
+
+    fn start_drag(&mut self, id: &str, part: Option<Part>, cx: &mut Context<Self>) {
+        self.drag = Some(Dragging {
+            id: id.to_owned(),
+            part,
+            over: None,
+            split_over: false,
+            outside: None,
+        });
+        cx.notify();
+    }
+
+    /// The point of the panel under the screen point `at`; `None` off the panel.
+    fn spot(&self, at: (i32, i32), window: &Window, cx: &App) -> Option<Spot> {
+        let (x, y) = winpos::to_client(self.hwnd, at)?;
+        let scale = window.scale_factor();
+        let (x, y) = (px(x as f32 / scale), px(y as f32 / scale));
+        let size = window.viewport_size();
+        if x < px(0.) || y < px(0.) || x >= size.width || y >= size.height {
+            return None;
+        }
+        let here = point(x, y);
+        // A card scrolled partly under the header is only there where the list shows it.
+        let card = self.layout.list.get().contains(&here).then(|| {
+            self.layout
+                .cards
+                .borrow()
+                .iter()
+                .find(|(_, bounds)| bounds.contains(&here))
+                .map(|(id, _)| id.clone())
+        });
+        let from_edge = if prefs::get(cx).is_right() {
+            size.width - x
+        } else {
+            x
+        };
+        Some(Spot {
+            from_edge: f32::from(from_edge),
+            card: card.flatten(),
+        })
+    }
+
+    /// The pointer, in screen pixels, while one of our cards is dragged: lights up what
+    /// letting go would do, and closes the panel once the drag has left it.
+    pub(super) fn drag_moved(&mut self, at: (i32, i32), window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_none() || self.open.is_none() {
+            return;
+        }
+        let spot = self.spot(at, window, cx);
+        let closes = self.open != Some(Open::Probe);
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        let before = (drag.over.take(), drag.split_over);
+        drag.split_over = false;
+        let mut left = false;
+        match spot {
+            Some(spot) => {
+                drag.outside = None;
+                if let LetGo::Merge(card) = dropping::decide(&drag.id, drag.part.is_some(), &spot) {
+                    drag.over = Some(card);
+                }
+                drag.split_over = drag.part.is_some() && spot.from_edge <= SPLIT_ZONE;
+            }
+            None => {
+                left = drag.outside.get_or_insert_with(Instant::now).elapsed() >= LEAVE_GRACE;
+            }
+        }
+        if before != (drag.over.clone(), drag.split_over) {
+            cx.notify();
+        }
+        if left && closes {
+            self.close(window, cx);
+        }
+    }
+
+    /// The button was let go at `at` (or the drag was given up with Esc: `cancelled`).
+    pub(super) fn drag_ended(
+        &mut self,
+        at: (i32, i32),
+        cancelled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        self.drag_ended_at = Some(Instant::now());
+        cx.notify();
+        if self.open.is_none() {
+            return;
+        }
+        let Some(spot) = self.spot(at, window, cx) else {
+            // It went somewhere else; a panel the pointer opened is done with.
+            if self.open == Some(Open::Hover) {
+                self.close(window, cx);
+            }
+            return;
+        };
+        if cancelled {
+            return;
+        }
+        match dropping::decide(&drag.id, drag.part.is_some(), &spot) {
+            LetGo::Keep => return,
+            LetGo::Split => match &drag.part {
+                Some(part) => self.backend.split(&drag.id, part, cx),
+                None => return,
+            },
+            LetGo::Merge(target) => {
+                if let Some(why) = self.backend.merge(&drag.id, &target, cx) {
+                    self.say(why, cx);
+                }
+            }
+        }
+        self.items = self.backend.items();
+        self.rebuild(false, cx);
+    }
+
+    /// The screen point in the middle of a card, or of a part of an unfolded one (the
+    /// self-test).
+    pub(super) fn point_of(&self, id: &str, part: Option<usize>, window: &Window) -> Option<(i32, i32)> {
+        let bounds = match part {
+            Some(n) => self.layout.parts.borrow().get(&(id.to_owned(), n)).copied(),
+            None => self.layout.cards.borrow().get(id).copied(),
+        }?;
+        let scale = window.scale_factor();
+        let middle = bounds.center();
+        winpos::to_screen(
+            self.hwnd,
+            (
+                (f32::from(middle.x) * scale).round() as i32,
+                (f32::from(middle.y) * scale).round() as i32,
+            ),
+        )
+    }
+
+    /// The bar at the screen edge while a part is dragged: letting go there splits it off.
+    fn split_zone(&self, right: bool) -> Option<Div> {
+        let drag = self.drag.as_ref().filter(|d| d.part.is_some())?;
+        let over = drag.split_over;
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(px(SPLIT_ZONE))
+                .when(right, |d| d.right_0().justify_end())
+                .when(!right, |d| d.left_0())
+                .flex()
+                .items_center()
+                .when(over, |d| d.bg(theme::signal_wash()))
+                .child(
+                    div()
+                        .flex_none()
+                        .mx(theme::s_2())
+                        .w(px(if over { 5. } else { 3. }))
+                        .h(gpui::relative(if over { 0.6 } else { 0.45 }))
+                        .rounded(theme::R_FULL)
+                        .bg(theme::signal()),
+                ),
+        )
     }
 
     // ---------------------------------------------------------------- drawing
@@ -872,6 +1081,9 @@ impl PanelView {
         let press_id = id.clone();
         let click_id = id.clone();
         let draggable = !matches!(e.content, Content::Text { .. }) && !unfolded;
+        let target = self.drag.as_ref().is_some_and(|d| d.over.as_ref() == Some(&id));
+        let layout = Rc::clone(&self.layout);
+        let measured = id.clone();
         div()
             .id(("clip-card", ix))
             .group(group)
@@ -884,11 +1096,15 @@ impl PanelView {
             .border_1()
             .cursor_pointer()
             .bg(theme::surface())
-            .when(selected, |d| d.border_color(theme::signal_line()))
-            .when(!selected, |d| {
+            .when(selected && !target, |d| d.border_color(theme::signal_line()))
+            .when(!selected && !target, |d| {
                 d.border_color(theme::line())
                     .hover(|s| s.border_color(theme::line_strong()))
             })
+            .when(target, |d| d.border_color(theme::signal()).bg(theme::signal_wash()))
+            .child(measure(move |bounds| {
+                layout.cards.borrow_mut().insert(measured, bounds);
+            }))
             .child(body)
             .child(meta)
             .children(actions)
@@ -1086,9 +1302,15 @@ impl PanelView {
             (id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned());
         let (paste_part, copy_part, split_part, press_part) =
             (part.clone(), part.clone(), part.clone(), part);
+        let layout = Rc::clone(&self.layout);
+        let measured = (id.to_owned(), n);
         div()
             .id(("clip-part", n))
             .group(group.clone())
+            .relative()
+            .child(measure(move |bounds| {
+                layout.parts.borrow_mut().insert(measured, bounds);
+            }))
             .p(theme::s_4())
             .flex()
             .items_center()
@@ -1152,10 +1374,12 @@ impl PanelView {
         let wheel = cx.entity().downgrade();
         let top = self.list.logical_scroll_top();
         let scrolled = top.item_ix > 0 || top.offset_in_item > px(50.);
+        let layout = Rc::clone(&self.layout);
         div()
             .relative()
             .flex_1()
             .min_h_0()
+            .child(measure(move |bounds| layout.list.set(bounds)))
             .child(
                 list(self.list.clone(), move |ix, _, cx| {
                     this.update(cx, |this, cx| this.row(ix, cx))
@@ -1316,6 +1540,9 @@ impl Focusable for PanelView {
 impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.glide_step(window);
+        // Only what this frame lays out can be dropped on.
+        self.layout.cards.borrow_mut().clear();
+        self.layout.parts.borrow_mut().clear();
         let right = prefs::get(cx).is_right();
         // The corners against the screen edge are pushed past it, so only the free ones round.
         let tuck = f32::from(theme::r_12());
@@ -1379,8 +1606,14 @@ impl Render for PanelView {
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.moved(event, cx)))
             // Files dragged from Explorer are saved into Clip.
-            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(theme::signal_wash()))
+            .when(self.drag.is_none(), |d| {
+                d.drag_over::<ExternalPaths>(|style, _, _, _| style.bg(theme::signal_wash()))
+            })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                // Our own card let go on the panel: `drag_ended` deals with it.
+                if this.drag.is_some() || this.drag_ended_at.is_some_and(|t| t.elapsed() < OWN_DROP) {
+                    return;
+                }
                 this.backend.add_files(paths.paths(), cx);
                 this.say("Đã lưu vào Clip", cx);
                 this.reload(cx);
@@ -1391,6 +1624,7 @@ impl Render for PanelView {
             .ui_font()
             .text_color(theme::text())
             .child(blade)
+            .children(self.split_zone(right))
             .when_some(self.toast.clone(), |d, toast| {
                 d.child(
                     div()
