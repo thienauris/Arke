@@ -294,6 +294,16 @@ impl Overlay {
             self.native = Some(target);
             target.show(cx, self.shot.monitor.bounds, self.mode);
         }
+        // The keys (Esc, Enter, the tools) must come here at once. A plain SetForegroundWindow is
+        // refused when the program in front keeps the foreground, as happens after a global key:
+        // the overlay was up and Esc went to the window under it. Queued after `show`.
+        if self.mode == Mode::Foreground {
+            if let Some(owner) = crate::explorer::Explorer::owner_from(window) {
+                cx.foreground_executor()
+                    .spawn(async move { crate::platform::sys::bring_to_front(owner, None) })
+                    .detach();
+            }
+        }
         if self.mode != Mode::Probe {
             window.focus(&self.focus, cx);
         }
