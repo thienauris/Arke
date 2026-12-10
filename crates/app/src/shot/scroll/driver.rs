@@ -332,6 +332,8 @@ mod screen {
     const NOTCH: i32 = 120;
     /// Notches of one step on the way to the top.
     const UP_NOTCHES: i32 = 10;
+    /// Time for the wheel to arrive before the pointer leaves again.
+    const WHEEL_TAKEN: Duration = Duration::from_millis(40);
 
     pub(super) struct Screen {
         region: Region,
@@ -426,12 +428,21 @@ mod screen {
             if at(middle).1.0 as isize != target {
                 return Err(Error::NoTarget);
             }
+            screen.park();
             Ok(screen)
         }
 
         fn point(&self) {
             // SAFETY: no pointers.
             let _ = unsafe { SetCursorPos(self.middle.x, self.middle.y) };
+        }
+
+        /// Takes the pointer to the region's right edge (a scrollbar or a margin). Left in the
+        /// middle it highlights whatever row is under it, another one in every frame, and then
+        /// no two frames agree.
+        fn park(&self) {
+            // SAFETY: no pointers.
+            let _ = unsafe { SetCursorPos(self.region.right() - 4, self.middle.y) };
         }
 
         /// The target is still what is in the middle of the region.
@@ -457,6 +468,8 @@ mod screen {
                     mi: MOUSEINPUT { dx: 0, dy: 0, mouseData: delta as u32, dwFlags: MOUSEEVENTF_WHEEL, time: 0, dwExtraInfo: 0 },
                 },
             }]);
+            std::thread::sleep(WHEEL_TAKEN);
+            self.park();
         }
     }
 
