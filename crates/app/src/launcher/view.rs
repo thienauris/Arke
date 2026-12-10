@@ -123,7 +123,7 @@ pub(super) fn create(
 impl LauncherView {
     fn new(providers: Vec<Arc<dyn Provider>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input =
-            cx.new(|cx| TextInput::new("Tìm ứng dụng, file, lệnh, phép tính…", cx));
+            cx.new(|cx| TextInput::new("Search apps, files, commands, or calculate…", cx));
         let typing = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::Changed => this.refresh(cx),
             InputEvent::Confirm => this.run(window, cx),
@@ -496,7 +496,7 @@ impl LauncherView {
                 let target = super::previous_window(cx);
                 if super::native::is_terminal(target) {
                     self.answer = Some(super::ask::Answer::notice(
-                        "Thao tác nhanh".to_owned(),
+                        "Quick action".to_owned(),
                         super::quick::TERMINAL_NOTE.to_owned(),
                     ));
                     cx.notify();
@@ -602,7 +602,7 @@ impl LauncherView {
     fn render_footer(&self, item: Option<&Item>) -> impl IntoElement {
         let action = match item {
             Some(item) if !item.action.is_empty() => item.action.clone(),
-            _ => "Chạy".to_owned(),
+            _ => "Run".to_owned(),
         };
         let alt = item.map(|item| item.alt_action.clone()).unwrap_or_default();
         div()

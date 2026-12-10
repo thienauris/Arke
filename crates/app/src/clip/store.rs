@@ -46,11 +46,11 @@ impl MergeError {
     }
 }
 
-const MSG_IMAGES_FULL: &str = "Một bộ ảnh chứa tối đa 10 ảnh";
-const MSG_FILES_FULL: &str = "Một nhóm tệp chứa tối đa 10 tệp";
-const MSG_IMAGES_ONLY: &str = "Ảnh chỉ gộp được với ảnh";
-const MSG_FILES_ONLY: &str = "Tệp chỉ gộp được với tệp";
-const MSG_NO_TEXT: &str = "Văn bản và liên kết không gộp được";
+const MSG_IMAGES_FULL: &str = "An image set holds at most 10 images";
+const MSG_FILES_FULL: &str = "A file group holds at most 10 files";
+const MSG_IMAGES_ONLY: &str = "Images only merge with images";
+const MSG_FILES_ONLY: &str = "Files only merge with files";
+const MSG_NO_TEXT: &str = "Text and links can't be merged";
 
 #[derive(Deserialize)]
 struct Index {

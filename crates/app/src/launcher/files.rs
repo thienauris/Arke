@@ -13,7 +13,7 @@
 //!   [`not_ready_text`] tells the palette what to show while it is off or still being built.
 //! - Content search ([`content_index`]) is Tinycast's: a stored, accent-folded index of the
 //!   documents in the content folders, updated in the background; asked only from 3 characters,
-//!   after the name hits, leaving out files already found by name (group "Nội dung").
+//!   after the name hits, leaving out files already found by name (group "Contents").
 //! - Enter opens ([`open`]); the secondary key is "Show in folder" ([`show_in_folder`]): a tab on
 //!   the folder with the file selected, inside Arke.
 //!
@@ -49,7 +49,7 @@ pub(crate) struct FileHit {
     pub(crate) is_dir: bool,
     /// `None` for a folder
     pub(crate) size: Option<u64>,
-    /// The matching text, for a content hit (group "Nội dung")
+    /// The matching text, for a content hit (group "Contents")
     pub(crate) snippet: Option<String>,
 }
 
@@ -85,10 +85,10 @@ pub(crate) fn ensure_index(cx: &mut App) -> bool {
 pub(crate) const fn not_ready_text(why: NotSearchable) -> Option<&'static str> {
     match why {
         NotSearchable::Off => {
-            Some("Đang bật tìm kiếm trên máy tính (This PC) để tìm file…")
+            Some("Turning on This PC search to find files…")
         }
         NotSearchable::Building => {
-            Some("Đang lập chỉ mục file của máy, kết quả sẽ có sau ít phút…")
+            Some("Indexing your files, results will appear in a few minutes…")
         }
         NotSearchable::Cancelled => None,
     }
@@ -349,7 +349,7 @@ fn current() -> Configured {
 
 impl Provider for FileProvider {
     fn name(&self) -> &'static str {
-        "Tệp"
+        "Files"
     }
 
     fn on_start(&self) {
@@ -424,9 +424,9 @@ fn item(hit: &FileHit, score: i32) -> Item {
         title: hit.name(),
         subtitle: hit.snippet.clone().unwrap_or_else(|| hit.location()),
         icon: Icon::Glyph(if hit.is_dir { "\u{E8B7}" } else { "\u{E8A5}" }.to_owned()),
-        group: if content { "Nội dung" } else { "Tệp" }.to_owned(),
-        action: "Mở".to_owned(),
-        alt_action: "Mở thư mục chứa".to_owned(),
+        group: if content { "Contents" } else { "Files" }.to_owned(),
+        action: "Open".to_owned(),
+        alt_action: "Open containing folder".to_owned(),
         score: if content { score - 500 } else { score },
         ..Item::default()
     }

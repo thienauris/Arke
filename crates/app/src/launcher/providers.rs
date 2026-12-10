@@ -32,7 +32,7 @@ impl Provider for Arke {
     fn search(&self, query: &str) -> Vec<Item> {
         let q = query.trim().to_lowercase();
         let rows = [
-            ("quit", "Thoát Arke", "quit exit thoat"),
+            ("quit", "Quit Arke", "quit exit thoat"),
         ];
         rows.iter()
             .filter(|(_, title, kw)| {

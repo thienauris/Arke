@@ -105,7 +105,7 @@ fn provider_scans_and_searches() {
     let rows = p.search("note");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].title, "Notepad");
-    assert_eq!(rows[0].action, "Mở ứng dụng");
+    assert_eq!(rows[0].action, "Open app");
     let Icon::File(png) = &rows[0].icon else { panic!("no icon file") };
     assert!(png.exists());
     assert!(image::open(png).is_ok());

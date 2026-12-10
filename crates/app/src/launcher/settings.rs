@@ -145,10 +145,10 @@ pub(crate) fn default_quicklinks() -> Vec<Quicklink> {
         q("g", "Google", "https://www.google.com/search?q={query}"),
         q("yt", "YouTube", "https://www.youtube.com/results?search_query={query}"),
         q("gh", "GitHub", "https://github.com/search?q={query}"),
-        q("w", "Wikipedia", "https://vi.wikipedia.org/w/index.php?search={query}"),
+        q("w", "Wikipedia", "https://en.wikipedia.org/w/index.php?search={query}"),
         q("map", "Google Maps", "https://www.google.com/maps/search/{query}"),
-        q("dich", "Google Dịch", "https://translate.google.com/?sl=auto&tl=vi&text={query}"),
-        q("dl", "Thư mục Downloads", r"%USERPROFILE%\Downloads"),
+        q("dich", "Google Translate", "https://translate.google.com/?sl=auto&tl=vi&text={query}"),
+        q("dl", "Downloads folder", r"%USERPROFILE%\Downloads"),
     ]
 }
 
@@ -160,9 +160,9 @@ pub(crate) fn default_snippets() -> Vec<Snippet> {
         text: text.to_owned(),
     };
     vec![
-        s("Ngày hôm nay", "date", "{date}"),
-        s("Giờ hiện tại", "time", "{time}"),
-        s("Chữ ký email", "sig", "Trân trọng,\n<Tên của bạn>"),
+        s("Today's date", "date", "{date}"),
+        s("Current time", "time", "{time}"),
+        s("Email signature", "sig", "Best regards,\n<Your name>"),
     ]
 }
 
@@ -179,16 +179,16 @@ pub(crate) fn default_commands() -> Vec<CustomCommand> {
         }
     };
     vec![
-        c("Xoá cache DNS", "ipconfig /flushdns", "cmd", false, true),
+        c("Flush DNS cache", "ipconfig /flushdns", "cmd", false, true),
         c(
-            "Địa chỉ IP",
+            "IP address",
             "Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -notlike '127.*' | ForEach-Object { \"$($_.InterfaceAlias): $($_.IPAddress)\" }",
             "powershell",
             false,
             true,
         ),
         c(
-            "Khởi động lại Explorer",
+            "Restart Explorer",
             "Stop-Process -Name explorer -Force",
             "powershell",
             true,
@@ -197,7 +197,49 @@ pub(crate) fn default_commands() -> Vec<CustomCommand> {
     ]
 }
 
+/// The names the starting entries had while they were Vietnamese, and their English ones.
+const RENAMED: [(&str, &str); 8] = [
+    ("Google D\u{1ecb}ch", "Google Translate"),
+    ("Th\u{1b0} m\u{1ee5}c Downloads", "Downloads folder"),
+    ("Ng\u{e0}y h\u{f4}m nay", "Today's date"),
+    ("Gi\u{1edd} hi\u{1ec7}n t\u{1ea1}i", "Current time"),
+    ("Ch\u{1eef} k\u{fd} email", "Email signature"),
+    ("Xo\u{e1} cache DNS", "Flush DNS cache"),
+    ("\u{110}\u{1ecb}a ch\u{1ec9} IP", "IP address"),
+    ("Kh\u{1edf}i \u{111}\u{1ed9}ng l\u{1ea1}i Explorer", "Restart Explorer"),
+];
+/// The starting signature's old text and its English one.
+const OLD_SIGNATURE: (&str, &str) = (
+    "Tr\u{e2}n tr\u{1ecd}ng,\n<T\u{ea}n c\u{1ee7}a b\u{1ea1}n>",
+    "Best regards,\n<Your name>",
+);
+
 impl LauncherSettings {
+    /// Gives starting entries saved under their old Vietnamese names the English ones; what the
+    /// user named is left alone. `true` if anything changed.
+    pub(crate) fn rename_old_defaults(&mut self) -> bool {
+        let mut changed = false;
+        let names = self
+            .quicklinks
+            .iter_mut()
+            .map(|l| &mut l.name)
+            .chain(self.snippets.iter_mut().map(|s| &mut s.name))
+            .chain(self.commands.iter_mut().map(|c| &mut c.name));
+        for name in names {
+            if let Some((_, new)) = RENAMED.iter().find(|(old, _)| name.as_str() == *old) {
+                *name = (*new).to_owned();
+                changed = true;
+            }
+        }
+        for s in &mut self.snippets {
+            if s.text == OLD_SIGNATURE.0 {
+                s.text = OLD_SIGNATURE.1.to_owned();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Whether the bar uses `source` (a [`SOURCES`] name).
     pub(crate) fn source_on(&self, source: &str) -> bool {
         !self.sources_off.iter().any(|s| s == source)
@@ -345,6 +387,19 @@ mod tests {
         let s: LauncherSettings = serde_json::from_str(r#"{"ai_key":"k"}"#).unwrap();
         assert_eq!(s.ai_key, "k");
         assert_eq!(s.quicklinks, default_quicklinks());
+    }
+
+    #[test]
+    fn old_default_names_become_english_and_others_stay() {
+        let mut s = LauncherSettings::default();
+        assert!(!s.rename_old_defaults());
+        s.commands[0].name = "Xo\u{e1} cache DNS".to_owned();
+        s.snippets[2].text = OLD_SIGNATURE.0.to_owned();
+        s.quicklinks[0].name = "My search".to_owned();
+        assert!(s.rename_old_defaults());
+        assert_eq!(s.commands[0].name, "Flush DNS cache");
+        assert_eq!(s.snippets, default_snippets());
+        assert_eq!(s.quicklinks[0].name, "My search");
     }
 
     #[test]

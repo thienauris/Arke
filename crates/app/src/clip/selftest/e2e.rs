@@ -25,8 +25,8 @@ use crate::settings::SettingsStore;
 
 static PASSED: AtomicBool = AtomicBool::new(false);
 
-const OLD_TEXT: &str = "Mục cũ của EdgeDrop";
-const NEW_TEXT: &str = "Clip selftest chữ mới";
+const OLD_TEXT: &str = "Old item from EdgeDrop";
+const NEW_TEXT: &str = "Clip selftest new text";
 
 /// The report: one line per check.
 struct Report {
@@ -50,7 +50,7 @@ impl Report {
 fn seed_edgedrop(old: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(old)?;
     let mut store = ClipStore::open_with(old, Some(dpapi));
-    store.add(ItemData::text("https://example.com/cu", None));
+    store.add(ItemData::text("https://example.com/old", None));
     let id = store.add(ItemData::text(OLD_TEXT, None));
     store.pin(&id, true);
     std::fs::write(
@@ -62,7 +62,7 @@ fn seed_edgedrop(old: &Path) -> std::io::Result<()> {
 pub(super) fn run(dir: PathBuf) -> ExitCode {
     crate::crashlog::init();
     crate::platform::sys::refresh_ui_settings();
-    rust_i18n::set_locale("vi");
+    rust_i18n::set_locale("en");
     let mut report = Report {
         lines: Vec::new(),
         ok: true,
@@ -249,7 +249,7 @@ async fn copies(report: &mut Report, dir: &Path, cx: &mut AsyncApp) {
 fn sorting(report: &mut Report, cx: &mut AsyncApp) {
     let store = store(cx);
     let mut store = store.borrow_mut();
-    let found = store.search("selftest chữ", None).len();
+    let found = store.search("selftest new", None).len();
     report.check(found == 1, format!("search by words: {found} item"));
     let pictures = store.search("", Some(ClipKind::Image)).len();
     let files = store.search("", Some(ClipKind::Files)).len();
@@ -263,7 +263,7 @@ fn sorting(report: &mut Report, cx: &mut AsyncApp) {
         store.remove(&id);
         report.check(store.get(&id).is_none(), "delete one item");
     }
-    let text = store.search("selftest chữ", None).first().map(|i| i.id.clone());
+    let text = store.search("selftest new", None).first().map(|i| i.id.clone());
     if let Some(id) = text {
         store.pin(&id, true);
         report.check(store.get(&id).is_some_and(|i| i.pinned), "pin an item");
@@ -275,7 +275,7 @@ fn sorting(report: &mut Report, cx: &mut AsyncApp) {
         format!("clear keeps the pinned ones: {} left", left.len()),
     );
     // The pinned group starts folded: something unpinned for the panel to draw.
-    store.add(ItemData::text("còn lại", None));
+    store.add(ItemData::text("left over", None));
 }
 
 fn open_now(cx: &mut AsyncApp) -> bool {

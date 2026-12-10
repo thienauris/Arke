@@ -23,7 +23,7 @@ pub(super) fn send(
     cancel: &AtomicBool,
     on_chunk: &mut dyn FnMut(&[u8]),
 ) -> Result<(), NetError> {
-    let parts = split_url(url).ok_or_else(|| NetError::Connect(format!("địa chỉ không hợp lệ: {url}")))?;
+    let parts = split_url(url).ok_or_else(|| NetError::Connect(format!("invalid address: {url}")))?;
     let fail = |e: windows::core::Error| NetError::Connect(e.message());
     let session = Session::open("Arke-launcher/1.0 (https://github.com/thienauris/Arke)", None, 15_000).map_err(fail)?;
     let exchange = session.exchange(&parts, method).map_err(fail)?;

@@ -493,10 +493,10 @@ impl Edge {
                 let shown = crate::launcher::chips(&wanted.replace('-', "+")).join("+");
                 self.key_problem = Some(if matches!(err, HotkeyError::Taken) {
                     format!(
-                        "{shown} đang bị ứng dụng khác dùng (có thể là EdgeDrop trong Tinycast). Tắt ứng dụng đó hoặc đổi phím. Arke thử lại mỗi 30 giây."
+                        "Another app is using {shown} (maybe EdgeDrop in Tinycast). Close that app or choose another key. Arke tries again every 30 seconds."
                     )
                 } else {
-                    format!("Không đăng ký được phím {shown} cho Clip. Đổi phím khác.")
+                    format!("Couldn't register {shown} for Clip. Choose another key.")
                 });
             }
         }

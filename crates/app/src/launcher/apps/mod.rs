@@ -58,9 +58,9 @@ fn icon_file_name(id: &str) -> String {
 pub(crate) const STALE_AFTER: Duration = Duration::from_secs(10 * 60);
 /// Rows returned for a query.
 const MAX_ROWS: usize = 50;
-/// Rows of the empty query ("Hay dùng").
+/// Rows of the empty query ("Frequent").
 const TOP_ROWS: usize = 8;
-const KIND: &str = "Ứng dụng";
+const KIND: &str = "App";
 
 /// One scanned app: display name and what opens it (AppUserModelID, or a `.lnk` path).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,8 +285,8 @@ impl Provider for AppsProvider {
                     title: a.title.clone(),
                     subtitle: KIND.into(),
                     icon: a.icon.clone().map_or(Icon::None, Icon::File),
-                    group: if empty { "Hay dùng".into() } else { String::new() },
-                    action: "Mở ứng dụng".into(),
+                    group: if empty { "Frequent".into() } else { String::new() },
+                    action: "Open app".into(),
                     score: if r.weak { r.score.min(SCATTERED_MAX) } else { r.score },
                     ..Item::default()
                 }

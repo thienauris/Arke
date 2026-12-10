@@ -9,7 +9,7 @@ use gpui::App;
 use super::{Action, Entry, LauncherConfig, entries};
 use crate::launcher::{Icon, Item, Outcome, Provider};
 
-/// The window that had the focus before the palette opened: what "Nửa trái" acts on.
+/// The window that had the focus before the palette opened: what "Left half" acts on.
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 
 /// Remembers the focused window. Call it just before the palette window opens.
@@ -93,9 +93,9 @@ fn item(e: &Entry) -> Item {
         keys: e.hotkey.as_deref().map(chips).unwrap_or_default(),
         group: e.group.to_owned(),
         action: match e.action {
-            Action::System(_) => "Chạy".to_owned(),
-            Action::Window(_) => "Áp dụng cho cửa sổ trước đó".to_owned(),
-            Action::Custom(_) => "Chạy lệnh".to_owned(),
+            Action::System(_) => "Run".to_owned(),
+            Action::Window(_) => "Apply to previous window".to_owned(),
+            Action::Custom(_) => "Run command".to_owned(),
         },
         score: 50,
         ..Item::default()
@@ -104,7 +104,7 @@ fn item(e: &Entry) -> Item {
 
 impl Provider for SysProvider {
     fn name(&self) -> &'static str {
-        "Hệ thống"
+        "System"
     }
 
     fn search(&self, query: &str) -> Vec<Item> {
@@ -169,13 +169,13 @@ pub(crate) fn output_items(outcome: &super::custom::Outcome) -> Vec<Item> {
         id: outcome.body.clone(),
         title: outcome.head.clone(),
         icon: Icon::Glyph(glyph.to_owned()),
-        action: "Copy toàn bộ".to_owned(),
+        action: "Copy all".to_owned(),
         ..Item::default()
     }];
     items.extend(super::custom::body_lines(&outcome.body).into_iter().map(|line| Item {
         id: line.to_owned(),
         title: line.to_owned(),
-        action: "Copy dòng này".to_owned(),
+        action: "Copy line".to_owned(),
         ..Item::default()
     }));
     items
@@ -341,7 +341,7 @@ mod tests {
     fn search_lists_the_snap_actions() {
         let rows = SysProvider::new().search("nua trai");
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].title, "Nửa trái");
+        assert_eq!(rows[0].title, "Left half");
         assert!(SysProvider::new().search("").is_empty());
     }
 }

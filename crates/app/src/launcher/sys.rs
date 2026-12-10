@@ -41,11 +41,11 @@ pub(crate) enum Action {
 pub(crate) struct Entry {
     /// Stable id: also the key of a hotkey override in [`LauncherConfig::hotkeys`].
     pub(crate) id: String,
-    /// Shown title (Vietnamese, as in Tinycast).
+    /// Shown title.
     pub(crate) title: String,
-    /// Group header: "Hệ thống", "Quản lý cửa sổ", "Lệnh".
+    /// Group header: "System", "Window management", "Commands".
     pub(crate) group: &'static str,
-    /// Extra words the search matches (English and unaccented Vietnamese).
+    /// Extra words the search matches, never shown (English and unaccented Vietnamese).
     pub(crate) keywords: String,
     /// The global key in the app's stored spelling (`ctrl-alt-left`), if any.
     pub(crate) hotkey: Option<String>,
@@ -108,7 +108,7 @@ pub(crate) fn entries(config: &LauncherConfig) -> Vec<Entry> {
             hotkey: hotkey_for(config, &id, None),
             id,
             title: a.title().into(),
-            group: "Hệ thống",
+            group: "System",
             keywords: a.keywords().into(),
             action: Action::System(*a),
             confirm: a.confirm().map(Into::into),
@@ -120,7 +120,7 @@ pub(crate) fn entries(config: &LauncherConfig) -> Vec<Entry> {
             hotkey: hotkey_for(config, &id, a.default_hotkey()),
             id,
             title: a.title().into(),
-            group: "Quản lý cửa sổ",
+            group: "Window management",
             keywords: format!("window cua so {}", a.keywords()),
             action: Action::Window(*a),
             confirm: None,
@@ -135,10 +135,10 @@ pub(crate) fn entries(config: &LauncherConfig) -> Vec<Entry> {
             hotkey: hotkey_for(config, &id, (!c.hotkey.is_empty()).then_some(c.hotkey.as_str())),
             id,
             title: c.name.clone(),
-            group: "Lệnh",
+            group: "Commands",
             keywords: format!("command lenh {}", c.shell.name()),
             action: Action::Custom(i),
-            confirm: c.confirm.then(|| format!("Chạy \"{}\"?", c.name)),
+            confirm: c.confirm.then(|| format!("Run \"{}\"?", c.name)),
         });
     }
     out
@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn lists_the_snap_actions_with_rectangle_keys() {
         let all = entries(&LauncherConfig::default());
-        let left = all.iter().find(|e| e.title == "Nửa trái").unwrap();
+        let left = all.iter().find(|e| e.title == "Left half").unwrap();
         assert_eq!(left.hotkey.as_deref(), Some("ctrl-alt-left"));
         let next = all.iter().find(|e| e.id == "win:NextDisplay").unwrap();
         assert_eq!(next.hotkey.as_deref(), Some("ctrl-alt-win-right"));

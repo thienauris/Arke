@@ -53,27 +53,27 @@ impl SysAction {
     /// Shown title.
     pub(crate) const fn title(self) -> &'static str {
         match self {
-            Self::Lock => "Khoá máy",
-            Self::Sleep => "Ngủ",
-            Self::Restart => "Khởi động lại",
-            Self::Shutdown => "Tắt máy",
-            Self::SignOut => "Đăng xuất",
-            Self::EmptyRecycleBin => "Dọn thùng rác",
-            Self::ToggleDark => "Đổi sáng / tối",
-            Self::NightLight => "Night Light (lọc ánh sáng xanh)",
+            Self::Lock => "Lock",
+            Self::Sleep => "Sleep",
+            Self::Restart => "Restart",
+            Self::Shutdown => "Shut down",
+            Self::SignOut => "Sign out",
+            Self::EmptyRecycleBin => "Empty Recycle Bin",
+            Self::ToggleDark => "Toggle light / dark mode",
+            Self::NightLight => "Night light",
         }
     }
 
     /// Search words.
     pub(crate) const fn keywords(self) -> &'static str {
         match self {
-            Self::Lock => "lock",
-            Self::Sleep => "sleep",
-            Self::Restart => "restart reboot",
-            Self::Shutdown => "shutdown power off",
-            Self::SignOut => "sign out log off",
-            Self::EmptyRecycleBin => "empty recycle bin trash",
-            Self::ToggleDark => "toggle dark mode light theme",
+            Self::Lock => "lock khoa may",
+            Self::Sleep => "sleep ngu",
+            Self::Restart => "restart reboot khoi dong lai",
+            Self::Shutdown => "shutdown power off tat may",
+            Self::SignOut => "sign out log off dang xuat",
+            Self::EmptyRecycleBin => "empty recycle bin trash don thung rac",
+            Self::ToggleDark => "toggle dark mode light theme doi sang toi",
             Self::NightLight => "night light den ngu anh sang xanh blue light loc mat",
         }
     }
@@ -81,9 +81,9 @@ impl SysAction {
     /// The question asked before running, for the actions that lose work.
     pub(crate) const fn confirm(self) -> Option<&'static str> {
         match self {
-            Self::Restart => Some("Khởi động lại máy?"),
-            Self::Shutdown => Some("Tắt máy?"),
-            Self::SignOut => Some("Đăng xuất?"),
+            Self::Restart => Some("Restart this PC?"),
+            Self::Shutdown => Some("Shut down this PC?"),
+            Self::SignOut => Some("Sign out?"),
             _ => None,
         }
     }

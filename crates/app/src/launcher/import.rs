@@ -199,7 +199,7 @@ pub(crate) fn import_from(from: &Path, arke_dir: &Path, to: &mut LauncherSetting
 /// user then changes isn't overwritten. `true` if the settings changed and want saving.
 pub(crate) fn first_run(settings: &mut crate::settings::Settings, arke_dir: &Path) -> bool {
     if settings.launcher.imported {
-        return false;
+        return settings.launcher.rename_old_defaults();
     }
     if let Some(dir) = tinycast_dir() {
         let found = import_from(&dir, arke_dir, &mut settings.launcher);
@@ -209,6 +209,7 @@ pub(crate) fn first_run(settings: &mut crate::settings::Settings, arke_dir: &Pat
         }
     }
     settings.launcher.imported = true;
+    settings.launcher.rename_old_defaults();
     true
 }
 

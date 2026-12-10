@@ -59,7 +59,7 @@ const SCENES: [Scene; 8] = [
 pub(crate) fn run(out: Option<String>) -> ExitCode {
     crate::crashlog::init();
     crate::platform::sys::refresh_ui_settings();
-    rust_i18n::set_locale("vi");
+    rust_i18n::set_locale("en");
     let dir = out.map_or_else(
         || std::env::temp_dir().join("clip-selftest"),
         PathBuf::from,

@@ -1456,7 +1456,7 @@ pub(super) static ROWS: &[Row] = &[
         "launcher.hotkey",
         launcher_page::hotkey,
     )
-    .words(&["shortcut", "alt+space", "phím tắt"])
+    .words(&["shortcut", "alt+space"])
     .holds(Holds::Value(Value {
         differs: |s, d| s.launcher_hotkey != d.launcher_hotkey,
         copy: |to, from| to.launcher_hotkey.clone_from(&from.launcher_hotkey),
@@ -1618,7 +1618,7 @@ pub(super) static ROWS: &[Row] = &[
         "launcher.windows",
         launcher_page::window_keys,
     )
-    .words(&["snap", "tile", "half", "maximize", "nửa trái"])
+    .words(&["snap", "tile", "half", "maximize", "left half"])
     .holds(Holds::UserData),
     Row::new(
         (P::Launcher, G::LauncherAi, 10),
@@ -1660,14 +1660,14 @@ pub(super) static ROWS: &[Row] = &[
         "clip.enabled",
         clip_page::enabled,
     )
-    .words(&["clipboard", "bật", "tắt"]),
+    .words(&["clipboard", "enable", "disable"]),
     Row::new(
         (P::Clip, G::ClipHistory, 10),
         "clip-hotkey",
         "clip.hotkey",
         clip_page::hotkey,
     )
-    .words(&["shortcut", "alt+c", "clipboard", "phím tắt"]),
+    .words(&["shortcut", "alt+c", "clipboard"]),
     Row::new(
         (P::Clip, G::ClipHistory, 20),
         "clip-paused",
@@ -1708,7 +1708,7 @@ pub(super) static ROWS: &[Row] = &[
         "clip.clear",
         clip_page::clear,
     )
-    .words(&["delete", "xoá"]),
+    .words(&["delete"]),
     Row::new(
         (P::Clip, G::ClipPanel, 10),
         "clip-side",

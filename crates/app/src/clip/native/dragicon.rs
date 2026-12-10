@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn a_text_card_is_drawn() {
         let colors = Colors { card: [30, 30, 30], text: [240, 240, 240], accent: [255, 120, 0] };
-        let image = compose(&DragContent::Text("Xin chào".into()), 1.5, colors).unwrap();
+        let image = compose(&DragContent::Text("Hello".into()), 1.5, colors).unwrap();
         assert_eq!((image.width, image.height), (390, 90));
         assert_eq!(image.bgra.len(), 390 * 90 * 4);
         assert!(image.bgra.chunks_exact(4).any(|p| p[0] > 150), "some text was painted");

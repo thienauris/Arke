@@ -37,7 +37,7 @@ pub(crate) fn ask_text(raw: &str) -> Option<&str> {
 }
 
 /// Style every answer is asked in (Tinycast `answerStyle`).
-pub(crate) const ANSWER_STYLE: &str = "Trả lời ngắn gọn, đúng trọng tâm, bằng ngôn ngữ của câu hỏi. Chỉ dùng văn bản thuần, không markdown (không **, #, bảng).";
+pub(crate) const ANSWER_STYLE: &str = "Answer briefly and to the point, in the language of the question. Plain text only, no markdown (no **, #, tables).";
 
 /// What the palette is told while a question runs.
 #[derive(Debug)]
@@ -46,7 +46,7 @@ pub(crate) enum AiEvent {
     Text(String),
     /// The answer is complete; `image` is the Wikipedia picture when one was found a moment later.
     Done,
-    /// The request failed: the message is ready to show (Vietnamese, no key in it).
+    /// The request failed: the message is ready to show (no key in it).
     Failed(String),
     /// An illustration for the answer (arrives after [`AiEvent::Done`]).
     Image(wiki::WikiImage),
@@ -175,33 +175,33 @@ pub(crate) struct QuickAction {
 /// The built-in quick actions.
 pub(crate) const QUICK_ACTIONS: &[QuickAction] = &[
     QuickAction {
-        title: "Sửa chính tả & ngữ pháp",
+        title: "Fix spelling and grammar",
         keywords: "fix grammar spelling sua loi",
-        instruction: "Sửa lỗi chính tả, ngữ pháp, dấu câu của văn bản dưới đây. Giữ nguyên ngôn ngữ, giọng văn và ý. Chỉ trả về văn bản đã sửa, không giải thích, không markdown.",
+        instruction: "Fix the spelling, grammar and punctuation of the text below. Keep its language, tone and meaning. Return only the corrected text, no explanation, no markdown.",
         replaces: true,
     },
     QuickAction {
-        title: "Viết lại cho hay hơn",
+        title: "Improve writing",
         keywords: "rewrite improve viet lai",
-        instruction: "Viết lại văn bản dưới đây rõ ràng, tự nhiên, mạch lạc hơn. Giữ nguyên ngôn ngữ và ý. Chỉ trả về văn bản mới, không giải thích, không markdown.",
+        instruction: "Rewrite the text below so it is clearer, more natural and better organised. Keep its language and meaning. Return only the new text, no explanation, no markdown.",
         replaces: true,
     },
     QuickAction {
-        title: "Dịch sang tiếng Anh",
+        title: "Translate to English",
         keywords: "translate english dich anh",
-        instruction: "Dịch văn bản dưới đây sang tiếng Anh tự nhiên. Chỉ trả về bản dịch, không giải thích, không markdown.",
+        instruction: "Translate the text below into natural English. Return only the translation, no explanation, no markdown.",
         replaces: true,
     },
     QuickAction {
-        title: "Dịch sang tiếng Việt",
+        title: "Translate to Vietnamese",
         keywords: "translate vietnamese dich viet",
-        instruction: "Dịch văn bản dưới đây sang tiếng Việt tự nhiên. Chỉ trả về bản dịch, không giải thích, không markdown.",
+        instruction: "Translate the text below into natural Vietnamese. Return only the translation, no explanation, no markdown.",
         replaces: true,
     },
     QuickAction {
-        title: "Tóm tắt",
+        title: "Summarize",
         keywords: "summarize summary tom tat",
-        instruction: "Tóm tắt văn bản dưới đây trong vài câu, bằng ngôn ngữ của văn bản. Chỉ dùng văn bản thuần, không markdown.",
+        instruction: "Summarize the text below in a few sentences, in the language of the text. Plain text only, no markdown.",
         replaces: false,
     },
 ];

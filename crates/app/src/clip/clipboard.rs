@@ -404,11 +404,11 @@ pub(crate) fn write_bitmap(pixels: &image::RgbaImage) -> Result<(), WriteError> 
 /// Why nothing was put on the clipboard.
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
-    #[error("clipboard đang bị chương trình khác giữ")]
+    #[error("another program is holding the clipboard")]
     Busy,
-    #[error("tệp không còn nữa")]
+    #[error("the file no longer exists")]
     Missing,
-    #[error("Windows không nhận nội dung")]
+    #[error("Windows didn't accept the content")]
     Failed,
 }
 

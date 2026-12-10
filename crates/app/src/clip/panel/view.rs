@@ -227,7 +227,7 @@ fn picture_box(preview: Option<&PathBuf>, height: Pixels) -> Div {
         .bg(theme::wash());
     match preview {
         Some(path) => frame.child(img(path.clone()).size_full().object_fit(ObjectFit::Contain)),
-        None => frame.child(theme::type_caption(div()).child("Không còn ảnh")),
+        None => frame.child(theme::type_caption(div()).child("Image is gone")),
     }
 }
 
@@ -255,7 +255,7 @@ fn one_line(s: impl Into<SharedString>) -> Div {
 
 impl PanelView {
     fn new(backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("Tìm trong Clip…", cx));
+        let input = cx.new(|cx| TextInput::new("Search Clip...", cx));
         let typing = cx.subscribe_in(&input, window, |this, input, event, window, cx| match event {
             InputEvent::Changed => {
                 this.query = input.read(cx).text().to_owned();
@@ -543,7 +543,7 @@ impl PanelView {
     fn copy(&mut self, id: &str, part: Option<&Part>, cx: &mut Context<Self>) {
         play(Sfx::ButtonClick);
         self.backend.copy(id, part, cx);
-        self.say("Đã copy", cx);
+        self.say("Copied", cx);
         self.reload(cx);
     }
 
@@ -568,7 +568,7 @@ impl PanelView {
         };
         play(if pinned { Sfx::ToggleOff } else { Sfx::ToggleOn });
         self.backend.set_pinned(id, !pinned, cx);
-        self.say(if pinned { "Đã bỏ ghim" } else { "Đã ghim" }, cx);
+        self.say(if pinned { "Unpinned" } else { "Pinned" }, cx);
         self.items = self.backend.items();
         self.rebuild(false, cx);
     }
@@ -898,7 +898,7 @@ impl PanelView {
                     .child(div().flex_1().min_w_0().child(self.input.clone()))
                     .when(typed, |d| {
                         d.child(
-                            IconButton::new("clip-clear-search", Icon::Close, "Xoá ô tìm")
+                            IconButton::new("clip-clear-search", Icon::Close, "Clear search")
                                 .size(IconButtonSize::Small)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.set_query("", cx);
@@ -917,7 +917,7 @@ impl PanelView {
                     ),
             )
             .child(
-                IconButton::new("clip-settings", Icon::Settings, "Cài đặt Clip").on_click(
+                IconButton::new("clip-settings", Icon::Settings, "Clip settings").on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         play(Sfx::ButtonClick);
                         this.close_now(cx);
@@ -967,7 +967,7 @@ impl PanelView {
             Row::RecentLabel => theme::type_panel_label(div())
                 .pt(theme::s_4())
                 .px(theme::s_4())
-                .child("Gần đây")
+                .child("Recent")
                 .into_any_element(),
             Row::Card(item) => {
                 self.drawn += 1;
@@ -985,10 +985,10 @@ impl PanelView {
     /// The first-run notes (EdgeDrop's eight slides, in one card).
     fn intro(&self, cx: &mut Context<Self>) -> AnyElement {
         let tips = [
-            "Mọi thứ bạn copy (chữ, link, ảnh, file) nằm ở đây.",
-            "Bấm vào một mục để dán vào cửa sổ đang dùng.",
-            "Rê chuột vào mép màn hình hoặc nhấn Alt+C để mở.",
-            "Ghim mục hay dùng; kéo ảnh, file ra ngoài để thả vào app khác.",
+            "Everything you copy (text, links, images, files) lands here.",
+            "Click an item to paste it into the window you were using.",
+            "Rest the pointer on the screen edge or press Alt+C to open.",
+            "Pin what you use often; drag images and files out into other apps.",
         ];
         div()
             .p(theme::s_12())
@@ -999,11 +999,11 @@ impl PanelView {
             .bg(theme::signal_wash())
             .border_1()
             .border_color(theme::signal_line())
-            .child(theme::type_dialog_title(div()).child("Chào mừng đến với Clip"))
+            .child(theme::type_dialog_title(div()).child("Welcome to Clip"))
             .children(tips.map(|tip| theme::type_detail(div()).child(tip)))
             .child(
                 div().flex().justify_end().child(
-                    Button::new("clip-intro-ok", "Đã hiểu")
+                    Button::new("clip-intro-ok", "Got it")
                         .variant(ButtonVariant::Primary)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             prefs::update(cx, |s: &mut Settings| s.tutorial_completed = true);
@@ -1016,14 +1016,14 @@ impl PanelView {
 
     fn empty(&self) -> AnyElement {
         let (title, hint) = if !self.query.trim().is_empty() {
-            ("Không tìm thấy", "Thử từ khác hoặc đổi bộ lọc.")
+            ("No results", "Try another word or change the filter.")
         } else {
             match self.filter {
-                Filter::All => ("Clip đang trống", "Copy thứ gì đó, nó sẽ hiện ở đây."),
-                Filter::Text => ("Chưa có đoạn chữ nào", "Copy một đoạn chữ để thấy ở đây."),
-                Filter::Links => ("Chưa có link nào", "Copy một địa chỉ web để thấy ở đây."),
-                Filter::Images => ("Chưa có ảnh nào", "Copy hoặc chụp một ảnh để thấy ở đây."),
-                Filter::Files => ("Chưa có file nào", "Copy file trong Arke hoặc Explorer."),
+                Filter::All => ("Clip is empty", "Copy something and it will show up here."),
+                Filter::Text => ("No text yet", "Copy some text to see it here."),
+                Filter::Links => ("No links yet", "Copy a web address to see it here."),
+                Filter::Images => ("No images yet", "Copy or capture an image to see it here."),
+                Filter::Files => ("No files yet", "Copy files in Arke or Explorer."),
             }
         };
         div()
@@ -1051,7 +1051,7 @@ impl PanelView {
             .cursor_pointer()
             .hover(|s| s.bg(theme::wash()))
             .child(glyph(Icon::Pin, theme::icon_sm(), theme::text_muted()))
-            .child(format!("Đã ghim · {count}"))
+            .child(format!("Pinned · {count}"))
             .child(div().flex_1())
             .child(
                 svg()
@@ -1123,14 +1123,14 @@ impl PanelView {
                 images
                     .iter()
                     .map(|p| (p.preview.as_ref(), (Icon::Image, theme::text_muted()))),
-                format!("+{} ảnh nữa", images.len().saturating_sub(1)),
+                format!("+{} more", images.len().saturating_sub(1)),
             ),
             Content::Files(files) => match files.as_slice() {
                 [one] => single_file(one),
                 many => stack(
                     many.iter()
                         .map(|f| (f.preview.as_ref(), file_icon(&f.path))),
-                    format!("{} và {} file nữa", text::file_name(&many[0].path), many.len() - 1),
+                    format!("{} and {} more", text::file_name(&many[0].path), many.len() - 1),
                 ),
             },
         };
@@ -1228,7 +1228,7 @@ impl PanelView {
                 IconButton::new(
                     ("clip-pin", ix),
                     Icon::Pin,
-                    if e.pinned { "Bỏ ghim" } else { "Ghim" },
+                    if e.pinned { "Unpin" } else { "Pin" },
                 )
                 .size(IconButtonSize::Compact)
                 .selected(e.pinned)
@@ -1239,7 +1239,7 @@ impl PanelView {
             )
             .when_some(link, |d, url| {
                 d.child(
-                    IconButton::new(("clip-open", ix), Icon::External, "Mở link")
+                    IconButton::new(("clip-open", ix), Icon::External, "Open link")
                         .size(IconButtonSize::Compact)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
@@ -1255,7 +1255,7 @@ impl PanelView {
                 )
             })
             .child(
-                IconButton::new(("clip-copy", ix), Icon::Copy, "Chỉ copy")
+                IconButton::new(("clip-copy", ix), Icon::Copy, "Copy only")
                     .size(IconButtonSize::Compact)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -1263,7 +1263,7 @@ impl PanelView {
                     })),
             )
             .child(
-                IconButton::new(("clip-remove", ix), Icon::Trash, "Xoá")
+                IconButton::new(("clip-remove", ix), Icon::Trash, "Delete")
                     .size(IconButtonSize::Compact)
                     .danger(true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1281,7 +1281,7 @@ impl PanelView {
             .items_center()
             .gap(theme::s_4())
             .child(
-                IconButton::new("clip-fold", Icon::ChevronRight, "Thu gọn")
+                IconButton::new("clip-fold", Icon::ChevronRight, "Collapse")
                     .size(IconButtonSize::Compact)
                     .turn(-std::f32::consts::FRAC_PI_2)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1291,10 +1291,10 @@ impl PanelView {
                         this.rebuild(false, cx);
                     })),
             )
-            .child(theme::type_panel_label(div()).child(format!("{count} mục")))
+            .child(theme::type_panel_label(div()).child(item_count(count)))
             .child(div().flex_1())
             .child(
-                IconButton::new("clip-bundle-pin", Icon::Pin, "Ghim")
+                IconButton::new("clip-bundle-pin", Icon::Pin, "Pin")
                     .size(IconButtonSize::Compact)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -1302,7 +1302,7 @@ impl PanelView {
                     })),
             )
             .child(
-                IconButton::new("clip-bundle-copy", Icon::Copy, "Copy tất cả")
+                IconButton::new("clip-bundle-copy", Icon::Copy, "Copy all")
                     .size(IconButtonSize::Compact)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -1310,7 +1310,7 @@ impl PanelView {
                     })),
             )
             .child(
-                IconButton::new("clip-bundle-remove", Icon::Trash, "Xoá tất cả")
+                IconButton::new("clip-bundle-remove", Icon::Trash, "Delete all")
                     .size(IconButtonSize::Compact)
                     .danger(true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1330,7 +1330,7 @@ impl PanelView {
                     id,
                     Part::Image(p.id.clone()),
                     tile(p.preview.as_ref(), (Icon::Image, theme::text_muted()), theme::h_ctl()),
-                    (format!("Ảnh · {} × {}", p.width, p.height), format_bytes(p.bytes)),
+                    (format!("Image · {} × {}", p.width, p.height), format_bytes(p.bytes)),
                     cx,
                 )
             })
@@ -1419,7 +1419,7 @@ impl PanelView {
                     .invisible()
                     .group_hover(group, |s| s.visible())
                     .child(
-                        IconButton::new(("clip-part-copy", n), Icon::Copy, "Chỉ copy")
+                        IconButton::new(("clip-part-copy", n), Icon::Copy, "Copy only")
                             .size(IconButtonSize::Compact)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
@@ -1427,7 +1427,7 @@ impl PanelView {
                             })),
                     )
                     .child(
-                        IconButton::new(("clip-part-split", n), Icon::Split, "Tách thành mục riêng")
+                        IconButton::new(("clip-part-split", n), Icon::Split, "Split into its own item")
                             .size(IconButtonSize::Compact)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
@@ -1500,7 +1500,7 @@ impl PanelView {
                         .border_color(theme::line())
                         .shadow(theme::elev_float())
                         .child(
-                            IconButton::new("clip-top", Icon::ArrowUp, "Lên đầu").on_click(
+                            IconButton::new("clip-top", Icon::ArrowUp, "Back to top").on_click(
                                 cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.glide = 0.;
                                     this.list.scroll_to(gpui::ListOffset::default());
@@ -1523,16 +1523,16 @@ impl PanelView {
             .gap(theme::s_6())
             .border_t_1()
             .border_color(theme::line())
-            .child(theme::type_detail(div()).child(format!("{} mục", self.total)))
+            .child(theme::type_detail(div()).child(item_count(self.total)))
             .child(div().flex_1())
             .child(Keycap::new("Enter"))
-            .child(theme::type_caption(div()).child("Dán"))
+            .child(theme::type_caption(div()).child("Paste"))
             .child(Keycap::new("Esc"))
-            .child(theme::type_caption(div()).child("Đóng"))
+            .child(theme::type_caption(div()).child("Close"))
             .child(
                 Button::new(
                     "clip-clear",
-                    if narrowed { "Xoá các mục này" } else { "Xoá hết" },
+                    if narrowed { "Delete these" } else { "Clear all" },
                 )
                 .variant(ButtonVariant::QuietDanger)
                 .icon(Icon::Trash)
@@ -1540,6 +1540,10 @@ impl PanelView {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.clear(cx))),
             )
     }
+}
+
+fn item_count(n: usize) -> String {
+    format!("{n} item{}", if n == 1 { "" } else { "s" })
 }
 
 /// The picture keeps its shape, between a strip and 180 px.
@@ -1703,7 +1707,7 @@ impl Render for PanelView {
                     return;
                 }
                 this.backend.add_files(paths.paths(), cx);
-                this.say("Đã lưu vào Clip", cx);
+                this.say("Saved to Clip", cx);
                 this.reload(cx);
             }))
             .size_full()

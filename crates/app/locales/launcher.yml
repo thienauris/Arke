@@ -1,6 +1,5 @@
 _version: 2
 # UI text: the launcher (the Tinycast command bar) in Settings. Ported from Tinycast (owner's own project).
-# vi (Tiếng Việt) is the language Tinycast speaks; the other files fall back to English in vi.
 
 launcher.page:
   en: "Launcher"
@@ -13,7 +12,6 @@ launcher.page:
   ru: "Лаунчер"
   fr: "Lanceur"
   ko: "런처"
-  vi: "Bảng lệnh"
 launcher.group_sources:
   en: "Sources"
   zh-TW: "來源"
@@ -25,7 +23,6 @@ launcher.group_sources:
   ru: "Источники"
   fr: "Sources"
   ko: "검색 대상"
-  vi: "Nguồn tìm kiếm"
 launcher.group_folders:
   en: "Folders searched"
   zh-TW: "搜尋的資料夾"
@@ -37,7 +34,6 @@ launcher.group_folders:
   ru: "Папки поиска"
   fr: "Dossiers recherchés"
   ko: "검색할 폴더"
-  vi: "Thư mục tìm kiếm"
 launcher.group_lists:
   en: "Quicklinks, snippets and commands"
   zh-TW: "快速連結、片段與指令"
@@ -49,7 +45,6 @@ launcher.group_lists:
   ru: "Быстрые ссылки, сниппеты и команды"
   fr: "Liens rapides, extraits et commandes"
   ko: "빠른 링크, 스니펫, 명령"
-  vi: "Liên kết nhanh, đoạn văn bản và lệnh"
 launcher.group_windows:
   en: "Window arranging"
   zh-TW: "視窗排列"
@@ -61,7 +56,6 @@ launcher.group_windows:
   ru: "Расположение окон"
   fr: "Disposition des fenêtres"
   ko: "창 정렬"
-  vi: "Xếp cửa sổ"
 launcher.group_ai:
   en: "AI"
   zh-TW: "AI"
@@ -73,7 +67,6 @@ launcher.group_ai:
   ru: "ИИ"
   fr: "IA"
   ko: "AI"
-  vi: "AI"
 launcher.group_import:
   en: "Tinycast"
   zh-TW: "Tinycast"
@@ -85,7 +78,6 @@ launcher.group_import:
   ru: "Tinycast"
   fr: "Tinycast"
   ko: "Tinycast"
-  vi: "Tinycast"
 launcher.hotkey:
   en: "Key that opens the launcher"
   zh-TW: "開啟啟動列的快速鍵"
@@ -97,7 +89,6 @@ launcher.hotkey:
   ru: "Клавиша открытия лаунчера"
   fr: "Touche d'ouverture du lanceur"
   ko: "런처를 여는 키"
-  vi: "Phím tắt mở bảng lệnh"
 launcher.hotkey_desc:
   en: "Written like alt-space or ctrl-shift-p. Empty turns the launcher off. The same key closes it."
   zh-TW: "寫法如 alt-space 或 ctrl-shift-p。留空即關閉啟動列。再按一次即關閉視窗。"
@@ -109,7 +100,6 @@ launcher.hotkey_desc:
   ru: "Формат: alt-space или ctrl-shift-p. Пусто — лаунчер отключён. Той же клавишей он закрывается."
   fr: "Écrivez par ex. alt-space ou ctrl-shift-p. Vide : lanceur désactivé. La même touche le ferme."
   ko: "alt-space, ctrl-shift-p 처럼 입력합니다. 비우면 런처가 꺼집니다. 같은 키로 닫습니다."
-  vi: "Viết như alt-space hoặc ctrl-shift-p. Để trống là tắt bảng lệnh. Bấm lại để đóng."
 launcher.source_apps:
   en: "Apps"
   zh-TW: "應用程式"
@@ -121,7 +111,6 @@ launcher.source_apps:
   ru: "Приложения"
   fr: "Applications"
   ko: "앱"
-  vi: "Ứng dụng"
 launcher.source_files:
   en: "Files by name"
   zh-TW: "依名稱找檔案"
@@ -133,7 +122,6 @@ launcher.source_files:
   ru: "Файлы по имени"
   fr: "Fichiers par nom"
   ko: "이름으로 파일 찾기"
-  vi: "Tìm file theo tên"
 launcher.source_content:
   en: "File contents"
   zh-TW: "檔案內容"
@@ -145,7 +133,6 @@ launcher.source_content:
   ru: "Содержимое файлов"
   fr: "Contenu des fichiers"
   ko: "파일 내용"
-  vi: "Nội dung file"
 launcher.source_windows:
   en: "Window arranging"
   zh-TW: "視窗排列"
@@ -157,7 +144,6 @@ launcher.source_windows:
   ru: "Расположение окон"
   fr: "Disposition des fenêtres"
   ko: "창 정렬"
-  vi: "Xếp cửa sổ"
 launcher.source_quicklinks:
   en: "Quicklinks"
   zh-TW: "快速連結"
@@ -169,7 +155,6 @@ launcher.source_quicklinks:
   ru: "Быстрые ссылки"
   fr: "Liens rapides"
   ko: "빠른 링크"
-  vi: "Liên kết nhanh"
 launcher.source_snippets:
   en: "Snippets"
   zh-TW: "片段"
@@ -181,7 +166,6 @@ launcher.source_snippets:
   ru: "Сниппеты"
   fr: "Extraits"
   ko: "스니펫"
-  vi: "Đoạn văn bản"
 launcher.source_commands:
   en: "Custom commands"
   zh-TW: "自訂指令"
@@ -193,7 +177,6 @@ launcher.source_commands:
   ru: "Свои команды"
   fr: "Commandes perso"
   ko: "사용자 명령"
-  vi: "Lệnh tuỳ chỉnh"
 launcher.source_emoji:
   en: "Emoji"
   zh-TW: "表情符號"
@@ -205,7 +188,6 @@ launcher.source_emoji:
   ru: "Эмодзи"
   fr: "Émojis"
   ko: "이모지"
-  vi: "Emoji"
 launcher.source_units:
   en: "Calculator and units"
   zh-TW: "計算機與單位"
@@ -217,7 +199,6 @@ launcher.source_units:
   ru: "Калькулятор и единицы"
   fr: "Calculatrice et unités"
   ko: "계산기 및 단위"
-  vi: "Máy tính và đổi đơn vị"
 launcher.source_ai:
   en: "AI answers"
   zh-TW: "AI 回答"
@@ -229,7 +210,6 @@ launcher.source_ai:
   ru: "Ответы ИИ"
   fr: "Réponses IA"
   ko: "AI 답변"
-  vi: "Trả lời bằng AI"
 launcher.folders:
   en: "Folders for file search"
   zh-TW: "檔案搜尋的資料夾"
@@ -241,7 +221,6 @@ launcher.folders:
   ru: "Папки для поиска файлов"
   fr: "Dossiers pour la recherche de fichiers"
   ko: "파일 검색 폴더"
-  vi: "Thư mục tìm file"
 launcher.folders_desc:
   en: "Separate with ;  Names use the Arke index."
   zh-TW: "以 ; 分隔。檔名使用 Arke 的索引。"
@@ -253,7 +232,6 @@ launcher.folders_desc:
   ru: "Разделяйте символом ;  Имена ищутся по индексу Arke."
   fr: "Séparez par ;  Les noms utilisent l'index d'Arke."
   ko: "; 로 구분합니다. 이름 검색은 Arke 색인을 사용합니다."
-  vi: "Cách nhau bằng ;  Tìm tên dùng chỉ mục của Arke."
 launcher.content:
   en: "Folders for content search"
   zh-TW: "內容搜尋的資料夾"
@@ -265,7 +243,6 @@ launcher.content:
   ru: "Папки для поиска по содержимому"
   fr: "Dossiers pour la recherche de contenu"
   ko: "내용 검색 폴더"
-  vi: "Thư mục tìm nội dung"
 launcher.content_desc:
   en: "Separate with ;  Text inside the files is searched."
   zh-TW: "以 ; 分隔。會搜尋檔案內的文字。"
@@ -277,7 +254,6 @@ launcher.content_desc:
   ru: "Разделяйте символом ;  Ищется текст внутри файлов."
   fr: "Séparez par ;  Le texte des fichiers est recherché."
   ko: "; 로 구분합니다. 파일 안의 텍스트를 검색합니다."
-  vi: "Cách nhau bằng ;  Tìm chữ bên trong file."
 launcher.quicklinks:
   en: "Quicklinks"
   zh-TW: "快速連結"
@@ -289,7 +265,6 @@ launcher.quicklinks:
   ru: "Быстрые ссылки"
   fr: "Liens rapides"
   ko: "빠른 링크"
-  vi: "Liên kết nhanh"
 launcher.quicklinks_desc:
   en: "Add one: keyword | name | address (use {query} for what is typed after the keyword)."
   zh-TW: "新增：關鍵字 | 名稱 | 網址（{query} 代表關鍵字後輸入的內容）。"
@@ -301,7 +276,6 @@ launcher.quicklinks_desc:
   ru: "Добавить: слово | название | адрес ({query} — текст после слова)."
   fr: "Ajouter : mot | nom | adresse ({query} = ce qui suit le mot)."
   ko: "추가: 키워드 | 이름 | 주소 ({query}는 키워드 뒤에 입력한 내용)."
-  vi: "Thêm: từ khoá | tên | địa chỉ ({query} là phần gõ sau từ khoá)."
 launcher.quicklinks_ph:
   en: "g | Google | https://www.google.com/search?q={query}"
   zh-TW: "g | Google | https://www.google.com/search?q={query}"
@@ -313,7 +287,6 @@ launcher.quicklinks_ph:
   ru: "g | Google | https://www.google.com/search?q={query}"
   fr: "g | Google | https://www.google.com/search?q={query}"
   ko: "g | Google | https://www.google.com/search?q={query}"
-  vi: "g | Google | https://www.google.com/search?q={query}"
 launcher.snippets:
   en: "Snippets"
   zh-TW: "片段"
@@ -325,7 +298,6 @@ launcher.snippets:
   ru: "Сниппеты"
   fr: "Extraits"
   ko: "스니펫"
-  vi: "Đoạn văn bản"
 launcher.snippets_desc:
   en: "Add one: keyword | name | text ({date} and {time} are filled in; \\n is a new line)."
   zh-TW: "新增：關鍵字 | 名稱 | 文字（{date}、{time} 會自動填入；\\n 為換行）。"
@@ -337,7 +309,6 @@ launcher.snippets_desc:
   ru: "Добавить: слово | название | текст ({date} и {time} подставляются; \\n — перенос строки)."
   fr: "Ajouter : mot | nom | texte ({date} et {time} sont remplis ; \\n = saut de ligne)."
   ko: "추가: 키워드 | 이름 | 텍스트 ({date}, {time}은 자동 입력, \\n은 줄바꿈)."
-  vi: "Thêm: từ khoá | tên | nội dung ({date}, {time} tự điền; \\n là xuống dòng)."
 launcher.snippets_ph:
   en: "sig | Signature | Best regards,\\nName"
   zh-TW: "sig | 簽名 | 敬上\\n姓名"
@@ -349,7 +320,6 @@ launcher.snippets_ph:
   ru: "sig | Подпись | С уважением,\\nИмя"
   fr: "sig | Signature | Cordialement,\\nNom"
   ko: "sig | 서명 | 감사합니다.\\n이름"
-  vi: "sig | Chữ ký | Trân trọng,\\nTên"
 launcher.commands:
   en: "Custom commands"
   zh-TW: "自訂指令"
@@ -361,7 +331,6 @@ launcher.commands:
   ru: "Свои команды"
   fr: "Commandes perso"
   ko: "사용자 명령"
-  vi: "Lệnh tuỳ chỉnh"
 launcher.commands_desc:
   en: "Add one: name | cmd or powershell | command line (the shell can be left out)."
   zh-TW: "新增：名稱 | cmd 或 powershell | 指令列（可省略 shell）。"
@@ -373,7 +342,6 @@ launcher.commands_desc:
   ru: "Добавить: название | cmd или powershell | командная строка (оболочку можно опустить)."
   fr: "Ajouter : nom | cmd ou powershell | ligne de commande (le shell est facultatif)."
   ko: "추가: 이름 | cmd 또는 powershell | 명령줄 (셸은 생략 가능)."
-  vi: "Thêm: tên | cmd hoặc powershell | dòng lệnh (có thể bỏ shell)."
 launcher.commands_ph:
   en: "Flush DNS | cmd | ipconfig /flushdns"
   zh-TW: "清除 DNS | cmd | ipconfig /flushdns"
@@ -385,7 +353,6 @@ launcher.commands_ph:
   ru: "Сбросить DNS | cmd | ipconfig /flushdns"
   fr: "Vider le DNS | cmd | ipconfig /flushdns"
   ko: "DNS 비우기 | cmd | ipconfig /flushdns"
-  vi: "Xoá cache DNS | cmd | ipconfig /flushdns"
 launcher.windows:
   en: "Keys for window actions"
   zh-TW: "視窗動作的快速鍵"
@@ -397,7 +364,6 @@ launcher.windows:
   ru: "Клавиши действий с окнами"
   fr: "Touches des actions de fenêtre"
   ko: "창 동작 키"
-  vi: "Phím xếp cửa sổ"
 launcher.windows_desc:
   en: "Set one: action = key (for example LeftHalf = Ctrl+Alt+H). Leave the key empty to turn it off."
   zh-TW: "設定：動作 = 快速鍵（例如 LeftHalf = Ctrl+Alt+H）。留空即停用。"
@@ -409,7 +375,6 @@ launcher.windows_desc:
   ru: "Задать: действие = клавиша (например, LeftHalf = Ctrl+Alt+H). Пусто — отключить."
   fr: "Définir : action = touche (ex. LeftHalf = Ctrl+Alt+H). Vide : désactivée."
   ko: "설정: 동작 = 키 (예: LeftHalf = Ctrl+Alt+H). 비우면 끕니다."
-  vi: "Đặt: tên = phím (ví dụ LeftHalf = Ctrl+Alt+H). Để trống là tắt phím."
 launcher.windows_ph:
   en: "LeftHalf = Ctrl+Alt+H"
   zh-TW: "LeftHalf = Ctrl+Alt+H"
@@ -421,7 +386,6 @@ launcher.windows_ph:
   ru: "LeftHalf = Ctrl+Alt+H"
   fr: "LeftHalf = Ctrl+Alt+H"
   ko: "LeftHalf = Ctrl+Alt+H"
-  vi: "LeftHalf = Ctrl+Alt+H"
 launcher.no_key:
   en: "No key"
   zh-TW: "無"
@@ -433,7 +397,6 @@ launcher.no_key:
   ru: "Нет"
   fr: "Aucune"
   ko: "없음"
-  vi: "Không có phím"
 launcher.ai_key:
   en: "Gemini API key"
   zh-TW: "Gemini API 金鑰"
@@ -445,7 +408,6 @@ launcher.ai_key:
   ru: "Ключ API Gemini"
   fr: "Clé API Gemini"
   ko: "Gemini API 키"
-  vi: "Khoá API Gemini"
 launcher.ai_key_desc:
   en: "Used for AI answers. Stays on this PC. The GEMINI_API_KEY variable also works."
   zh-TW: "用於 AI 回答，只存於本機。也可使用 GEMINI_API_KEY 環境變數。"
@@ -457,7 +419,6 @@ launcher.ai_key_desc:
   ru: "Для ответов ИИ. Хранится только на этом ПК. Переменная GEMINI_API_KEY тоже работает."
   fr: "Sert aux réponses IA. Reste sur ce PC. La variable GEMINI_API_KEY fonctionne aussi."
   ko: "AI 답변에 사용하며 이 PC에만 저장됩니다. GEMINI_API_KEY 변수도 사용할 수 있습니다."
-  vi: "Dùng cho trả lời bằng AI, chỉ lưu trên máy này. Biến GEMINI_API_KEY cũng dùng được."
 launcher.ai_key_ph:
   en: "API key"
   zh-TW: "API 金鑰"
@@ -469,7 +430,6 @@ launcher.ai_key_ph:
   ru: "Ключ API"
   fr: "Clé API"
   ko: "API 키"
-  vi: "Khoá API"
 launcher.ai_model:
   en: "AI model"
   zh-TW: "AI 模型"
@@ -481,7 +441,6 @@ launcher.ai_model:
   ru: "Модель ИИ"
   fr: "Modèle IA"
   ko: "AI 모델"
-  vi: "Mô hình AI"
 launcher.ai_images:
   en: "Describe images"
   zh-TW: "描述圖片"
@@ -493,7 +452,6 @@ launcher.ai_images:
   ru: "Описывать изображения"
   fr: "Décrire les images"
   ko: "이미지 설명"
-  vi: "Mô tả hình ảnh"
 launcher.ai_images_desc:
   en: "The AI may look at images you ask about."
   zh-TW: "AI 可檢視你詢問的圖片。"
@@ -505,7 +463,6 @@ launcher.ai_images_desc:
   ru: "ИИ может смотреть изображения, о которых вы спрашиваете."
   fr: "L'IA peut regarder les images sur lesquelles vous la questionnez."
   ko: "질문한 이미지를 AI가 볼 수 있습니다."
-  vi: "AI có thể xem các hình ảnh bạn hỏi."
 launcher.import:
   en: "Import from Tinycast"
   zh-TW: "從 Tinycast 匯入"
@@ -517,7 +474,6 @@ launcher.import:
   ru: "Импорт из Tinycast"
   fr: "Importer depuis Tinycast"
   ko: "Tinycast에서 가져오기"
-  vi: "Nhập từ Tinycast"
 launcher.import_desc:
   en: "Reads settings.json from %APPDATA%\\TinycastWin again and replaces the keys and lists here. It ran once on first start."
   zh-TW: "重新讀取 %APPDATA%\\TinycastWin 的 settings.json，並取代這裡的快速鍵與清單。首次啟動時已匯入過一次。"
@@ -529,7 +485,6 @@ launcher.import_desc:
   ru: "Заново читает settings.json из %APPDATA%\\TinycastWin и заменяет здешние клавиши и списки. При первом запуске это уже выполнялось."
   fr: "Relit settings.json depuis %APPDATA%\\TinycastWin et remplace les touches et listes d'ici. C'est déjà fait une fois au premier démarrage."
   ko: "%APPDATA%\\TinycastWin 의 settings.json 을 다시 읽어 여기의 키와 목록을 바꿉니다. 처음 실행할 때 한 번 수행되었습니다."
-  vi: "Đọc lại settings.json trong %APPDATA%\\TinycastWin và thay phím, danh sách ở đây. Lần chạy đầu đã nhập một lần."
 launcher.import_button:
   en: "Import"
   zh-TW: "匯入"
@@ -541,7 +496,6 @@ launcher.import_button:
   ru: "Импортировать"
   fr: "Importer"
   ko: "가져오기"
-  vi: "Nhập"
 launcher.remove:
   en: "Remove"
   zh-TW: "移除"
@@ -553,16 +507,3 @@ launcher.remove:
   ru: "Удалить"
   fr: "Retirer"
   ko: "제거"
-  vi: "Xoá"
-launcher.language_vi:
-  en: "Tiếng Việt"
-  zh-TW: "Tiếng Việt"
-  zh-CN: "Tiếng Việt"
-  de: "Tiếng Việt"
-  es: "Tiếng Việt"
-  pt-BR: "Tiếng Việt"
-  ja: "Tiếng Việt"
-  ru: "Tiếng Việt"
-  fr: "Tiếng Việt"
-  ko: "Tiếng Việt"
-  vi: "Tiếng Việt"

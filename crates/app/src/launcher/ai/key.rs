@@ -58,7 +58,7 @@ pub(crate) fn is_set() -> bool {
 /// never holds the key.
 pub(crate) fn save(key: &str) -> Result<(), String> {
     let key = key.trim();
-    let path = path().ok_or_else(|| "không tìm thấy thư mục %APPDATA%".to_owned())?;
+    let path = path().ok_or_else(|| "the %APPDATA% folder was not found".to_owned())?;
     if key.is_empty() {
         return match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
@@ -66,7 +66,7 @@ pub(crate) fn save(key: &str) -> Result<(), String> {
             Err(e) => Err(e.to_string()),
         };
     }
-    let sealed = protect(key.as_bytes()).ok_or_else(|| "Windows không mã hoá được key".to_owned())?;
+    let sealed = protect(key.as_bytes()).ok_or_else(|| "Windows couldn't encrypt the key".to_owned())?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

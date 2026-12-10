@@ -162,7 +162,7 @@ pub(super) fn all() -> Vec<Arc<dyn Provider>> {
         Arc::new(Adapter { name, inner, on: Arc::clone(on), usage: Arc::clone(&usage) })
     };
     let list = vec![
-        adapt("Máy tính", Arc::new(lt::CalcProvider::new(rates)), &on[3]),
+        adapt("Calculator", Arc::new(lt::CalcProvider::new(rates)), &on[3]),
         adapt("Quicklinks", Arc::clone(&links) as Arc<dyn lt::Provider>, &on[0]),
         adapt("Snippets", Arc::clone(&snippets) as Arc<dyn lt::Provider>, &on[1]),
         adapt("Emoji", Arc::new(lt::EmojiProvider::new(Arc::clone(&usage))), &on[2]),

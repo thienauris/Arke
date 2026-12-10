@@ -13,7 +13,7 @@ use super::net::send;
 pub(crate) const IMG_MARKER: &str = "IMG:";
 
 /// Added to the system instruction: the model suggests the keywords inside its answer, no extra call.
-pub(crate) const IMG_INSTRUCTION: &str = "Sau câu trả lời, thêm đúng một dòng cuối riêng bắt đầu bằng \"IMG:\". Chỉ khi câu hỏi hỏi kiến thức về MỘT thứ cụ thể nhìn thấy được (sự vật, hiện tượng tự nhiên, địa danh, loài vật, nhân vật, công trình…) thì ghi \"IMG: <tên tiếng Anh của đúng thứ đó, như tiêu đề bài Wikipedia>\". Mọi trường hợp khác (viết lách, lời chúc, dịch, tính toán, lập trình, lời khuyên, ý kiến, câu hỏi chung chung) ghi \"IMG: -\".";
+pub(crate) const IMG_INSTRUCTION: &str = "After the answer, add exactly one last line of its own starting with \"IMG:\". Only when the question asks about ONE specific thing that can be seen (an object, a natural phenomenon, a place, an animal, a person, a building…) write \"IMG: <the English name of exactly that thing, as a Wikipedia article title>\". In every other case (writing, greetings, translation, maths, programming, advice, opinions, general questions) write \"IMG: -\".";
 
 /// A found picture.
 #[derive(Debug)]
@@ -30,7 +30,7 @@ impl WikiImage {
     /// Text under the picture.
     #[must_use]
     pub(crate) fn caption(&self) -> String {
-        format!("Ảnh: {}  ·  Wikipedia  ·  bấm để mở", self.title)
+        format!("Image: {}  ·  Wikipedia  ·  click to open", self.title)
     }
 }
 

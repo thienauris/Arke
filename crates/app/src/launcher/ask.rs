@@ -35,10 +35,10 @@ impl AskProvider {
     fn ask_item(question: &str, score: i32) -> Item {
         Item {
             id: format!("{ASK}{question}"),
-            title: format!("Hỏi Gemini: {question}"),
+            title: format!("Ask Gemini: {question}"),
             subtitle: "AI".to_owned(),
             icon: Icon::Glyph(GLYPH_ASK.to_owned()),
-            action: "Hỏi Gemini".to_owned(),
+            action: "Ask Gemini".to_owned(),
             score,
             ..Item::default()
         }
@@ -68,20 +68,20 @@ impl Provider for AskProvider {
         if lower.contains("api key") || lower.contains("apikey") || lower.starts_with("gemini") {
             items.push(Item {
                 id: KEY_SET.to_owned(),
-                title: "Lưu Gemini API key từ clipboard".to_owned(),
+                title: "Save Gemini API key from clipboard".to_owned(),
                 subtitle: "AI".to_owned(),
                 icon: Icon::Glyph(GLYPH_KEY.to_owned()),
-                action: "Copy key trước, rồi Enter".to_owned(),
+                action: "Copy the key first, then press Enter".to_owned(),
                 score: 500,
                 ..Item::default()
             });
             if key::is_set() {
                 items.push(Item {
                     id: KEY_CLEAR.to_owned(),
-                    title: "Xoá Gemini API key đã lưu".to_owned(),
+                    title: "Remove saved Gemini API key".to_owned(),
                     subtitle: "AI".to_owned(),
                     icon: Icon::Glyph(GLYPH_KEY.to_owned()),
-                    action: "Xoá key".to_owned(),
+                    action: "Remove key".to_owned(),
                     score: 499,
                     ..Item::default()
                 });
@@ -95,9 +95,9 @@ impl Provider for AskProvider {
                     items.push(Item {
                         id: format!("{QUICK}{n}"),
                         title: action.title.to_owned(),
-                        subtitle: "AI  ·  chữ đang bôi đen".to_owned(),
+                        subtitle: "AI  ·  selected text".to_owned(),
                         icon: Icon::Glyph(GLYPH_ASK.to_owned()),
-                        action: "Chạy trên chữ đang bôi đen".to_owned(),
+                        action: "Run on selected text".to_owned(),
                         score: 800,
                         ..Item::default()
                     });
@@ -125,20 +125,20 @@ impl Provider for AskProvider {
                     .unwrap_or_default();
                 let text = text.trim();
                 let message = if text.is_empty() || text.contains(char::is_whitespace) {
-                    "Clipboard không có API key.\nLấy key miễn phí ở aistudio.google.com/apikey, copy nó, rồi chọn lại lệnh này.".to_owned()
+                    "There is no API key on the clipboard.\nGet a free key at aistudio.google.com/apikey, copy it, then choose this command again.".to_owned()
                 } else {
                     match key::save(text) {
-                        Ok(()) if key::env_overrides() => "Đã lưu key.\nLưu ý: máy này đặt biến môi trường GEMINI_API_KEY nên Arke vẫn dùng biến đó thay cho key vừa lưu.".to_owned(),
-                        Ok(()) => "Đã lưu Gemini API key (mã hoá bằng Windows, chỉ tài khoản này đọc được).\nGõ ? rồi câu hỏi để hỏi.".to_owned(),
-                        Err(err) => format!("Không lưu được key: {err}"),
+                        Ok(()) if key::env_overrides() => "Key saved.\nNote: this PC sets the GEMINI_API_KEY variable, so Arke keeps using that instead of the key you just saved.".to_owned(),
+                        Ok(()) => "Gemini API key saved (encrypted by Windows, only this account can read it).\nType ? and your question to ask.".to_owned(),
+                        Err(err) => format!("Couldn't save the key: {err}"),
                     }
                 };
                 Outcome::Notice("Gemini API key".to_owned(), message)
             }
             KEY_CLEAR => {
                 let message = match key::save("") {
-                    Ok(()) => "Đã xoá key đã lưu. Gemini tắt cho tới khi có key mới.".to_owned(),
-                    Err(err) => format!("Không xoá được key: {err}"),
+                    Ok(()) => "Saved key removed. Gemini is off until you add a new one.".to_owned(),
+                    Err(err) => format!("Couldn't remove the key: {err}"),
                 };
                 Outcome::Notice("Gemini API key".to_owned(), message)
             }
@@ -201,7 +201,7 @@ impl Answer {
         let answer = Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             title,
-            text: format!("Đang hỏi {}…", "Gemini"),
+            text: "Asking Gemini…".to_owned(),
             done: false,
             image: None,
             replace,
@@ -263,9 +263,9 @@ impl Answer {
     /// Footer hint.
     pub(super) fn hint(&self) -> &'static str {
         match (self.done, self.replace) {
-            (false, _) => "Esc để huỷ",
-            (true, Some(_)) => "Enter: thay chữ đang bôi đen  ·  Ctrl+Enter: chỉ copy  ·  Esc: bỏ",
-            (true, None) => "Enter: copy  ·  Esc: đóng",
+            (false, _) => "Esc to cancel",
+            (true, Some(_)) => "Enter: replace selection  ·  Ctrl+Enter: copy only  ·  Esc: discard",
+            (true, None) => "Enter: copy  ·  Esc: close",
         }
     }
 
@@ -341,7 +341,7 @@ mod tests {
         assert!(p.search("?").is_empty());
         let items = p.search("? sao trời xanh");
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0].title, "Hỏi Gemini: sao trời xanh");
+        assert_eq!(items[0].title, "Ask Gemini: sao trời xanh");
     }
 
     #[test]
