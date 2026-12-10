@@ -75,6 +75,8 @@ pub(super) fn start(cx: &mut App) -> bool {
         settings: panel::prefs::get,
         update_settings: |new, cx| panel::prefs::update(cx, |s| *s = new),
         open_settings,
+        drag_moved: panel::drag_moved,
+        drag_ended: panel::drag_ended,
     };
     native::start(host, Some(history), cx);
     panel::prefs::observe(cx, native::settings_changed).detach();

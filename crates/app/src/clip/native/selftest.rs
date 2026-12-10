@@ -54,6 +54,8 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             settings,
             update_settings: |new, _| *SETTINGS.lock() = Some(new),
             open_settings: |_| {},
+            drag_moved: |_, _| {},
+            drag_ended: |_, _, _| {},
         };
         start(host, None, cx);
         let Some(edge) = running(cx) else {

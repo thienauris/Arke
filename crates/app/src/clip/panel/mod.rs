@@ -9,6 +9,7 @@
 
 mod adapter;
 mod demo;
+mod dropping;
 mod entry;
 pub(crate) mod prefs;
 mod rows;
@@ -96,6 +97,36 @@ pub(crate) fn is_open(cx: &mut App) -> bool {
 pub(crate) fn refresh(cx: &mut App) {
     if let Some(handle) = handle(cx) {
         let _ = handle.update(cx, |view, _, cx| view.history_changed(cx));
+    }
+}
+
+/// One of the panel's cards is being dragged and the pointer is at `at` (screen pixels).
+pub(crate) fn drag_moved(at: (i32, i32), cx: &mut App) {
+    if let Some(handle) = handle(cx) {
+        let _ = handle.update(cx, |view, window, cx| view.drag_moved(at, window, cx));
+    }
+}
+
+/// The drag ended at `at`; `cancelled` when it was given up.
+pub(crate) fn drag_ended(at: (i32, i32), cancelled: bool, cx: &mut App) {
+    if let Some(handle) = handle(cx) {
+        let _ = handle.update(cx, |view, window, cx| view.drag_ended(at, cancelled, window, cx));
+    }
+}
+
+/// The screen point in the middle of a card, or of the `part`th row of an unfolded one (the
+/// self-test).
+pub(super) fn point_of(id: &str, part: Option<usize>, cx: &mut App) -> Option<(i32, i32)> {
+    handle(cx)?
+        .update(cx, |view, window, _| view.point_of(id, part, window))
+        .ok()
+        .flatten()
+}
+
+/// Unfolds a bundle (the self-test).
+pub(super) fn unfold(id: &str, cx: &mut App) {
+    if let Some(handle) = handle(cx) {
+        let _ = handle.update(cx, |view, _, cx| view.unfold(id, cx));
     }
 }
 

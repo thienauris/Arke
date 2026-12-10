@@ -49,6 +49,10 @@ pub(crate) struct Host {
     pub(crate) update_settings: fn(Settings, &mut App),
     /// Arke's Settings on the Clip page.
     pub(crate) open_settings: fn(&mut App),
+    /// A drag started with [`super::begin_drag`] is at this screen point.
+    pub(crate) drag_moved: fn((i32, i32), &mut App),
+    /// It ended there; `true` when it was given up (Esc, or nothing left to drag).
+    pub(crate) drag_ended: fn((i32, i32), bool, &mut App),
 }
 
 /// What [`super::paste_into_previous`] and [`super::begin_drag`] ask for.
@@ -306,9 +310,12 @@ impl Edge {
             self.battery_checked = now;
             self.battery = win::on_battery();
         }
-        if !self.dragging
-            && let Some(at) = win::cursor().and_then(|(x, y)| self.spot.local(x, y))
-        {
+        if self.dragging {
+            // The panel lights up what letting go would do.
+            if let Some(at) = win::cursor() {
+                (self.host.drag_moved)(at, cx);
+            }
+        } else if let Some(at) = win::cursor().and_then(|(x, y)| self.spot.local(x, y)) {
             // Asking the panel costs a window update: only when the answer matters.
             let open = Machine::near_edge(at.0, &self.settings) && (self.host.is_open)(cx);
             let hint = self.machine.hint;
@@ -410,12 +417,18 @@ impl Edge {
                     Some((content, image))
                 })
                 .await;
+            let mut cancelled = true;
             if let Some((content, image)) = ready {
                 // Here, in a task of the UI thread, nothing holds the app borrowed: Windows'
                 // drag loop may dispatch whatever it likes.
                 drag::run(&content, image.as_ref());
+                cancelled = win::escape_down();
             }
-            let _ = this.update(cx, |edge, _| edge.dragging = false);
+            let _ = this.update(cx, |edge, cx| {
+                edge.dragging = false;
+                let at = win::cursor().unwrap_or((i32::MIN, i32::MIN));
+                (edge.host.drag_ended)(at, cancelled, cx);
+            });
         })
         .detach();
     }
