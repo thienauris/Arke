@@ -21,6 +21,8 @@ const PARTS: &[&str] = &[
     "bar",
     "dpi",
     "stitch",
+    "scroll-driver",
+    "scroll",
 ];
 
 pub(crate) fn is_arg(a: &str) -> bool {
@@ -47,8 +49,9 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
         "bar" => super::st_bar::run(report),
         "dpi" => super::st_dpi::run(report),
         "stitch" => super::scroll::stitch_selftest::run(report),
-        // Not in PARTS yet: the capture it tests is still a stub.
+        "scroll-driver" => super::scroll::st_driver::run(report),
         "scroll" => super::st_scroll::run(report),
+        "scroll-page" => super::st_scroll::page_process(report),
         other => {
             eprintln!("unknown Shot selftest part: {other}");
             ExitCode::FAILURE

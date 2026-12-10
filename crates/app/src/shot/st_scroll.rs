@@ -1,6 +1,6 @@
 //! `arke.exe --shot-selftest-scroll [report-file]`: the scrolling capture on a real screen.
 //!
-//! A window made here shows a long page under a sticky header: numbered lines, each carrying its
+//! A window in a second process (another program's, as for a user) shows a long page under a sticky header: numbered lines, each carrying its
 //! number as a row of black and grey blocks that can be read back from pixels, and a blue band at
 //! the very end. It scrolls with the wheel, the scroll messages and the keys. The scrolling capture
 //! runs on it, and the stitched picture must be the page: the exact height, every line once and in
@@ -13,16 +13,19 @@
 //!
 //! Moves the real mouse and takes the focus: run it when nobody is using the machine.
 
-use std::process::ExitCode;
-use std::time::Instant;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
 
 use image::{Rgba, RgbaImage};
 
 use super::Region;
-use super::st_scroll_stub::scroll_capture;
+use super::scroll::driver::scroll_capture;
 
 pub(crate) const WIDTH: u32 = 700;
 pub(crate) const VIEW_H: u32 = 600;
+/// Where the window is scrolled when it opens: the capture must go to the top by itself.
+const OPENS_AT: u32 = 700;
 const HEADER_H: u32 = 60;
 const LINE_H: u32 = 40;
 const LINES: u32 = 150;
@@ -237,6 +240,8 @@ pub(crate) fn check(img: &RgbaImage) -> (bool, Vec<String>) {
     (ok, lines)
 }
 
+const PAGE_ARG: &str = "--shot-selftest-scroll-page";
+
 pub(crate) fn run(report: Option<String>) -> ExitCode {
     let started = Instant::now();
     let (ok, mut lines) = capture_and_check(report.as_deref());
@@ -259,26 +264,30 @@ fn capture_and_check(report: Option<&str>) -> (bool, Vec<String>) {
         lines.push(format!("FAIL: the test window {frame:?} does not fit in {:?}", monitor.work));
         return (false, lines);
     }
-    let Some(window) = win::PageWindow::create(frame, page()) else {
-        lines.push("FAIL: the test window could not be made".into());
-        return (false, lines);
+    let window = match PageProcess::start(frame) {
+        Ok(w) => w,
+        Err(err) => {
+            lines.push(format!("FAIL: the test window could not be made: {err}"));
+            return (false, lines);
+        }
     };
-    if !window.bring_to_front() {
+    if !raise(window.hwnd) {
         lines.push("FAIL: Windows would not give the test window the focus".into());
         return (false, lines);
     }
+    std::thread::sleep(Duration::from_millis(400));
     // Before blaming the capture: the screen must show the window as made.
     let mut ok = true;
     let shown = super::grab_region(frame);
-    let first = view_at(&page(), 0);
+    let first = view_at(&page(), OPENS_AT);
     let differ = shown.as_ref().map(|s| s.pixels().zip(first.pixels()).filter(|(a, b)| a != b).count());
     let good = differ == Some(0);
-    lines.push(format!("window: {differ:?} pixels on screen differ from the page's first view: {}", if good { "ok" } else { "FAIL" }));
+    lines.push(format!("window: {differ:?} pixels on screen differ from the page's view at {OPENS_AT}: {}", if good { "ok" } else { "FAIL" }));
     ok &= good;
 
     match scroll_capture(frame) {
         Ok(img) => {
-            lines.push(format!("captured {}x{}, the window is now scrolled by {}", img.width(), img.height(), window.scroll()));
+            lines.push(format!("captured {}x{}", img.width(), img.height()));
             if let Some(report) = report {
                 let png = format!("{report}.png");
                 match img.save(&png) {
@@ -299,6 +308,80 @@ fn capture_and_check(report: Option<&str>) -> (bool, Vec<String>) {
     (ok, lines)
 }
 
+/// Brings another process's window to the front.
+fn raise(hwnd: isize) -> bool {
+    #[cfg(windows)]
+    return crate::platform::windows::raise_window(hwnd);
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+        false
+    }
+}
+
+/// The test window's process; it ends when this is dropped (its input closes).
+struct PageProcess {
+    child: Child,
+    hwnd: isize,
+}
+
+impl PageProcess {
+    fn start(frame: Region) -> Result<Self, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let child = Command::new(exe)
+            .arg(PAGE_ARG)
+            .arg(format!("{},{}", frame.x, frame.y))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let mut this = Self { child, hwnd: 0 };
+        let out = this.child.stdout.take().ok_or("no output")?;
+        let mut line = String::new();
+        // The window's handle, or nothing when the process ends without one.
+        BufReader::new(out).read_line(&mut line).map_err(|e| e.to_string())?;
+        this.hwnd = line.trim().parse().map_err(|_| format!("it said {line:?}"))?;
+        Ok(this)
+    }
+}
+
+impl Drop for PageProcess {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(3) {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// `--shot-selftest-scroll-page x,y`: the test window alone, until the input closes (or two
+/// minutes, should the test hang).
+pub(crate) fn page_process(at: Option<String>) -> ExitCode {
+    let Some((x, y)) = at.as_deref().and_then(|a| a.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
+    else {
+        return ExitCode::FAILURE;
+    };
+    let Some(window) = win::PageWindow::create(Region::new(x, y, WIDTH as i32, VIEW_H as i32), page()) else {
+        return ExitCode::FAILURE;
+    };
+    println!("{}", window.hwnd);
+    let _ = std::io::stdout().flush();
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        let _ = tx.send(());
+    });
+    let _ = rx.recv_timeout(Duration::from_secs(120));
+    drop(window);
+    ExitCode::SUCCESS
+}
+
 #[cfg(windows)]
 mod win {
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -311,14 +394,11 @@ mod win {
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, InvalidateRect, PAINTSTRUCT,
         SetDIBitsToDevice, UpdateWindow,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_DOWN, VK_END,
-        VK_HOME, VK_MENU, VK_NEXT, VK_PRIOR, VK_UP,
-    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_END, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, MSG, PM_REMOVE,
-        PeekMessageW, RegisterClassW, SetForegroundWindow, TranslateMessage, WM_ERASEBKGND, WM_KEYDOWN, WM_MOUSEWHEEL,
-        WM_PAINT, WM_VSCROLL, WNDCLASSW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
+        TranslateMessage, WM_ERASEBKGND, WM_KEYDOWN, WM_MOUSEWHEEL, WM_PAINT, WM_VSCROLL, WNDCLASSW, WS_EX_TOPMOST,
+        WS_POPUP, WS_VISIBLE,
     };
     use windows::core::w;
 
@@ -424,7 +504,7 @@ mod win {
 
     /// The long page in a popup at a known place, with its own thread and message loop.
     pub(super) struct PageWindow {
-        hwnd: isize,
+        pub(super) hwnd: isize,
         stop: Arc<AtomicBool>,
         thread: Option<std::thread::JoinHandle<()>>,
     }
@@ -432,7 +512,7 @@ mod win {
     impl PageWindow {
         pub(super) fn create(frame: Region, page: RgbaImage) -> Option<Self> {
             *PAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(page);
-            SCROLL.store(0, Ordering::Relaxed);
+            SCROLL.store(super::OPENS_AT as i32, Ordering::Relaxed);
             let (tx, rx) = std::sync::mpsc::channel::<isize>();
             let stop = Arc::new(AtomicBool::new(false));
             let flag = Arc::clone(&stop);
@@ -480,35 +560,6 @@ mod win {
             Some(Self { hwnd, stop, thread: Some(thread) })
         }
 
-        pub(super) fn scroll(&self) -> i32 {
-            SCROLL.load(Ordering::Relaxed)
-        }
-
-        /// Makes it the foreground window (a tap on Alt first: Windows gives the focus to a
-        /// process that has just had input) and waits until it is.
-        pub(super) fn bring_to_front(&self) -> bool {
-            let key = |up: bool| INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT { wVk: VK_MENU, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() },
-                },
-            };
-            // SAFETY: a slice of fully initialised INPUT structs and their size.
-            unsafe { SendInput(&[key(false), key(true)], std::mem::size_of::<INPUT>() as i32) };
-            let hwnd = HWND(self.hwnd as *mut _);
-            for _ in 0..30 {
-                // SAFETY: plain Win32 calls.
-                unsafe {
-                    let _ = SetForegroundWindow(hwnd);
-                    if GetForegroundWindow() == hwnd {
-                        std::thread::sleep(Duration::from_millis(400));
-                        return GetForegroundWindow() == hwnd;
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            false
-        }
     }
 
     impl Drop for PageWindow {
@@ -525,19 +576,13 @@ mod win {
 mod win {
     use super::{Region, RgbaImage};
 
-    pub(super) struct PageWindow;
+    pub(super) struct PageWindow {
+        pub(super) hwnd: isize,
+    }
 
     impl PageWindow {
         pub(super) fn create(_: Region, _: RgbaImage) -> Option<Self> {
             None
-        }
-
-        pub(super) fn scroll(&self) -> i32 {
-            0
-        }
-
-        pub(super) fn bring_to_front(&self) -> bool {
-            false
         }
     }
 }

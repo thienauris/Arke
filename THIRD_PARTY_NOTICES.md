@@ -51,6 +51,8 @@ Shot's scrolling capture follows ShareX's `ScrollingCaptureManager`
 (`ShareX.ScreenCaptureLib`): `crates/app/src/shot/scroll/stitch.rs` rewrites its image
 combining (row comparison with the sides left out, fixed-bottom detection, overlap search) in
 Rust, with changes noted in the file header.
+`crates/app/src/shot/scroll/driver.rs` follows its way of driving the page (scroll to the top,
+scroll by wheel or keys, wait, stop when the frame no longer changes).
 
 ## nucleo (0.5) / nucleo-matcher
 
