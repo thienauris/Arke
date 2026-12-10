@@ -1,0 +1,218 @@
+//! Where the panel's window is and whether it shows: against a screen edge, on top, taking the
+//! focus only when asked. Ported from Tinycast EdgeDrop (owner's own project): `reposition` in
+//! `core.go`, the window styles of `native.go`.
+//!
+//! As in the palette (`launcher/winpos.rs`) every Win32 call that sends messages back to the
+//! window is deferred to the foreground executor, after GPUI lets go of the app.
+
+use gpui::{App, Window};
+
+use crate::clip::format::{self, Monitor};
+use crate::clip::model::{RectI, Settings};
+
+/// The panel's place: logical size for GPUI, physical rectangle for the system.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Place {
+    pub(super) width: f32,
+    pub(super) height: f32,
+    pub(super) rect: (i32, i32, i32, i32),
+}
+
+/// Against the chosen edge of the work area `work`, as tall and as far down as the settings say.
+pub(super) fn place_in(work: RectI, scale: f32, width: f32, s: &Settings) -> Place {
+    let pw = ((width * scale).round() as i32).min(work.width);
+    let blade = format::blade_layout(
+        f64::from(work.height),
+        s.panel_height,
+        s.vertical_offset,
+        s.hot_zone_height,
+        &s.trigger_alignment,
+    );
+    let ph = blade.panel_h.round() as i32;
+    let top = work.y + blade.panel_top.round() as i32;
+    let left = if s.is_right() {
+        work.x + work.width - pw
+    } else {
+        work.x
+    };
+    Place {
+        width: pw as f32 / scale,
+        height: ph as f32 / scale,
+        rect: (left, top, pw, ph),
+    }
+}
+
+/// The screens, in Settings' order (the primary one first).
+pub(crate) fn monitors() -> Vec<Monitor> {
+    let rect = |r: crate::shot::Region| RectI {
+        x: r.x,
+        y: r.y,
+        width: r.w,
+        height: r.h,
+    };
+    crate::shot::monitors()
+        .iter()
+        .zip(0i64..)
+        .map(|(m, n)| Monitor {
+            // Never an id EdgeDrop saved: those screens are found by their work area.
+            id: i64::MIN + n,
+            bounds: rect(m.bounds),
+            work_area: rect(m.work),
+            scale: f64::from(m.dpi.max(96)) / 96.,
+            is_primary: m.primary,
+            friendly: String::new(),
+        })
+        .collect()
+}
+
+/// The screen the settings ask for.
+pub(crate) fn chosen<'a>(monitors: &'a [Monitor], s: &Settings) -> Option<&'a Monitor> {
+    format::resolve_display(
+        monitors,
+        s.stick_display_id,
+        s.stick_display_work_area,
+        s.stick_display_scale_factor,
+        None,
+    )
+}
+
+pub(super) fn place(width: f32, s: &Settings) -> Place {
+    let monitors = monitors();
+    let fallback = RectI {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1040,
+    };
+    let (work, scale) =
+        chosen(&monitors, s).map_or((fallback, 1.), |m| (m.work_area, m.scale as f32));
+    place_in(work, scale, width, s)
+}
+
+pub(super) fn hwnd(window: &Window) -> Option<isize> {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+/// Puts the window up at `rect`; `focus` also gives it the keyboard.
+pub(super) fn show(cx: &App, hwnd: isize, rect: (i32, i32, i32, i32), focus: bool) {
+    cx.foreground_executor()
+        .spawn(async move { imp::show(hwnd, rect, focus) })
+        .detach();
+}
+
+pub(super) fn focus(cx: &App, hwnd: isize) {
+    cx.foreground_executor()
+        .spawn(async move { imp::focus(hwnd) })
+        .detach();
+}
+
+/// Hides the window; when it had the keyboard, `previous` gets it back.
+pub(super) fn hide(cx: &App, hwnd: isize, previous: isize) {
+    cx.foreground_executor()
+        .spawn(async move { imp::hide(hwnd, previous) })
+        .detach();
+}
+
+pub(super) fn foreground() -> isize {
+    imp::foreground()
+}
+
+#[cfg(windows)]
+mod imp {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+
+    fn handle(hwnd: isize) -> HWND {
+        HWND(hwnd as *mut _)
+    }
+
+    pub(super) fn show(hwnd: isize, rect: (i32, i32, i32, i32), take_focus: bool) {
+        let window = handle(hwnd);
+        // A click on the panel must not take the focus from the program being pasted into.
+        // SAFETY: reads a style of Arke's own window.
+        let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
+        let wanted = style | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
+        // SAFETY: sets a style of Arke's own window.
+        unsafe { SetWindowLongPtrW(window, GWL_EXSTYLE, wanted) };
+        // SAFETY: moves and shows Arke's own window.
+        let _ = unsafe {
+            SetWindowPos(
+                window,
+                Some(HWND_TOPMOST),
+                rect.0,
+                rect.1,
+                rect.2,
+                rect.3,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE,
+            )
+        };
+        if take_focus {
+            focus(hwnd);
+        }
+    }
+
+    pub(super) fn focus(hwnd: isize) {
+        // SAFETY: a plain call on Arke's own window.
+        let _ = unsafe { SetForegroundWindow(handle(hwnd)) };
+    }
+
+    pub(super) fn hide(hwnd: isize, previous: isize) {
+        let had_focus = foreground() == hwnd;
+        // SAFETY: a plain call on Arke's own window.
+        let _ = unsafe { ShowWindow(handle(hwnd), SW_HIDE) };
+        if had_focus && previous != 0 && previous != hwnd {
+            focus(previous);
+        }
+    }
+
+    pub(super) fn foreground() -> isize {
+        // SAFETY: no arguments.
+        unsafe { GetForegroundWindow() }.0 as isize
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    pub(super) fn show(_: isize, _: (i32, i32, i32, i32), _: bool) {}
+    pub(super) fn focus(_: isize) {}
+    pub(super) fn hide(_: isize, _: isize) {}
+    pub(super) fn foreground() -> isize {
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sits_on_the_chosen_edge_at_150_percent() {
+        let mut s = Settings::default();
+        let work = RectI {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1500,
+        };
+        assert_eq!(place_in(work, 1.5, 384., &s).rect, (0, 375, 576, 750));
+        s.stick_position = "right".to_owned();
+        s.vertical_offset = 1.;
+        assert_eq!(place_in(work, 1.5, 384., &s).rect, (1984, 750, 576, 750));
+    }
+}

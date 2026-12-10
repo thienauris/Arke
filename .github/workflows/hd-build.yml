@@ -58,6 +58,24 @@ jobs:
         run: 'cargo test --release -p arke-app --lib shot:: -- --test-threads=1'
       - name: test clip
         run: 'cargo test --release -p arke-app --lib clip:: -- --test-threads=1'
+      # The Clip panel drawn on a made-up history; the pictures are the `clip-shots` artifact.
+      - name: clip selftest
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'clip-shots'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'clip-appdata'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'clip-localappdata'
+          New-Item -ItemType Directory -Force $env:APPDATA, $env:LOCALAPPDATA, $out | Out-Null
+          $p = Start-Process target/release/arke.exe -ArgumentList '--clip-selftest', $out -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Output '::error::clip selftest hung'; exit 1 }
+          Get-Content (Join-Path $out 'report.txt') -Encoding utf8 | ForEach-Object { Write-Output $_; Write-Output "::notice::$_" }
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: clip-shots
+          path: ${{ runner.temp }}/clip-shots
+          retention-days: 14
       - name: test arke-convert
         run: cargo test --release -p arke-convert -- --test-threads=1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

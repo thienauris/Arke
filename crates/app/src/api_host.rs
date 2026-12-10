@@ -170,6 +170,27 @@ fn start_background_arke() -> bool {
         .is_ok()
 }
 
+/// Clip's settings (the panel's gear, the tray): Settings on the Clip page, as
+/// [`open_shot_settings`] does for Shot.
+pub(crate) fn open_clip_settings(cx: &mut App, services: &Services) {
+    let host = last_window(cx).or_else(|| {
+        open_fresh(cx, services, Instant::now())
+            .then(|| last_window(cx))
+            .flatten()
+    });
+    if let Some(host) = host {
+        let shown = host.update(cx, |workspace, window, cx| {
+            bring_to_front(window, None);
+            workspace.open_settings_clip(window, cx);
+        });
+        if shown.is_ok() {
+            cx.activate(true);
+        }
+    } else {
+        log::warn!("clip: no window to show the Clip settings in");
+    }
+}
+
 /// Shot's "Configuration" (tray, palette, `shot config`): Settings on the Shot page, in the last
 /// used window (one is opened when only the notification area icon is there).
 pub(crate) fn open_shot_settings(cx: &mut App, services: &Services) {

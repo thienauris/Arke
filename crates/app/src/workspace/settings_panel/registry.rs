@@ -15,7 +15,7 @@ use rust_i18n::t;
 use super::rows::{group_with, needs};
 use super::{
     Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general, reset,
-    launcher_page, search, search_page, shortcuts, shot_page, sorting, startup, tabs_sidebar,
+    clip_page, launcher_page, search, search_page, shortcuts, shot_page, sorting, startup, tabs_sidebar,
 };
 use crate::assets::Icon;
 use crate::settings::Settings;
@@ -39,6 +39,7 @@ pub(super) enum PageId {
     Integration,
     Launcher,
     Shot,
+    Clip,
     About,
 }
 
@@ -58,7 +59,7 @@ pub(super) struct PageDef {
 
 /// The categories, in the order the list shows them; a line goes before the last one, which is
 /// about Arke rather than a setting.
-pub(super) const PAGES: [PageDef; 13] = [
+pub(super) const PAGES: [PageDef; 14] = [
     PageDef {
         id: PageId::General,
         title: "settings.page_general",
@@ -120,6 +121,11 @@ pub(super) const PAGES: [PageDef; 13] = [
         icon: Icon::Image,
     },
     PageDef {
+        id: PageId::Clip,
+        title: "clip.page",
+        icon: Icon::Paste,
+    },
+    PageDef {
         id: PageId::About,
         title: "settings.about",
         icon: Icon::Info,
@@ -168,6 +174,9 @@ pub(super) enum GroupId {
     ShotFilename,
     ShotScroll,
     ShotKeys,
+    ClipHistory,
+    ClipPanel,
+    ClipEdge,
     AboutHead,
     AboutRows,
     AboutAdvanced,
@@ -380,6 +389,21 @@ pub(super) static GROUPS: &[GroupDef] = &[
         GroupId::LauncherImport,
         PageId::Launcher,
         Some("launcher.group_import"),
+    ),
+    GroupDef::boxed(
+        GroupId::ClipHistory,
+        PageId::Clip,
+        Some("clip.group_history"),
+    ),
+    GroupDef::boxed(
+        GroupId::ClipPanel,
+        PageId::Clip,
+        Some("clip.group_panel"),
+    ),
+    GroupDef::boxed(
+        GroupId::ClipEdge,
+        PageId::Clip,
+        Some("clip.group_edge"),
     ),
     GroupDef::boxed(
         GroupId::ShotGeneral,
@@ -1629,6 +1653,113 @@ pub(super) static ROWS: &[Row] = &[
         launcher_page::import,
     )
     .words(&["tinycast"]),
+    // Clip.
+    Row::new(
+        (P::Clip, G::ClipHistory, 20),
+        "clip-paused",
+        "clip.paused",
+        clip_page::paused,
+    )
+    .words(&["incognito", "private"]),
+    Row::new(
+        (P::Clip, G::ClipHistory, 30),
+        "clip-limit",
+        "clip.limit",
+        clip_page::history_limit,
+    )
+    .words(&["capacity"]),
+    Row::new(
+        (P::Clip, G::ClipHistory, 40),
+        "clip-auto-delete",
+        "clip.auto_delete",
+        clip_page::auto_delete,
+    )
+    .words(&["expire"]),
+    Row::new(
+        (P::Clip, G::ClipHistory, 50),
+        "clip-clear-restart",
+        "clip.clear_restart",
+        clip_page::clear_on_restart,
+    ),
+    Row::new(
+        (P::Clip, G::ClipHistory, 60),
+        "clip-sounds",
+        "clip.sounds",
+        clip_page::sounds,
+    )
+    .words(&["sound"]),
+    Row::new(
+        (P::Clip, G::ClipPanel, 10),
+        "clip-side",
+        "clip.side",
+        clip_page::side,
+    )
+    .words(&["left", "right", "edge"]),
+    Row::new(
+        (P::Clip, G::ClipPanel, 20),
+        "clip-monitor",
+        "clip.monitor",
+        clip_page::monitor,
+    )
+    .words(&["display", "screen"]),
+    Row::new(
+        (P::Clip, G::ClipPanel, 30),
+        "clip-height",
+        "clip.height",
+        clip_page::height,
+    ),
+    Row::new(
+        (P::Clip, G::ClipPanel, 40),
+        "clip-position",
+        "clip.position",
+        clip_page::position,
+    )
+    .words(&["vertical"]),
+    Row::new(
+        (P::Clip, G::ClipEdge, 10),
+        "clip-hover",
+        "clip.hover",
+        clip_page::hover_open,
+    )
+    .words(&["hover", "edge"]),
+    Row::new(
+        (P::Clip, G::ClipEdge, 20),
+        "clip-trigger-height",
+        "clip.trigger_height",
+        clip_page::trigger_height,
+    ),
+    Row::new(
+        (P::Clip, G::ClipEdge, 30),
+        "clip-trigger-width",
+        "clip.trigger_width",
+        clip_page::trigger_width,
+    ),
+    Row::new(
+        (P::Clip, G::ClipEdge, 40),
+        "clip-trigger-align",
+        "clip.trigger_align",
+        clip_page::trigger_align,
+    ),
+    Row::new(
+        (P::Clip, G::ClipEdge, 50),
+        "clip-hint",
+        "clip.hint",
+        clip_page::edge_hint,
+    ),
+    Row::new(
+        (P::Clip, G::ClipEdge, 60),
+        "clip-fullscreen",
+        "clip.fullscreen",
+        clip_page::fullscreen,
+    )
+    .words(&["game"]),
+    Row::new(
+        (P::Clip, G::ClipEdge, 70),
+        "clip-indicator",
+        "clip.indicator",
+        clip_page::indicator,
+    )
+    .words(&["flare"]),
     // Shot.
     Row::new(
         (P::Shot, G::ShotGeneral, 10),

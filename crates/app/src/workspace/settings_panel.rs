@@ -47,6 +47,7 @@ mod backup;
 mod context_menu;
 mod files;
 mod general;
+mod clip_page;
 mod launcher_page;
 mod shot_page;
 mod registry;
@@ -429,6 +430,14 @@ impl Workspace {
         self.open_settings(&OpenSettings, window, cx);
         if let Some(page) = &self.pages.settings {
             page.panel.update(cx, |panel, cx| panel.show_page(registry::PageId::Shot, cx));
+        }
+    }
+
+    /// Opens Settings on the Clip page (the panel's gear and the tray).
+    pub(crate) fn open_settings_clip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some(page) = &self.pages.settings {
+            page.panel.update(cx, |panel, cx| panel.show_page(registry::PageId::Clip, cx));
         }
     }
 

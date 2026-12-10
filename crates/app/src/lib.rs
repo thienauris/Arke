@@ -204,6 +204,11 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(launcher::SELFTEST_ARG) {
         return launcher::run_selftest(args.get(2).cloned());
     }
+    // `arke.exe --clip-selftest [folder]`: draws the Clip panel into pictures
+    // (`clip/panel/selftest.rs`).
+    if args.get(1).map(String::as_str) == Some(clip::panel::SELFTEST_ARG) {
+        return clip::panel::run_selftest(args.get(2).cloned());
+    }
     // `arke.exe --shot-selftest [report]` runs every Shot part's self-check in child processes;
     // `--shot-selftest-<part>` runs one (`shot/selftest.rs`).
     if args.get(1).is_some_and(|a| shot::selftest::is_arg(a)) {
