@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use gpui::{AnyElement, App, Context};
+use gpui::{AnyElement, App, Context, IntoElement as _};
 use rust_i18n::t;
 
 use super::rows::{card, choice_with};
