@@ -544,6 +544,7 @@ mod win {
 
 #[cfg(test)]
 mod tests {
+    use super::super::scroll::stitch::{Progress, Stitcher};
     use super::*;
 
     /// The page without the rows `from..to`.
@@ -618,6 +619,29 @@ mod tests {
             }
         }
         failed(&dim);
+    }
+
+    /// The real stitcher on this page's views, as the driver would feed it: the same checks as
+    /// on the screen, without a screen.
+    #[test]
+    fn the_stitcher_makes_the_page_from_its_views() {
+        let p = page();
+        let end = PAGE_H - VIEW_H;
+        for step in [100u32, 300, 400] {
+            let mut s = Stitcher::new();
+            let mut at = 0;
+            loop {
+                let progress = s.push(view_at(&p, at));
+                assert!(matches!(progress, Progress::Added { .. }), "step {step}, at {at}: {progress:?}");
+                if at == end {
+                    break;
+                }
+                at = (at + step).min(end);
+            }
+            assert_eq!(s.push(view_at(&p, end)), Progress::Unchanged);
+            let (ok, lines) = check(&s.finish());
+            assert!(ok, "step {step}: {lines:?}");
+        }
     }
 
     #[test]

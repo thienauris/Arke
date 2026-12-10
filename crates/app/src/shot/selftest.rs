@@ -20,6 +20,7 @@ const PARTS: &[&str] = &[
     "buttons",
     "bar",
     "dpi",
+    "stitch",
 ];
 
 pub(crate) fn is_arg(a: &str) -> bool {
@@ -45,6 +46,7 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
         "buttons" => super::st_buttons::run(args_from(report)),
         "bar" => super::st_bar::run(report),
         "dpi" => super::st_dpi::run(report),
+        "stitch" => super::scroll::stitch_selftest::run(report),
         // Not in PARTS yet: the capture it tests is still a stub.
         "scroll" => super::st_scroll::run(report),
         other => {
