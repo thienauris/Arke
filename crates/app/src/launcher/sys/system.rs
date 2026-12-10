@@ -39,8 +39,8 @@ impl SysAction {
     /// Stable id.
     pub(crate) const fn id(self) -> &'static str {
         match self {
-            Self::Lock => "lock khoa may",
-            Self::Sleep => "sleep ngu",
+            Self::Lock => "lock",
+            Self::Sleep => "sleep",
             Self::Restart => "restart",
             Self::Shutdown => "shutdown",
             Self::SignOut => "signout",
