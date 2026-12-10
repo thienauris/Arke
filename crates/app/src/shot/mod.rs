@@ -209,6 +209,11 @@ pub(crate) fn foreground_target() -> Option<Target> {
     grab::foreground_target().map(Target)
 }
 
+/// A window's class and process, for the log.
+pub(crate) fn describe_target(target: Target) -> String {
+    grab::describe(target.0)
+}
+
 /// A window picked by [`foreground_target`] (its handle).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Target(pub(crate) isize);
@@ -244,27 +249,8 @@ pub(crate) fn capture_monitor() -> Option<Capture> {
 
 /// Ctrl+Print: the selection overlay on the monitor under the cursor.
 pub(crate) fn start_region(cx: &mut gpui::App) {
-    overlay::start(cx);
+    overlay::start(None, cx);
 }
-
-/// Print: captures the window in front on a background thread and hands it to the editor.
-pub(crate) fn start_active_window(cx: &mut gpui::App) {
-    // Picked here, on the key, not after the background thread has started.
-    let target = foreground_target();
-    cx.background_executor()
-        .spawn(async move {
-            match target.and_then(capture_window_of) {
-                Some(capture) => {
-                    if let Some(path) = open_editor(capture) {
-                        log::info!("shot: saved to {}", path.display());
-                    }
-                }
-                None => log::info!("shot: no window to capture"),
-            }
-        })
-        .detach();
-}
-
 
 /// What a capture starts from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

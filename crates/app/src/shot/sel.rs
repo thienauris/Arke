@@ -138,10 +138,13 @@ pub(crate) fn badge_origin(mode: i32, s: Rect, w: f32, h: f32) -> Option<(f32, f
 
 /// The selection in physical pixels (rounded outwards so no edge pixel is lost).
 pub(crate) fn to_physical(sel: Rect, scale: f32) -> super::Region {
-    let x0 = (sel.x * scale).floor() as i32;
-    let y0 = (sel.y * scale).floor() as i32;
-    let x1 = ((sel.x + sel.w) * scale).ceil() as i32;
-    let y1 = ((sel.y + sel.h) * scale).ceil() as i32;
+    // A hundredth of a pixel of slack: a whole pixel divided by the scale and multiplied back
+    // may land a hair beside it, and must not grow the selection.
+    const SLACK: f32 = 0.01;
+    let x0 = (sel.x * scale + SLACK).floor() as i32;
+    let y0 = (sel.y * scale + SLACK).floor() as i32;
+    let x1 = ((sel.x + sel.w) * scale - SLACK).ceil() as i32;
+    let y1 = ((sel.y + sel.h) * scale - SLACK).ceil() as i32;
     super::Region::new(x0, y0, x1 - x0, y1 - y0)
 }
 

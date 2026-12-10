@@ -80,12 +80,14 @@ pub(crate) fn init(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         while win_rx.recv_async().await.is_ok() {
+            log::info!("shot: window key pressed");
             cx.update(super::capture_window);
         }
     })
     .detach();
     cx.spawn(async move |cx| {
         while reg_rx.recv_async().await.is_ok() {
+            log::info!("shot: region key pressed");
             cx.update(super::capture_region);
         }
     })

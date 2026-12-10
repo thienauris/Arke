@@ -209,6 +209,37 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             }
             let closed = handle.update(cx, |view, _, _| view.is_done()).unwrap_or(true);
             ok &= closed;
+            // The window key: the overlay opens with the window already selected, and the bar up.
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let (w, h) = (monitor.bounds.w.max(1) as u32, monitor.bounds.h.max(1) as u32);
+            let mon = monitor.clone();
+            let picture = cx.background_executor().spawn(async move { fake_shot(w, h, mon) }).await;
+            let window = Region::new(monitor.bounds.x + 309, monitor.bounds.y + 200, 901, 601);
+            let local = window.translate(-monitor.bounds.x, -monitor.bounds.y);
+            match cx.update(|cx| overlay::open(picture, Mode::Foreground, cx)) {
+                Some(second) => {
+                    let _ = second.update(cx, |v, _, cx| v.preselect(window, cx));
+                    let t = Instant::now();
+                    let mut shown = false;
+                    while t.elapsed() < Duration::from_secs(8) && !shown {
+                        cx.background_executor().timer(Duration::from_millis(100)).await;
+                        shown = second.update(cx, |v, _, _| v.has_selection() && !v.bar_layout().is_empty()).unwrap_or(false);
+                    }
+                    let got = second.update(cx, |v, _, _| v.selection()).unwrap_or_default();
+                    let good = shown && got == local;
+                    lines.push(format!(
+                        "window key: overlay opened with {}x{}+{}+{} selected (window {}x{}+{}+{}), bar up {shown}: {}",
+                        got.w, got.h, got.x, got.y, local.w, local.h, local.x, local.y,
+                        if good { "ok" } else { "FAIL" }
+                    ));
+                    ok &= good;
+                    let _ = second.update(cx, |v, window, cx| v.close(window, cx));
+                }
+                None => {
+                    lines.push("FAIL: window key: the overlay could not be made".into());
+                    ok = false;
+                }
+            }
             cx.background_executor().timer(Duration::from_millis(800)).await;
             crate::crashlog::flush(Duration::from_millis(500));
             let log = crate::paths::log_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();

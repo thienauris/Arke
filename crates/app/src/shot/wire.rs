@@ -48,21 +48,21 @@ fn start_jobs(cx: &mut App) -> bool {
     true
 }
 
-/// Registers the handlers, the editor window and the exporter its buttons call (once, at start,
-/// UI thread).
+/// Registers the handlers and what happens to an accepted picture (once, at start, UI thread).
+/// The drawing is done in the overlay itself, so Enter there finishes: copy, or what the request
+/// asked. (A second, bare editor window over the same spot looked like nothing had happened.)
 pub(crate) fn install(cx: &mut App) {
     if !start_jobs(cx) {
         return;
     }
-    super::annot::window::set_exporter(|kind, image, capture| {
+    super::set_editor(|capture| {
         send(Job {
-            kind: Some(kind),
-            image: Arc::new(image),
+            kind: Some(Tool::Accept),
+            image: Arc::clone(&capture.image),
             at: (capture.region.x, capture.region.y),
             request: pending(),
         });
     });
-    super::annot::window::install(cx);
 }
 
 /// For the self-test: no editor window; a capture goes straight to what the request says.
@@ -94,8 +94,10 @@ pub(super) fn set_pending(request: &Request) {
 /// Starts what `request` asks. UI thread; the grabbing is done in the background.
 fn on_request(request: Request, cx: &mut App) {
     set_pending(&request);
-    // Print: the window in front is the one the key was pressed over, whatever the delay.
-    let target = matches!(request.mode, Mode::ActiveWindow).then(super::foreground_target).flatten();
+    // The window key: the window in front is the one it was pressed over, whatever the delay.
+    let target = matches!(request.mode, Mode::ActiveWindow).then(pick_window).flatten();
+    // Asked to do something with the picture at once (command line): no overlay.
+    let direct = request.clipboard || request.save || request.pin || request.raw;
     let delay = std::time::Duration::from_millis(request.delay_ms);
     cx.spawn(async move |cx| {
         if !delay.is_zero() {
@@ -106,17 +108,18 @@ fn on_request(request: Request, cx: &mut App) {
             Mode::Region => {
                 let _ = cx.update(super::start_region);
             }
+            // The overlay, with the window selected (none to pick: nothing selected, so the key
+            // still does something visible).
+            Mode::ActiveWindow if !direct => {
+                let region = target.and_then(super::window_region);
+                let _ = cx.update(|cx| super::overlay::start(region, cx));
+            }
             Mode::ActiveWindow | Mode::Screen(_) | Mode::Full => {
                 let capture = cx
                     .background_executor()
                     .spawn(async move { capture_for(mode, target) })
                     .await;
                 match capture {
-                    Some(capture) if matches!(mode, Mode::ActiveWindow) => {
-                        if let Some(path) = super::open_editor(capture) {
-                            log::info!("shot: saved to {}", path.display());
-                        }
-                    }
                     Some(capture) => send(Job {
                         kind: None,
                         image: Arc::clone(&capture.image),
@@ -129,6 +132,16 @@ fn on_request(request: Request, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The window the window key means, written to the log.
+fn pick_window() -> Option<super::Target> {
+    let target = super::foreground_target();
+    match target.and_then(|t| super::window_region(t).map(|r| (t, r))) {
+        Some((t, r)) => log::info!("shot: window in front: {} {}x{}+{}+{}", super::describe_target(t), r.w, r.h, r.x, r.y),
+        None => log::warn!("shot: no window to capture in front (desktop, taskbar, Arke only?)"),
+    }
+    target
 }
 
 fn capture_for(mode: Mode, target: Option<super::Target>) -> Option<Capture> {

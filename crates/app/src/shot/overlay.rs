@@ -122,19 +122,33 @@ pub(crate) fn grab_all() -> Vec<Shot> {
 /// Windows of one capture: closing one closes them all.
 pub(crate) type Group = Arc<std::sync::Mutex<Vec<gpui::AnyWindowHandle>>>;
 
-/// Ctrl+Print: grabs every monitor in the background, then covers each with an overlay.
-pub(crate) fn start(cx: &mut App) {
+/// Grabs every monitor in the background, then covers each with an overlay. With `window` (a
+/// rectangle on the desktop, the window key) the monitor holding most of it takes the focus and
+/// starts with it selected.
+pub(crate) fn start(window: Option<Region>, cx: &mut App) {
     cx.spawn(async move |cx| {
-        let shots = cx.background_executor().spawn(async { grab_all() }).await;
+        let mut shots = cx.background_executor().spawn(async { grab_all() }).await;
         if shots.is_empty() {
             log::warn!("shot: the screen could not be grabbed");
             return;
+        }
+        if let Some(w) = window {
+            shots.sort_by_key(|s| {
+                let i = s.monitor.bounds.intersect(&w);
+                std::cmp::Reverse(i64::from(i.w) * i64::from(i.h))
+            });
+            if let Some(first) = shots.first_mut() {
+                first.source = Source::ActiveWindow;
+            }
         }
         cx.update(|cx| {
             let group = Group::default();
             for (i, shot) in shots.into_iter().enumerate() {
                 let mode = if i == 0 { Mode::Foreground } else { Mode::Secondary };
                 if let Some(handle) = open_in(shot, mode, Some(group.clone()), cx) {
+                    if let (0, Some(w)) = (i, window) {
+                        let _ = handle.update(cx, |view, _, cx| view.preselect(w, cx));
+                    }
                     if let Ok(mut g) = group.lock() {
                         g.push(handle.into());
                     }
@@ -205,6 +219,8 @@ pub(crate) struct Overlay {
     renders: usize,
     /// Logged once, at the first frame at the final size.
     logged: bool,
+    /// A selection to make once the window has its final size (monitor's physical pixels).
+    preselect: Option<Region>,
     /// The native window, for the self-test and the log.
     native: Option<place::Target>,
     done: bool,
@@ -259,6 +275,7 @@ impl Overlay {
             view: (0.0, 0.0),
             renders: 0,
             logged: false,
+            preselect: None,
             native: None,
             done: false,
             annot: None,
@@ -281,6 +298,32 @@ impl Overlay {
             window.focus(&self.focus, cx);
         }
         cx.notify();
+    }
+
+    /// Starts with `window` (a rectangle on the desktop, physical pixels) selected, as far as it
+    /// is on this monitor.
+    pub(crate) fn preselect(&mut self, window: Region, cx: &mut Context<Self>) {
+        let m = self.shot.monitor.bounds;
+        let on = window.intersect(&m).translate(-m.x, -m.y);
+        if !on.is_empty() {
+            self.preselect = Some(on);
+            cx.notify();
+        }
+    }
+
+    /// Makes the waiting selection, once the viewport is the monitor's size: before that the
+    /// logical size, and so the scale, is not the final one.
+    fn apply_preselect(&mut self, scale_factor: f32) {
+        let Some(r) = self.preselect else { return };
+        let m = self.shot.monitor.bounds;
+        if (self.view.0 * scale_factor - m.w as f32).abs() >= 2.0 || (self.view.1 * scale_factor - m.h as f32).abs() >= 2.0 {
+            return;
+        }
+        self.preselect = None;
+        let k = self.k();
+        self.sel = Rect::new(r.x as f32 / k, r.y as f32 / k, r.w as f32 / k, r.h as f32 / k);
+        self.has_sel = true;
+        self.touch_badge();
     }
 
     fn touch_badge(&mut self) {
@@ -585,6 +628,7 @@ impl Overlay {
         let monitors = self.shot.monitors.clone();
         let origin = self.shot.monitor.bounds;
         let source = self.shot.source;
+        log::info!("shot: {what:?} {}x{} at +{}+{} ({source:?})", local.w, local.h, local.x, local.y);
         self.close(window, cx);
         cx.spawn(async move |_, cx| {
             let image = cx
@@ -763,6 +807,7 @@ impl Render for Overlay {
                 );
             }
         }
+        self.apply_preselect(window.scale_factor());
         self.ensure_editor(window, cx);
         let (w, h) = self.view;
         let look = self.look;

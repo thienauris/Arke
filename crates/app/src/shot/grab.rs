@@ -4,7 +4,7 @@
 use super::{MonitorInfo, Region};
 
 #[cfg(windows)]
-pub(super) use imp::{ALLOW_OWN, foreground_target, grab, monitor_at_cursor, monitors, window_region};
+pub(super) use imp::{ALLOW_OWN, describe, foreground_target, grab, monitor_at_cursor, monitors, window_region};
 
 #[cfg(not(windows))]
 pub(super) fn monitors() -> Vec<MonitorInfo> {
@@ -16,6 +16,10 @@ pub(super) fn monitor_at_cursor() -> Option<MonitorInfo> {
 }
 #[cfg(not(windows))]
 pub(super) static ALLOW_OWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(not(windows))]
+pub(super) fn describe(_: isize) -> String {
+    String::new()
+}
 #[cfg(not(windows))]
 pub(super) fn foreground_target() -> Option<isize> {
     None
@@ -165,6 +169,19 @@ mod imp {
             }
             None
         }
+    }
+
+    /// The window's class and process id (not its title, which may be private), for the log.
+    pub(in crate::shot) fn describe(target: isize) -> String {
+        let hwnd = HWND(target as *mut c_void);
+        let mut cls = [0u16; 64];
+        let mut pid = 0u32;
+        // SAFETY: plain Win32 queries, buffers on the stack.
+        let n = unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            GetClassNameW(hwnd, &mut cls).max(0) as usize
+        };
+        format!("class {} (pid {pid})", String::from_utf16_lossy(&cls[..n.min(64)]))
     }
 
     /// `activeWindowRect`: the visible frame of `target`, in physical pixels on the desktop.
