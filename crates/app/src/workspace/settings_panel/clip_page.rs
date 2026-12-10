@@ -5,15 +5,21 @@
 
 use std::borrow::Cow;
 
-use gpui::{AnyElement, App, Context, IntoElement as _};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Entity, Focusable as _, SharedString, Subscription,
+    Window, div, prelude::*,
+};
 use rust_i18n::t;
 
-use super::rows::{card, choice_with};
+use super::rows::{card, choice_with, command_field, row, row_desc};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
 use crate::clip::model::Settings;
+use crate::clip::native;
 use crate::clip::panel::prefs;
-use crate::components::Switch;
+use crate::components::{Button, Switch};
+use crate::text_input::{InputEvent, TextInput};
+use crate::theme;
 
 fn text(key: &'static str) -> Cow<'static, str> {
     t!(key)
@@ -65,6 +71,84 @@ fn sizes<T: Copy>(values: [T; 3]) -> [(T, Cow<'static, str>); 3] {
         (values[1], text("clip.medium")),
         (values[2], text("clip.large")),
     ]
+}
+
+/// What the key box shows for the stored spelling.
+fn key_text(cx: &App) -> String {
+    prefs::get(cx).hotkey
+}
+
+/// The key box, made with the panel. The key is taken on Enter, so a half-typed one is never
+/// registered; an empty box turns the key off, and what isn't a key leaves the old one.
+pub(super) fn new_input(
+    subscriptions: &mut Vec<Subscription>,
+    window: &mut Window,
+    cx: &mut Context<SettingsPanel>,
+) -> Entity<TextInput> {
+    let current = key_text(cx);
+    let input = cx.new(|cx| {
+        let mut input = TextInput::new("alt-c", cx).key_stop();
+        input.set_text(current, cx);
+        input
+    });
+    subscriptions.push(cx.subscribe_in(
+        &input,
+        window,
+        |this, input, event, window, cx| {
+            if matches!(event, InputEvent::Confirm) {
+                let text = input.read(cx).committed_text().trim().to_owned();
+                let key = if text.is_empty() {
+                    Some(String::new())
+                } else {
+                    crate::commands::canonical(&crate::launcher::settings::to_arke_key(&text))
+                };
+                if let Some(key) = key {
+                    prefs::update(cx, |s| s.hotkey = key);
+                }
+            }
+            if matches!(event, InputEvent::Confirm | InputEvent::Cancel) {
+                window.focus(&this.focus, cx);
+                let stored = key_text(cx);
+                input.update(cx, |input, cx| input.set_text(stored, cx));
+            }
+        },
+    ));
+    input
+}
+
+impl SettingsPanel {
+    /// The box follows the setting changed elsewhere, while it doesn't have the keyboard.
+    pub(super) fn sync_clip_input(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.clip_hotkey.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let stored = key_text(cx);
+        self.clip_hotkey.update(cx, |input, cx| {
+            if input.text() != stored {
+                input.set_text(stored, cx);
+            }
+        });
+    }
+}
+
+pub(super) fn hotkey(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let input = &p.panel.clip_hotkey;
+    let focused = input.focus_handle(cx).is_focused(p.window);
+    // Why the key does not work (another program holds it), in place of the description.
+    let desc = match native::hotkey_problem(cx) {
+        Some(problem) => div()
+            .text_size(theme::fs_12())
+            .text_color(theme::danger())
+            .child(problem)
+            .into_any_element(),
+        None => row_desc(text("clip.hotkey_desc")),
+    };
+    row(
+        Icon::Bolt,
+        SharedString::from(text("clip.hotkey").into_owned()),
+        Some(desc),
+        command_field((input, focused)),
+    )
 }
 
 pub(super) fn paused(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
@@ -277,5 +361,25 @@ pub(super) fn indicator(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEle
         ("clip-indicator", "clip.indicator", "clip.indicator_desc"),
         |s| s.show_copy_indicator,
         |s, on| s.show_copy_indicator = on,
+    )
+}
+
+/// The copy indicator's look: the picker opens beside the screen edge, as in EdgeDrop.
+pub(super) fn indicator_style(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let s = prefs::get(cx);
+    let name = native::STYLES
+        .iter()
+        .find(|(style, _)| *style == s.copy_indicator_style)
+        .map_or(native::STYLES[0].1, |(_, name)| *name);
+    let button = Button::new("clip-style", t!("clip.style_change", name = name).to_string())
+        .in_row()
+        .key_stop()
+        .disabled(!s.show_copy_indicator)
+        .on_click(|_: &ClickEvent, _: &mut Window, cx: &mut App| native::open_style_picker(cx));
+    card(
+        Icon::Theme,
+        text("clip.style"),
+        Some(text("clip.style_desc")),
+        button.into_any_element(),
     )
 }
