@@ -167,7 +167,7 @@ mod tests {
         assert!(r[0].score >= 950);
         assert_eq!(r[0].run, Action::Paste("Best regards,\r\n<Your name>".into()));
         assert_eq!(r[0].run_alt, Some(Action::Copy("Best regards,\r\n<Your name>".into())));
-        let r = p.search("ngay");
+        let r = p.search("today");
         assert_eq!(r[0].run, Action::Paste("05/09/2026".into()));
         assert!(p.search("").is_empty());
         assert!(p.search("zzqqxx").is_empty());
