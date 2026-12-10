@@ -35,10 +35,11 @@ pub(crate) fn open(image: Arc<RgbaImage>, monitor: MonitorInfo, cx: &mut App) {
     .detach();
 }
 
-/// The window's size, logical: the picture's width with some room, most of the screen's height.
+/// The window's size, logical: the picture's width with some room (and never narrower than the
+/// bar of tools), most of the screen's height. The picture's size is in the title.
 pub(crate) fn window_size(image_width: u32, work: (i32, i32), scale: f32) -> (f32, f32) {
     let (ww, wh) = (work.0 as f32 / scale, work.1 as f32 / scale);
-    let w = (image_width as f32 / scale + 60.0).max(820.0).min(ww * 0.9);
+    let w = (image_width as f32 / scale + 60.0).max(920.0).min(ww * 0.9);
     let h = (wh * 0.85).max(400.0).min(wh);
     (w, h)
 }
@@ -162,7 +163,8 @@ mod tests {
 
     #[test]
     fn window_fits_the_screen() {
-        assert_eq!(window_size(1200, (2880, 1740), 1.5).0, 860.0);
+        assert_eq!(window_size(1200, (2880, 1740), 1.5).0, 920.0);
+        assert_eq!(window_size(1500, (2880, 1740), 1.5).0, 1060.0);
         assert_eq!(window_size(4000, (2880, 1740), 1.5).0, 1728.0);
         let h = window_size(1200, (2880, 1740), 1.5).1;
         assert!((h - 986.0).abs() < 0.1, "{h}");

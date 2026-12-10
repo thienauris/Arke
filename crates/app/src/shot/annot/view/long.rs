@@ -208,6 +208,8 @@ impl AnnotView {
             .id(id)
             .h(px(30.0))
             .min_w(px(30.0))
+            // Never squeezed below its label: the labels would run into each other.
+            .flex_none()
             .px(px(6.0))
             .rounded_md()
             .flex()
@@ -290,7 +292,7 @@ impl AnnotView {
                 })
                 .child("−"),
             )
-            .child(div().w(px(48.0)).flex().justify_center().text_sm().child(format!("{:.0}%", zoom * 100.0)))
+            .child(div().w(px(48.0)).flex_none().flex().justify_center().text_sm().child(format!("{:.0}%", zoom * 100.0)))
             .child(
                 self.bar_button("long-zoom-in".into(), false, cx, |this, _| {
                     if let Some(l) = &mut this.long {
@@ -306,8 +308,7 @@ impl AnnotView {
                     }
                 })
                 .child("Vừa ngang"),
-            )
-            .child(div().pl(px(8.0)).text_sm().child(format!("{} × {}", self.shot.width(), self.shot.height())));
+            );
         let mut out = div().absolute().top_0().left_0().size_full().child(bar);
         if let Some((top, len)) = thumb {
             out = out.child(
