@@ -39,6 +39,8 @@ const WIDTH: f32 = 384.;
 const SLIDE: Duration = Duration::from_millis(220);
 /// The pointer may leave a hover-opened panel this long before it closes.
 const LEAVE_GRACE: Duration = Duration::from_millis(250);
+/// How often a panel opened by the edge looks for the pointer.
+const POINTER_EVERY: Duration = Duration::from_millis(50);
 /// After opening, losing the activation does not close the panel for this long.
 const BLUR_GRACE: Duration = Duration::from_millis(400);
 const TOAST: Duration = Duration::from_millis(2600);
@@ -119,7 +121,6 @@ pub(super) struct PanelView {
     /// Bumped on every open and close: it restarts the slide and cancels what waits.
     generation: usize,
     opened_at: Instant,
-    leaving: usize,
     hwnd: isize,
     previous: isize,
     rect: Option<(i32, i32, i32, i32)>,
@@ -275,7 +276,6 @@ impl PanelView {
             open: None,
             generation: 0,
             opened_at: Instant::now(),
-            leaving: 0,
             hwnd: winpos::hwnd(window).unwrap_or(0),
             previous: 0,
             rect: None,
@@ -335,6 +335,8 @@ impl PanelView {
         winpos::show(cx, self.hwnd, place.rect, how == Open::Key);
         if how == Open::Key {
             window.focus(&self.input.focus_handle(cx), cx);
+        } else if how == Open::Hover {
+            self.watch_pointer(place.rect, s.is_right(), window, cx);
         }
         cx.notify();
     }
@@ -558,20 +560,40 @@ impl PanelView {
         cx.notify();
     }
 
-    fn hovered(&mut self, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.leaving += 1;
-        // While dragging, Windows' drag loop has the mouse: `drag_moved` watches instead.
-        if inside || self.open != Some(Open::Hover) || self.drag.is_some() {
-            return;
-        }
-        let serial = self.leaving;
+    /// A panel opened by the edge closes once the pointer has been away from it for a moment.
+    /// The pointer is asked for from the system, as EdgeDrop does: GPUI hears nothing of a
+    /// pointer that left the window, or never got into it (a taskbar on that edge).
+    fn watch_pointer(
+        &mut self,
+        rect: (i32, i32, i32, i32),
+        right: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.generation;
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(LEAVE_GRACE).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.leaving == serial && this.open == Some(Open::Hover) {
-                    this.close(window, cx);
+            let mut away: Option<Instant> = None;
+            loop {
+                cx.background_executor().timer(POINTER_EVERY).await;
+                let go_on = this.update_in(cx, |this, window, cx| {
+                    if this.generation != generation || this.open != Some(Open::Hover) {
+                        return false;
+                    }
+                    // While dragging, `drag_moved` watches instead.
+                    let near = this.drag.is_some()
+                        || winpos::cursor().is_none_or(|at| winpos::keeps_open(rect, right, at));
+                    if near {
+                        away = None;
+                    } else if away.get_or_insert_with(Instant::now).elapsed() >= LEAVE_GRACE {
+                        this.close(window, cx);
+                        return false;
+                    }
+                    true
+                });
+                if !matches!(go_on, Ok(true)) {
+                    break;
                 }
-            });
+            }
         })
         .detach();
     }
@@ -1601,9 +1623,6 @@ impl Render for PanelView {
                 this.set_filter(next, cx);
             }))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.close(window, cx)))
-            .on_hover(cx.listener(|this, inside: &bool, window, cx| {
-                this.hovered(*inside, window, cx);
-            }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.moved(event, cx)))
             // Files dragged from Explorer are saved into Clip.
             .when(self.drag.is_none(), |d| {

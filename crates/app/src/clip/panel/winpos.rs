@@ -111,6 +111,36 @@ pub(super) fn foreground() -> isize {
     imp::foreground()
 }
 
+/// The pointer, in physical screen pixels.
+pub(super) fn cursor() -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    {
+        let mut at = windows::Win32::Foundation::POINT::default();
+        // SAFETY: a valid out pointer.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&raw mut at) }
+            .ok()
+            .map(|()| (at.x, at.y))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Whether the pointer at (`x`, `y`) is still with the panel at `rect`: on it, just past its
+/// free sides, or between it and the screen edge (where a taskbar may be).
+pub(super) fn keeps_open(rect: (i32, i32, i32, i32), right: bool, (x, y): (i32, i32)) -> bool {
+    let (left, top, width, height) = rect;
+    let slack = width / 16;
+    let edge = width / 3;
+    let (from, to) = if right {
+        (left - slack, left + width + edge)
+    } else {
+        (left - edge, left + width + slack)
+    };
+    x >= from && x <= to && y >= top - slack && y <= top + height + slack
+}
+
 /// A screen point as physical pixels inside the window's drawn area.
 pub(super) fn to_client(hwnd: isize, screen: (i32, i32)) -> Option<(i32, i32)> {
     let origin = imp::client_origin(hwnd)?;
@@ -224,6 +254,19 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pointer_keeps_it_open_only_nearby() {
+        // Right of a 72 px taskbar, at 150%.
+        let rect = (72, 270, 576, 540);
+        assert!(keeps_open(rect, false, (0, 500)), "on the taskbar, where it was opened");
+        assert!(keeps_open(rect, false, (640, 500)));
+        assert!(!keeps_open(rect, false, (900, 500)), "out in the screen");
+        assert!(!keeps_open(rect, false, (300, 100)), "above it");
+        let right = (1344, 270, 576, 540);
+        assert!(keeps_open(right, true, (1919, 500)));
+        assert!(!keeps_open(right, true, (1000, 500)));
+    }
 
     #[test]
     fn sits_on_the_chosen_edge_at_150_percent() {
