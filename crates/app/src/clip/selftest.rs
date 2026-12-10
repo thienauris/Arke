@@ -9,10 +9,15 @@
 //! - `e2e`: copy text, a picture and files; search, filter, pin, delete; take over a sample
 //!   EdgeDrop history; open and close with Alt+C; paste into a test window.
 //!
+//! `--clip-selftest-import <folder>` is not part of the run: it takes over the real EdgeDrop
+//! history (only read) into `folder\data` and counts what came across, without showing any of
+//! it.
+//!
 //! Every part gets its own `APPDATA` and `LOCALAPPDATA` under the folder, so none of the
 //! user's data is touched.
 
 mod e2e;
+mod import;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -42,6 +47,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         )),
         Some("panel") => super::panel::selftest::run(Some(dir.to_string_lossy().into_owned())),
         Some("e2e") => e2e::run(dir),
+        Some("import") => import::run(&dir),
         Some(other) => {
             eprintln!("unknown Clip selftest part: {other}");
             ExitCode::FAILURE
