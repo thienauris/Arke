@@ -505,13 +505,18 @@ mod keys {
     }
 
     pub(super) fn bring_forward(window: isize) -> bool {
+        // SAFETY: no arguments.
+        let in_front = || unsafe { GetForegroundWindow() }.0 as isize == window;
+        // Not when it is there already: the Alt tap would open its menu and eat the paste.
+        if in_front() {
+            return true;
+        }
         // A tap of Alt lets this process move the foreground.
         send(&[key(VK_MENU, false), key(VK_MENU, true)]);
         // SAFETY: only asks Windows to show a window in front.
         let _ = unsafe { SetForegroundWindow(handle(window)) };
         std::thread::sleep(std::time::Duration::from_millis(200));
-        // SAFETY: no arguments.
-        unsafe { GetForegroundWindow() }.0 as isize == window
+        in_front()
     }
 
     pub(super) fn window_text(window: isize) -> String {
