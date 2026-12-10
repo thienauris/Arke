@@ -1,30 +1,33 @@
 //! The panel itself: search box, type filter, the list of cards, footer. Ported from Tinycast
 //! EdgeDrop (owner's own project): `view.go`, `scroll.go`, `onboarding.go`, drawn with Arke's
 //! theme and components.
+//!
+//! It is the content of the overlay window at the screen edge (`clip/native/edge.rs`), which
+//! never takes the focus: the keyboard comes only when the search box is clicked.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, ClickEvent, Context, Div,
-    DispatchPhase, Entity, ExternalPaths, FocusHandle, Focusable, KeyBinding, ListAlignment,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context,
+    Div, DispatchPhase, Entity, ExternalPaths, FocusHandle, Focusable, KeyBinding, ListAlignment,
     ListState, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, Render,
     Rgba, ScrollDelta, ScrollWheelEvent, SharedString, StyledImage as _, Subscription, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, actions, canvas, div,
-    img, list, point, prelude::*, px, size, svg,
+    WindowBackgroundAppearance, actions, canvas, div, img, list, prelude::*, px, svg,
 };
 
-use super::Open;
 use super::entry::{Backend, Content, Entry, FileRef, Part, Picture};
 use super::rows::{self, Filter, Row};
-use super::{prefs, text, winpos};
+use super::{prefs, text};
 use crate::assets::Icon;
 use crate::clip::format::{format_bytes, preview_text};
 use crate::clip::model::Settings;
+use crate::clip::native::{BLADE_WIDTH, Edge, EdgeEvent, Indicator, Sfx, play};
 use crate::components::{
-    Button, ButtonVariant, IconButton, IconButtonSize, Keycap, Segmented, search_frame, segment,
+    Button, ButtonVariant, IconButton, IconButtonSize, Segmented, search_frame, segment,
 };
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, UiFont as _};
@@ -32,13 +35,11 @@ use crate::theme::{self, UiFont as _};
 actions!(clip_panel, [Up, Down, CopyOnly, PinSelected, RemoveSelected, NextFilter, Dismiss]);
 
 const CONTEXT: &str = "ClipPanel";
-/// The panel's width at 100%.
-const WIDTH: f32 = 384.;
+/// The panel's width, EdgeDrop's; the edge watch uses the same number.
+const WIDTH: f32 = BLADE_WIDTH as f32;
 const SLIDE: Duration = Duration::from_millis(220);
-/// The pointer may leave a hover-opened panel this long before it closes.
-const LEAVE_GRACE: Duration = Duration::from_millis(250);
-/// After opening, losing the activation does not close the panel for this long.
-const BLUR_GRACE: Duration = Duration::from_millis(400);
+/// A sub-item dropped this close to the screen edge is split out of its bundle.
+const SPLIT_ZONE: f32 = 100.;
 const TOAST: Duration = Duration::from_millis(2600);
 /// One notch of the wheel, and how fast the list glides there (share of the way per second).
 const WHEEL_STEP: f32 = 50.;
@@ -46,7 +47,7 @@ const GLIDE_SPEED: f32 = 14.;
 /// The pointer moves this far with the button down: a drag, not a click.
 const DRAG_START: f32 = 6.;
 
-pub(super) fn bind_keys(cx: &mut App) {
+fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", Up, Some(CONTEXT)),
         KeyBinding::new("down", Down, Some(CONTEXT)),
@@ -65,8 +66,10 @@ struct Press {
     at: Point<Pixels>,
 }
 
-pub(super) struct PanelView {
+pub(crate) struct PanelView {
     backend: Rc<dyn Backend>,
+    edge: Entity<Edge>,
+    indicator: Entity<Indicator>,
     input: Entity<TextInput>,
     items: Vec<Entry>,
     rows: Vec<Row>,
@@ -80,53 +83,28 @@ pub(super) struct PanelView {
     by_keys: bool,
     /// Bundles shown unfolded.
     expanded: HashSet<String>,
-    open: Option<Open>,
+    open: bool,
+    /// Sliding away: still drawn.
+    leaving: bool,
     /// Bumped on every open and close: it restarts the slide and cancels what waits.
     generation: usize,
-    opened_at: Instant,
-    leaving: usize,
-    hwnd: isize,
-    previous: isize,
-    rect: Option<(i32, i32, i32, i32)>,
+    /// The search box was clicked, so the overlay has the keyboard.
+    typing: bool,
     /// What the wheel still has to scroll, and when it last moved.
     glide: f32,
     glided_at: Option<Instant>,
     press: Option<Press>,
     /// The press became a drag, so its release is no click.
     dragged: bool,
+    /// The part of a bundle being dragged.
+    dragging_part: Option<Part>,
+    /// Where each card was in the last frame: what a dragged card is dropped on.
+    cards: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     toast: Option<SharedString>,
     toasts: usize,
     /// Cards laid out since the last open (the self-test).
     drawn: usize,
     _subscriptions: Vec<Subscription>,
-}
-
-/// Makes the window, hidden. It is only shown and hidden after that.
-pub(super) fn create(
-    backend: Rc<dyn Backend>,
-    cx: &mut App,
-) -> Option<gpui::WindowHandle<PanelView>> {
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            point(px(0.), px(0.)),
-            size(px(WIDTH), px(540.)),
-        ))),
-        titlebar: None,
-        focus: false,
-        show: false,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
-        // The rounded corners and the slide show what is behind.
-        window_background: WindowBackgroundAppearance::Transparent,
-        ..Default::default()
-    };
-    cx.open_window(options, move |window, cx| {
-        cx.new(|cx| PanelView::new(backend, window, cx))
-    })
-    .inspect_err(|err| log::warn!("clip: cannot make the window: {err:#}"))
-    .ok()
 }
 
 fn now_ms() -> i64 {
@@ -202,7 +180,13 @@ fn one_line(s: impl Into<SharedString>) -> Div {
 }
 
 impl PanelView {
-    fn new(backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        backend: Rc<dyn Backend>,
+        edge: Entity<Edge>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        bind_keys(cx);
         let input = cx.new(|cx| TextInput::new("Tìm trong Clip…", cx));
         let typing = cx.subscribe_in(&input, window, |this, input, event, window, cx| match event {
             InputEvent::Changed => {
@@ -210,19 +194,32 @@ impl PanelView {
                 this.rebuild(true, cx);
             }
             InputEvent::Confirm => this.activate_selected(window, cx),
-            InputEvent::Cancel => this.close(window, cx),
+            InputEvent::Cancel => this.close(cx),
         });
+        let events = cx.subscribe_in(&edge, window, |this, _, event, window, cx| match event {
+            EdgeEvent::Opened => this.shown(window, cx),
+            EdgeEvent::Closed => this.hidden(cx),
+            EdgeEvent::Trim => this.trim(cx),
+            EdgeEvent::DragEnded {
+                id,
+                sub_item,
+                on_panel,
+            } => this.drag_ended(id, *sub_item, *on_panel, window, cx),
+            _ => {}
+        });
+        let moved = cx.observe(&edge, |_, _, cx| cx.notify());
+        // Using another window while typing in the panel closes it.
         let blur = cx.observe_window_activation(window, |this, window, cx| {
-            if matches!(this.open, Some(Open::Key | Open::Hover))
-                && !window.is_window_active()
-                && this.opened_at.elapsed() > BLUR_GRACE
-                && this.had_keyboard()
-            {
-                this.close(window, cx);
+            if this.typing && this.open && !window.is_window_active() {
+                this.typing = false;
+                this.close(cx);
             }
         });
+        let indicator = cx.new(|cx| Indicator::new(edge.clone(), cx));
         Self {
             backend,
+            edge,
+            indicator,
             input,
             items: Vec::new(),
             rows: Vec::new(),
@@ -233,79 +230,44 @@ impl PanelView {
             selected: None,
             by_keys: false,
             expanded: HashSet::new(),
-            open: None,
+            open: false,
+            leaving: false,
             generation: 0,
-            opened_at: Instant::now(),
-            leaving: 0,
-            hwnd: winpos::hwnd(window).unwrap_or(0),
-            previous: 0,
-            rect: None,
+            typing: false,
             glide: 0.,
             glided_at: None,
             press: None,
             dragged: false,
+            dragging_part: None,
+            cards: Rc::default(),
             toast: None,
             toasts: 0,
             drawn: 0,
-            _subscriptions: vec![typing, blur],
+            _subscriptions: vec![typing, events, moved, blur],
         }
     }
 
-    /// Whether the panel was opened by a key (it then has the keyboard, and losing it closes it).
-    fn had_keyboard(&self) -> bool {
-        self.open == Some(Open::Key)
-    }
-
-    pub(super) const fn is_open(&self) -> bool {
-        self.open.is_some()
-    }
-
-    pub(super) fn screen_rect(&self) -> Option<(i32, i32, i32, i32)> {
-        self.open.and(self.rect)
-    }
-
-    pub(super) fn open(&mut self, how: Open, window: &mut Window, cx: &mut Context<Self>) {
+    /// The edge opened the panel: read the history and slide in.
+    fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Light or dark, accent and font as the rest of Arke; the window stays see-through.
         crate::workspace::apply_theme(window, cx);
         window.set_background_appearance(WindowBackgroundAppearance::Transparent);
-        if self.open.is_some() {
-            if how == Open::Key {
-                self.open = Some(how);
-                self.take_keyboard(window, cx);
-            }
-            cx.notify();
-            return;
-        }
-        let s = prefs::get(cx);
-        let place = winpos::place(f32::from(theme::scaled_px(WIDTH)), &s);
-        self.previous = winpos::foreground();
-        self.rect = Some(place.rect);
-        self.open = Some(how);
+        self.open = true;
+        self.leaving = false;
         self.generation += 1;
-        self.opened_at = Instant::now();
         self.drawn = 0;
-        self.by_keys = how == Open::Key;
         self.items = self.backend.items();
         self.selected = None;
         self.rebuild(true, cx);
-        window.resize(size(px(place.width), px(place.height)));
-        winpos::show(cx, self.hwnd, place.rect, how == Open::Key);
-        if how == Open::Key {
-            window.focus(&self.input.focus_handle(cx), cx);
-        }
-        cx.notify();
     }
 
-    fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        winpos::focus(cx, self.hwnd);
-        window.focus(&self.input.focus_handle(cx), cx);
-    }
-
-    /// Slides out, then hides the window.
-    pub(super) fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.open.take().is_none() {
+    /// The edge closed the panel: slide away, then forget what was typed.
+    fn hidden(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.open) {
             return;
         }
+        self.leaving = true;
+        self.typing = false;
         self.generation += 1;
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
@@ -320,15 +282,8 @@ impl PanelView {
         cx.notify();
     }
 
-    /// Hides at once (a paste: the other window needs the focus back now).
-    fn close_now(&mut self, cx: &mut Context<Self>) {
-        self.open = None;
-        self.generation += 1;
-        self.put_away(cx);
-    }
-
     fn put_away(&mut self, cx: &mut Context<Self>) {
-        winpos::hide(cx, self.hwnd, self.previous);
+        self.leaving = false;
         self.query.clear();
         self.input.update(cx, |input, cx| input.set_text("", cx));
         self.expanded.clear();
@@ -338,8 +293,79 @@ impl PanelView {
         cx.notify();
     }
 
-    pub(super) fn history_changed(&mut self, cx: &mut Context<Self>) {
-        if self.open.is_none() {
+    /// Closed for good: drop the rows, and with them the thumbnails.
+    fn trim(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            return;
+        }
+        self.items = Vec::new();
+        self.rows = Vec::new();
+        self.total = 0;
+        self.list.reset(0);
+        cx.notify();
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.edge.update(cx, |edge, cx| edge.close(cx));
+    }
+
+    fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.typing = true;
+        self.edge.update(cx, |edge, cx| edge.take_keyboard(cx));
+        window.focus(&self.input.focus_handle(cx), cx);
+    }
+
+    /// One of our cards was let go over the overlay: onto another card they merge; a part
+    /// dropped by the edge or on empty space is split out.
+    fn drag_ended(
+        &mut self,
+        id: &str,
+        sub_item: bool,
+        on_panel: Option<(f32, f32)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let part = self.dragging_part.take();
+        let Some((from_edge, y)) = on_panel else {
+            return;
+        };
+        let split = part.filter(|_| sub_item);
+        if split.is_none() || from_edge > SPLIT_ZONE {
+            if from_edge > WIDTH {
+                return;
+            }
+            let width = f32::from(window.viewport_size().width);
+            let x = if prefs::get(cx).is_right() {
+                width - from_edge
+            } else {
+                from_edge
+            };
+            let at = gpui::point(px(x), px(y));
+            let target = self
+                .cards
+                .borrow()
+                .iter()
+                .find(|(_, bounds)| bounds.contains(&at))
+                .map(|(target, _)| target.clone());
+            if let Some(target) = target {
+                // Dropped on itself: it stays as it is.
+                if target != id {
+                    if let Some(why) = self.backend.merge(id, &target, cx) {
+                        self.say(why, cx);
+                    }
+                    self.reload(cx);
+                }
+                return;
+            }
+        }
+        if let Some(part) = split {
+            self.backend.split(id, &part, cx);
+            self.reload(cx);
+        }
+    }
+
+    pub(crate) fn history_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
             return;
         }
         self.reload(cx);
@@ -383,13 +409,13 @@ impl PanelView {
         cx.notify();
     }
 
-    pub(super) fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+    pub(in crate::clip) fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         self.filter = filter;
         self.rebuild(true, cx);
     }
 
     /// The self-test types in the search box.
-    pub(super) fn set_query(&mut self, query: &str, cx: &mut Context<Self>) {
+    pub(in crate::clip) fn set_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| input.set_text(query.to_owned(), cx));
         self.query = query.to_owned();
@@ -397,14 +423,14 @@ impl PanelView {
     }
 
     /// The self-test unfolds a bundle.
-    pub(super) fn unfold(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(in crate::clip) fn unfold(&mut self, id: &str, cx: &mut Context<Self>) {
         self.expanded.insert(id.to_owned());
         self.selected = Some(id.to_owned());
         self.rebuild(false, cx);
     }
 
     /// Items listed, and cards laid out since the panel opened.
-    pub(super) const fn counts(&self) -> (usize, usize) {
+    pub(in crate::clip) const fn counts(&self) -> (usize, usize) {
         (self.total, self.drawn)
     }
 
@@ -445,7 +471,7 @@ impl PanelView {
     }
 
     fn paste(&mut self, id: &str, part: Option<&Part>, _: &mut Window, cx: &mut Context<Self>) {
-        self.close_now(cx);
+        self.close(cx);
         self.backend.paste(id, part, cx);
     }
 
@@ -473,6 +499,7 @@ impl PanelView {
         let Some(pinned) = self.entry(id).map(|e| e.pinned) else {
             return;
         };
+        play(if pinned { Sfx::ToggleOff } else { Sfx::ToggleOn });
         self.backend.set_pinned(id, !pinned, cx);
         self.say(if pinned { "Đã bỏ ghim" } else { "Đã ghim" }, cx);
         self.items = self.backend.items();
@@ -513,23 +540,6 @@ impl PanelView {
         })
         .detach();
         cx.notify();
-    }
-
-    fn hovered(&mut self, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.leaving += 1;
-        if inside || self.open != Some(Open::Hover) {
-            return;
-        }
-        let serial = self.leaving;
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(LEAVE_GRACE).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.leaving == serial && this.open == Some(Open::Hover) {
-                    this.close(window, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     /// The wheel: notches glide, a touchpad's pixels move at once.
@@ -583,6 +593,7 @@ impl PanelView {
         });
         if far && let Some(p) = self.press.take() {
             self.dragged = true;
+            self.dragging_part.clone_from(&p.part);
             self.backend.begin_drag(&p.id, p.part.as_ref(), cx);
         }
     }
@@ -619,10 +630,6 @@ impl PanelView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            if this.open == Some(Open::Hover) {
-                                this.open = Some(Open::Key);
-                                this.opened_at = Instant::now();
-                            }
                             this.take_keyboard(window, cx);
                         }),
                     ),
@@ -630,7 +637,7 @@ impl PanelView {
             .child(
                 IconButton::new("clip-settings", Icon::Settings, "Cài đặt Clip").on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.close_now(cx);
+                        this.close(cx);
                         let backend = Rc::clone(&backend);
                         cx.defer(move |cx| backend.open_settings(cx));
                     }),
@@ -864,10 +871,24 @@ impl PanelView {
         let press_id = id.clone();
         let click_id = id.clone();
         let draggable = !matches!(e.content, Content::Text { .. }) && !unfolded;
+        let cards = Rc::clone(&self.cards);
+        let card_id = id.clone();
         div()
             .id(("clip-card", ix))
             .group(group)
             .relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        cards.borrow_mut().insert(card_id.clone(), bounds);
+                    },
+                    |_, (), _, _| (),
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .p(theme::s_12())
             .flex()
             .flex_col()
@@ -942,7 +963,7 @@ impl PanelView {
                             } else {
                                 url.clone()
                             };
-                            this.close_now(cx);
+                            this.close(cx);
                             cx.open_url(&url);
                         })),
                 )
@@ -1209,10 +1230,6 @@ impl PanelView {
             .border_color(theme::line())
             .child(theme::type_detail(div()).child(format!("{} mục", self.total)))
             .child(div().flex_1())
-            .child(Keycap::new("Enter"))
-            .child(theme::type_caption(div()).child("Dán"))
-            .child(Keycap::new("Esc"))
-            .child(theme::type_caption(div()).child("Đóng"))
             .child(
                 Button::new(
                     "clip-clear",
@@ -1307,40 +1324,25 @@ impl Focusable for PanelView {
 
 impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = div()
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .ui_font()
+            .text_color(theme::text())
+            .child(self.indicator.clone());
+        if !self.open && !self.leaving {
+            return root;
+        }
         self.glide_step(window);
+        self.cards.borrow_mut().clear();
         let right = prefs::get(cx).is_right();
+        let at = self.edge.read(cx).blade();
         // The corners against the screen edge are pushed past it, so only the free ones round.
         let tuck = f32::from(theme::r_12());
         let width = f32::from(window.viewport_size().width);
-        let open = self.open.is_some();
+        let open = self.open;
         let blade = div()
-            .absolute()
-            .top_0()
-            .h_full()
-            .w(px(width + tuck))
-            .when(right, |d| d.pr(px(tuck)))
-            .when(!right, |d| d.pl(px(tuck)))
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(theme::r_12())
-            .bg(theme::frame_solid())
-            .border_1()
-            .border_color(theme::line_strong())
-            .child(self.header(window, cx))
-            .child(self.chips(cx))
-            .child(self.list_area(cx))
-            .child(self.footer(cx))
-            .with_animation(
-                ("clip-slide", self.generation),
-                Animation::new(SLIDE).with_easing(gpui::ease_out_quint()),
-                move |el, t| {
-                    let shown = if open { t } else { 1. - t };
-                    let away = (1. - shown) * width;
-                    el.left(px(if right { away } else { -tuck - away }))
-                },
-            );
-        div()
             .id("clip-panel")
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
@@ -1365,24 +1367,35 @@ impl Render for PanelView {
                 let next = Filter::EVERY[(at.unwrap_or(0) + 1) % Filter::EVERY.len()];
                 this.set_filter(next, cx);
             }))
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.close(window, cx)))
-            .on_hover(cx.listener(|this, inside: &bool, window, cx| {
-                this.hovered(*inside, window, cx);
-            }))
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.close(cx)))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.moved(event, cx)))
-            // Files dragged from Explorer are saved into Clip.
+            // Files dragged from Explorer are saved into Clip; our own cards are not.
             .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(theme::signal_wash()))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                if this.edge.read(cx).dragging().is_some() {
+                    return;
+                }
                 this.backend.add_files(paths.paths(), cx);
                 this.say("Đã lưu vào Clip", cx);
                 this.reload(cx);
             }))
-            .size_full()
-            .relative()
+            .absolute()
+            .top(px(at.panel_top as f32))
+            .h(px(at.panel_height as f32))
+            .w(px(WIDTH + tuck))
+            .when(right, |d| d.pr(px(tuck)))
+            .when(!right, |d| d.pl(px(tuck)))
+            .flex()
+            .flex_col()
             .overflow_hidden()
-            .ui_font()
-            .text_color(theme::text())
-            .child(blade)
+            .rounded(theme::r_12())
+            .bg(theme::frame_solid())
+            .border_1()
+            .border_color(theme::line_strong())
+            .child(self.header(window, cx))
+            .child(self.chips(cx))
+            .child(self.list_area(cx))
+            .child(self.footer(cx))
             .when_some(self.toast.clone(), |d, toast| {
                 d.child(
                     div()
@@ -1406,5 +1419,20 @@ impl Render for PanelView {
                         ),
                 )
             })
+            .with_animation(
+                ("clip-slide", self.generation),
+                Animation::new(SLIDE).with_easing(gpui::ease_out_quint()),
+                move |el, t| {
+                    let shown = if open { t } else { 1. - t };
+                    let away = (1. - shown) * (WIDTH + tuck);
+                    // From the sticky edge of the overlay.
+                    el.left(px(if right {
+                        width - WIDTH + away
+                    } else {
+                        -tuck - away
+                    }))
+                },
+            );
+        root.child(blade)
     }
 }

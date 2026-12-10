@@ -387,6 +387,18 @@ pub fn matches(data: &ItemData) -> bool {
     }
 }
 
+// ---- for the self-test
+
+/// The last write counts as another program's, so the watcher reports it.
+pub(crate) fn count_as_foreign() {
+    OWN_SEQUENCE.store(0, Ordering::SeqCst);
+}
+
+/// A bare bitmap on the clipboard, as a screenshot tool leaves it.
+pub(crate) fn write_bitmap(pixels: &image::RgbaImage) -> Result<(), WriteError> {
+    replace(|| set_bytes(CF_DIB, &images::dib_bytes(pixels)))
+}
+
 // ---- writing
 
 /// Why nothing was put on the clipboard.

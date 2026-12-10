@@ -1,27 +1,27 @@
-//! `arke.exe --clip-selftest [folder]`: opens the panel on a made-up history, without taking the
-//! focus, in a few states, and saves a picture of each into the folder (EdgeDrop's `TestShots`).
+//! The `panel` part of `arke.exe --clip-selftest`: opens the panel on a made-up history, without
+//! taking the focus, in a few states, and saves a picture of each into the folder (EdgeDrop's `TestShots`).
 //! Checks that cards were really laid out, that something was painted, and that the log has no
 //! "RefCell already borrowed". Writes `report.txt` there too. Exit 0 when all pass.
 //!
 //! Run it with its own `LOCALAPPDATA` and `APPDATA` so it touches none of the running Arke's data.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gpui::{App, AsyncApp};
+use gpui::{App, AsyncApp, Entity};
 use gpui_platform::application;
 
-use super::Open;
 use super::demo::Demo;
 use super::prefs;
 use super::rows::Filter;
+use super::view::PanelView;
 use crate::assets::Assets;
+use crate::clip::native::{self, Edge, EdgeConfig};
 use crate::settings::{SettingsStore, ThemeMode};
-
-pub(crate) const ARG: &str = "--clip-selftest";
 
 static PASSED: AtomicBool = AtomicBool::new(false);
 
@@ -58,14 +58,17 @@ const SCENES: [Scene; 8] = [
     Scene { name: "8-khong-thay", query: "zzzz", ..BASE },
 ];
 
-pub(crate) fn run(out: Option<String>) -> ExitCode {
+/// The panel and the controller it follows.
+#[derive(Clone)]
+struct Shown {
+    edge: Entity<Edge>,
+    view: Entity<PanelView>,
+}
+
+pub(in crate::clip) fn run(dir: PathBuf) -> ExitCode {
     crate::crashlog::init();
     crate::platform::sys::refresh_ui_settings();
     rust_i18n::set_locale("vi");
-    let dir = out.map_or_else(
-        || std::env::temp_dir().join("clip-selftest"),
-        PathBuf::from,
-    );
     if let Err(err) = std::fs::create_dir_all(&dir) {
         log::error!("clip selftest: {err}");
         return ExitCode::FAILURE;
@@ -84,15 +87,35 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
             let demo = Rc::new(Demo::sample(&dir, now));
-            if !super::init(demo, cx) {
+            // Nothing here may depend on where the pointer is or what runs on this machine.
+            let config = EdgeConfig {
+                hover_activation: false,
+                suppress_in_fullscreen: false,
+                sound_effects: false,
+                hotkey: String::new(),
+                panel_height: 1.,
+                ..EdgeConfig::default()
+            };
+            let made: Rc<RefCell<Option<Entity<PanelView>>>> = Rc::default();
+            let keep = Rc::clone(&made);
+            let edge = native::start_edge_watch(
+                config,
+                move |edge, window, cx| {
+                    *keep.borrow_mut() = Some(cx.entity());
+                    PanelView::new(demo, edge, window, cx)
+                },
+                cx,
+            );
+            let (Some(edge), Some(view)) = (edge, made.borrow_mut().take()) else {
                 finish(cx, &dir, vec!["FAIL: the window could not be made".into()], false);
                 return;
-            }
+            };
+            let shown = Shown { edge, view };
             cx.spawn(async move |cx| {
                 let mut lines = Vec::new();
                 let mut ok = true;
                 for scene in &SCENES {
-                    let (line, good) = shoot(scene, &dir, cx).await;
+                    let (line, good) = shoot(scene, &shown, &dir, cx).await;
                     lines.push(line);
                     ok &= good;
                 }
@@ -120,7 +143,7 @@ async fn pause(ms: u64, cx: &mut AsyncApp) {
         .await;
 }
 
-async fn shoot(scene: &Scene, dir: &Path, cx: &mut AsyncApp) -> (String, bool) {
+async fn shoot(scene: &Scene, shown: &Shown, dir: &Path, cx: &mut AsyncApp) -> (String, bool) {
     cx.update(|cx| {
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
@@ -137,33 +160,32 @@ async fn shoot(scene: &Scene, dir: &Path, cx: &mut AsyncApp) -> (String, bool) {
         prefs::set_pinned_open("all", scene.pinned_open);
         prefs::update(cx, |s| {
             s.stick_position = if scene.right { "right" } else { "left" }.to_owned();
-            s.panel_height = 1.;
             s.tutorial_completed = !scene.intro;
         });
+        shown.edge.update(cx, |edge, cx| {
+            let mut config = edge.config().clone();
+            config.stick_position = if scene.right { "right" } else { "left" }.to_owned();
+            edge.set_config(config, cx);
+        });
     });
-    cx.update(|cx| super::open(Open::Probe, cx));
+    // Moving to the other edge pops the panel up for a moment; let that pass.
+    pause(2200, cx).await;
+    cx.update(|cx| shown.edge.update(cx, |edge, cx| edge.open(cx)));
+    pause(200, cx).await;
     cx.update(|cx| {
-        if let Some(handle) = super::handle(cx) {
-            let _ = handle.update(cx, |view, _, cx| {
-                view.set_filter(scene.filter, cx);
-                view.set_query(scene.query, cx);
-                if let Some(id) = scene.unfold {
-                    view.unfold(id, cx);
-                }
-            });
-        }
+        shown.view.update(cx, |view, cx| {
+            view.set_filter(scene.filter, cx);
+            view.set_query(scene.query, cx);
+            if let Some(id) = scene.unfold {
+                view.unfold(id, cx);
+            }
+        });
     });
     // The slide ends and the thumbnails decode.
     pause(1500, cx).await;
-    let (total, drawn) = cx.update(|cx| {
-        super::handle(cx)
-            .and_then(|h| h.update(cx, |view, _, _| view.counts()).ok())
-            .unwrap_or_default()
-    });
-    let rect = cx.update(super::screen_rect);
-    let picture = rect.and_then(|(x, y, w, h)| {
-        crate::shot::grab_region(crate::shot::Region::new(x, y, w, h))
-    });
+    let (total, drawn) = cx.update(|cx| shown.view.read(cx).counts());
+    let rect = cx.update(|cx| shown.edge.read(cx).panel_rect());
+    let picture = crate::shot::grab_region(crate::shot::Region::new(rect.0, rect.1, rect.2, rect.3));
     let mut colors = 0;
     if let Some(picture) = &picture {
         let seen: std::collections::HashSet<_> = picture.pixels().step_by(97).map(|p| p.0).collect();
@@ -172,8 +194,8 @@ async fn shoot(scene: &Scene, dir: &Path, cx: &mut AsyncApp) -> (String, bool) {
             return (format!("{}: FAIL: saving: {err}", scene.name), false);
         }
     }
-    cx.update(super::close);
-    pause(500, cx).await;
+    cx.update(|cx| shown.edge.update(cx, |edge, cx| edge.close(cx)));
+    pause(900, cx).await;
     // "8-khong-thay" lists nothing on purpose.
     let want_cards = scene.query != "zzzz";
     let good = picture.is_some() && colors > 2 && (!want_cards || drawn > 0);

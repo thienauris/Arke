@@ -11,7 +11,8 @@ use rust_i18n::t;
 use super::rows::{card, choice_with};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::clip::model::Settings;
+use crate::clip::model::{RectI, Settings};
+use crate::clip::native;
 use crate::clip::panel::prefs;
 use crate::components::Switch;
 
@@ -137,7 +138,7 @@ pub(super) fn side(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement 
 
 pub(super) fn monitor(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let s = prefs::get(cx);
-    let monitors = crate::clip::panel::monitors();
+    let monitors = native::monitors();
     let options: Vec<(usize, Cow<'static, str>)> = monitors
         .iter()
         .enumerate()
@@ -146,7 +147,7 @@ pub(super) fn monitor(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEleme
             (n, Cow::Owned(label))
         })
         .collect();
-    let current = crate::clip::panel::chosen(&monitors, &s)
+    let current = native::resolve_display(&monitors, &crate::clip::edge_config(&s), None)
         .and_then(|c| monitors.iter().position(|m| m.id == c.id))
         .unwrap_or(0);
     pick(
@@ -156,10 +157,15 @@ pub(super) fn monitor(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEleme
         &options,
         current,
         |s, n| {
-            // Remembered by its work area, which survives a restart.
-            if let Some(m) = crate::clip::panel::monitors().get(n) {
-                s.stick_display_id = None;
-                s.stick_display_work_area = Some(m.work_area);
+            // Its shape is remembered too, to find it again if Windows renames it.
+            if let Some(m) = native::monitors().get(n) {
+                s.stick_display_id = Some(m.id);
+                s.stick_display_work_area = Some(RectI {
+                    x: m.work.x,
+                    y: m.work.y,
+                    width: m.work.width,
+                    height: m.work.height,
+                });
                 s.stick_display_scale_factor = Some(m.scale);
             }
         },

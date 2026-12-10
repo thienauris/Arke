@@ -73,6 +73,9 @@ pub(crate) trait Backend {
     fn add_files(&self, paths: &[PathBuf], cx: &mut App);
     /// The pointer dragged an item (or a part) out of its card: start the system drag.
     fn begin_drag(&self, id: &str, part: Option<&Part>, cx: &mut App);
+    /// A card dropped on another: the two become one bundle. The message to show when they
+    /// cannot.
+    fn merge(&self, source: &str, target: &str, cx: &mut App) -> Option<&'static str>;
     /// The gear: Arke's Settings on the Clip page.
     fn open_settings(&self, cx: &mut App);
 }

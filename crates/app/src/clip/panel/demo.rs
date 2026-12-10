@@ -1,5 +1,5 @@
 //! A history kept in memory, with made-up items: what the self-test draws (EdgeDrop's
-//! `shots_test.go`) until the real store is wired in.
+//! `shots_test.go`).
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -120,6 +120,10 @@ impl Backend for Demo {
     }
     fn begin_drag(&self, id: &str, _: Option<&Part>, _: &mut App) {
         log::info!("clip demo: drag {id}");
+    }
+    fn merge(&self, source: &str, target: &str, _: &mut App) -> Option<&'static str> {
+        log::info!("clip demo: merge {source} into {target}");
+        None
     }
     fn open_settings(&self, _: &mut App) {
         log::info!("clip demo: settings");

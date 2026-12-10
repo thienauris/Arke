@@ -22,8 +22,9 @@ const MAX_PREVIEW_BYTES: u64 = 8 * 1024 * 1024;
 pub(crate) struct Hooks {
     /// Puts the item on the clipboard and pastes it into the previous window.
     pub(crate) paste: fn(&ClipItem),
-    pub(crate) begin_drag: fn(&ClipItem),
-    pub(crate) open_settings: Box<dyn Fn(&mut App)>,
+    /// The flag says the item is one part pulled out of a bundle.
+    pub(crate) begin_drag: fn(&ClipItem, bool),
+    pub(crate) open_settings: Rc<dyn Fn(&mut App)>,
 }
 
 /// [`Backend`] over a [`ClipStore`] shared with the clipboard watcher, which calls
@@ -183,8 +184,16 @@ impl Backend for StoreBackend {
 
     fn begin_drag(&self, id: &str, part: Option<&Part>, _: &mut App) {
         if let Some(piece) = self.piece(id, part) {
-            (self.hooks.begin_drag)(&piece);
+            (self.hooks.begin_drag)(&piece, part.is_some());
         }
+    }
+
+    fn merge(&self, source: &str, target: &str, _: &mut App) -> Option<&'static str> {
+        self.store
+            .borrow_mut()
+            .merge(source, target)
+            .err()
+            .and_then(|e| e.message())
     }
 
     fn open_settings(&self, cx: &mut App) {
@@ -204,8 +213,8 @@ mod tests {
         let id = store.add(ItemData::files([r"C:\gone\a.txt", r"C:\gone\b.txt"]));
         let hooks = Hooks {
             paste: |_| {},
-            begin_drag: |_| {},
-            open_settings: Box::new(|_| {}),
+            begin_drag: |_, _| {},
+            open_settings: Rc::new(|_| {}),
         };
         let backend = StoreBackend::new(Rc::new(RefCell::new(store)), hooks);
         let items = backend.items();

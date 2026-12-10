@@ -28,6 +28,11 @@ pub(crate) fn sidebar_mark() -> impl IntoElement {
         .child(img(SMALL.clone()).size(theme::icon()))
 }
 
+/// The large mark as an image (Clip's copy indicator).
+pub(crate) fn mark_image() -> Arc<Image> {
+    LARGE.clone()
+}
+
 /// About page mark, shown next to the app name and version.
 pub(crate) fn about_mark() -> AnyElement {
     img(LARGE.clone())
