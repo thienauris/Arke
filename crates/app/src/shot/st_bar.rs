@@ -63,7 +63,7 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
                 bar = handle.update(cx, |view, _, _| view.bar_layout()).unwrap_or_default();
             }
-            // flameshot.ini's buttons, and "Chụp cuộn".
+            // flameshot.ini's buttons, and "Scrolling capture".
             let want = config::with(|c| c.buttons()).len() + 1;
             let (vw, vh, ..) = handle.update(cx, |view, _, _| view.diagnostics()).unwrap_or_default();
             let on_screen = bar.iter().all(|p| p.rect.x >= 0.0 && p.rect.y >= 0.0 && p.rect.x + p.rect.w <= vw && p.rect.y + p.rect.h <= vh);

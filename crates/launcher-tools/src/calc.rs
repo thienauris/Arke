@@ -119,14 +119,14 @@ impl CalcProvider {
     }
 }
 
-const GROUP: &str = "Máy tính";
+const GROUP: &str = "Calculator";
 const TOP: i32 = 10_000;
 
 fn answer(title: &str, kind: &str, copy: String) -> Item {
     let mut it = Item::new(title, kind, Action::Copy(copy), "");
     it.tracked = false;
     it.group = GROUP.into();
-    it.action_label = "Copy kết quả".into();
+    it.action_label = "Copy result".into();
     it.score = TOP;
     it
 }
@@ -156,9 +156,9 @@ impl Provider for CalcProvider {
         }
         if let Some(c) = &conv {
             let kind = if c.is_currency {
-                format!("Tỷ giá {}", crate::rates::day_month(updated_at))
+                format!("Rates as of {}", crate::rates::day_month(updated_at))
             } else {
-                "Đổi đơn vị".into()
+                "Unit conversion".into()
             };
             res.push(answer(
                 &format!("= {}", format_conv(c)),
@@ -167,9 +167,9 @@ impl Provider for CalcProvider {
             ));
         } else if needs {
             let t = if failed {
-                "Không tải được tỷ giá (kiểm tra mạng)"
+                "Couldn't load exchange rates (check your connection)"
             } else {
-                "Đang tải tỷ giá…"
+                "Loading exchange rates…"
             };
             let mut it = Item::new(t, "", Action::None, "");
             it.fill = Some(raw.to_owned());
@@ -182,7 +182,7 @@ impl Provider for CalcProvider {
         if let Some(v) = calc(raw) {
             let mut it = answer(
                 &format!("= {}", fmt_num(v, 0, 10, true)),
-                "Phép tính",
+                "Calculation",
                 fmt_num(v, 0, 10, false),
             );
             it.score = TOP - 1;
@@ -215,8 +215,8 @@ mod tests {
         let rows = p.search("12*(3+4)^2");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "= 588");
-        assert_eq!(rows[0].group, "Máy tính");
-        assert_eq!(rows[0].action_label, "Copy kết quả");
+        assert_eq!(rows[0].group, "Calculator");
+        assert_eq!(rows[0].action_label, "Copy result");
         assert_eq!(rows[0].run, Action::Copy("588".into()));
         assert!(p.search("chrome").is_empty());
     }
@@ -228,14 +228,14 @@ mod tests {
         let p = CalcProvider::new(rates);
         let r = p.search("5 km to mi");
         assert_eq!(r[0].title, "= 3.106856 mi");
-        assert_eq!(r[0].kind, "Đổi đơn vị");
+        assert_eq!(r[0].kind, "Unit conversion");
         let r = p.search("100 usd sang vnd");
         assert_eq!(r[0].title, "= 2,500,000 VND");
-        assert_eq!(r[0].kind, "Tỷ giá 01/01");
+        assert_eq!(r[0].kind, "Rates as of 01/01");
 
         let p = CalcProvider::new(Arc::new(Rates::offline()));
         let r = p.search("100 usd to vnd");
-        assert_eq!(r[0].title, "Đang tải tỷ giá…");
+        assert_eq!(r[0].title, "Loading exchange rates…");
         assert_eq!(r[0].fill.as_deref(), Some("100 usd to vnd"));
     }
 }

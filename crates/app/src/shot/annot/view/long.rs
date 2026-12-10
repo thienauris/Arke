@@ -282,7 +282,7 @@ impl AnnotView {
             bar = bar.child(button);
         }
         bar = bar
-            .child(self.bar_button("long-panel".into(), self.panel, cx, |this, _| this.panel = !this.panel).child("Màu"))
+            .child(self.bar_button("long-panel".into(), self.panel, cx, |this, _| this.panel = !this.panel).child("Colors"))
             .child(div().flex_grow(1.0))
             .child(
                 self.bar_button("long-zoom-out".into(), false, cx, |this, _| {
@@ -307,7 +307,7 @@ impl AnnotView {
                         l.vp.fit_width();
                     }
                 })
-                .child("Vừa ngang"),
+                .child("Fit width"),
             );
         let mut out = div().absolute().top_0().left_0().size_full().child(bar);
         if let Some((top, len)) = thumb {

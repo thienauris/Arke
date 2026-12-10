@@ -1,4 +1,5 @@
-//! Shot in the command palette: "Chụp vùng", "Chụp cửa sổ", "Chụp cuộn", "Chụp cuộn cửa sổ",
+//! Shot in the command palette: "Capture region", "Capture window", "Scrolling capture",
+//! "Scrolling window capture",
 //! and, while Windows keeps Print Screen for the Snipping Tool, the row that turns that off.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,15 +32,15 @@ const SNIP: &str = "snipping";
 fn rows() -> Vec<(&'static str, &'static str, String, &'static str)> {
     let [window, region, scroll] = KEYS.lock().clone();
     let mut rows = vec![
-        (REGION, "Chụp vùng", region, "chup vung region screenshot capture shot man hinh"),
-        (WINDOW, "Chụp cửa sổ", window, "chup cua so window screenshot capture shot man hinh"),
-        (SCROLL, "Chụp cuộn", scroll, "chup cuon trang dai scroll scrolling long page screenshot capture shot"),
-        (SCROLL_WINDOW, "Chụp cuộn cửa sổ", String::new(), "chup cuon cua so trang scroll scrolling window faststone screenshot capture shot"),
+        (REGION, "Capture region", region, "chup vung region screenshot capture shot man hinh"),
+        (WINDOW, "Capture window", window, "chup cua so window screenshot capture shot man hinh"),
+        (SCROLL, "Scrolling capture", scroll, "chup cuon trang dai scroll scrolling long page screenshot capture shot"),
+        (SCROLL_WINDOW, "Scrolling window capture", String::new(), "chup cuon cua so trang scroll scrolling window faststone screenshot capture shot"),
     ];
     if SNIPPING.load(Ordering::Relaxed) {
         rows.push((
             SNIP,
-            "Tắt Snipping Tool trên phím Print",
+            "Turn off Snipping Tool on Print Screen",
             String::new(),
             "snipping tool print screen prtsc shot tat",
         ));
@@ -66,7 +67,7 @@ impl Provider for ShotProvider {
                 subtitle: "Shot".to_owned(),
                 icon: Icon::Glyph("\u{E722}".to_owned()),
                 keys: chips(&key),
-                action: if id == SNIP { "Tắt" } else { "Chụp" }.to_owned(),
+                action: if id == SNIP { "Turn off" } else { "Capture" }.to_owned(),
                 score: 90,
                 ..Item::default()
             })

@@ -30,9 +30,9 @@ impl Snippet {
 /// What a new install gets.
 pub fn default_snippets() -> Vec<Snippet> {
     vec![
-        Snippet::new("Ngày hôm nay", "date", "{date}"),
-        Snippet::new("Giờ hiện tại", "time", "{time}"),
-        Snippet::new("Chữ ký email", "sig", "Trân trọng,\n<Tên của bạn>"),
+        Snippet::new("Today's date", "date", "{date}"),
+        Snippet::new("Current time", "time", "{time}"),
+        Snippet::new("Email signature", "sig", "Best regards,\n<Your name>"),
     ]
 }
 
@@ -85,8 +85,8 @@ impl Snippet {
         );
         it.run_alt = Some(Action::Copy(text));
         it.group = "Snippets".into();
-        it.action_label = "Dán".into();
-        it.alt_label = "Chỉ copy".into();
+        it.action_label = "Paste".into();
+        it.alt_label = "Copy only".into();
         it
     }
 }
@@ -126,7 +126,7 @@ impl Provider for SnippetProvider {
         let now = (self.now)();
         let snippets = self.snippets.read();
         if q.is_empty() {
-            // Nothing typed: the most used ("Hay dùng").
+            // Nothing typed: the most used (most used).
             let all: Vec<Item> = snippets.iter().map(|s| s.to_item(now)).collect();
             return self.usage.ranked(&all, 8);
         }
@@ -162,12 +162,12 @@ mod tests {
     fn exact_keyword_first() {
         let p = SnippetProvider::new(default_snippets(), || AT, Arc::new(Usage::in_memory()));
         let r = p.search("sig");
-        assert_eq!(r[0].title, "Chữ ký email");
+        assert_eq!(r[0].title, "Email signature");
         assert_eq!(r[0].kind, "sig  ·  Snippet");
         assert!(r[0].score >= 950);
-        assert_eq!(r[0].run, Action::Paste("Trân trọng,\r\n<Tên của bạn>".into()));
-        assert_eq!(r[0].run_alt, Some(Action::Copy("Trân trọng,\r\n<Tên của bạn>".into())));
-        let r = p.search("ngay");
+        assert_eq!(r[0].run, Action::Paste("Best regards,\r\n<Your name>".into()));
+        assert_eq!(r[0].run_alt, Some(Action::Copy("Best regards,\r\n<Your name>".into())));
+        let r = p.search("date");
         assert_eq!(r[0].run, Action::Paste("05/09/2026".into()));
         assert!(p.search("").is_empty());
         assert!(p.search("zzqqxx").is_empty());

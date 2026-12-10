@@ -51,7 +51,7 @@ pub(crate) fn placement(region: Region, work: Region, w: i32, h: i32) -> (Region
 
 /// What the indicator says.
 pub(crate) fn status_text(frames: u32, height: u32) -> String {
-    format!("Đang chụp cuộn · {frames} khung · {height} px · Esc để dừng")
+    format!("Capturing · frames: {frames} · {height} px · Esc to stop")
 }
 
 pub(crate) struct Indicator {
@@ -94,7 +94,7 @@ impl Render for Indicator {
                         .cursor_pointer()
                         .bg(rgb(0x0014_b8a6))
                         .text_color(rgb(0x0000_0000))
-                        .child("Dừng")
+                        .child("Stop")
                         .on_mouse_down(MouseButton::Left, move |_, _, _| stop()),
                 )
             })
@@ -244,6 +244,6 @@ mod tests {
 
     #[test]
     fn text_says_how_far_and_how_to_stop() {
-        assert_eq!(status_text(3, 2400), "Đang chụp cuộn · 3 khung · 2400 px · Esc để dừng");
+        assert_eq!(status_text(3, 2400), "Capturing · frames: 3 · 2400 px · Esc to stop");
     }
 }

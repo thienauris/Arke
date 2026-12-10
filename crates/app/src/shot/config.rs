@@ -73,7 +73,7 @@ pub(crate) const EXTRA_SHORTCUTS: [(&str, &str, &str); 16] = [
     ("TYPE_CANCEL", "Cancel current selection", "Ctrl+Backspace"),
     ("TAKE_SCREENSHOT", "Capture the active window", "Print"),
     ("TAKE_REGION_SCREENSHOT", "Capture a region (select with the mouse)", "Ctrl+Print"),
-    ("TAKE_SCROLL_SCREENSHOT", "Chụp cuộn trang (chọn vùng rồi Enter)", ""),
+    ("TAKE_SCROLL_SCREENSHOT", "Capture a scrolling page (select an area, then press Enter)", ""),
 ];
 
 /// The shortcuts that work in every program: window, region, scrolling (none until set).

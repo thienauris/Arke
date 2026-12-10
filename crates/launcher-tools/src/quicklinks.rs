@@ -90,10 +90,10 @@ pub fn default_quicklinks() -> Vec<Quicklink> {
         Quicklink::new("g", "Google", "https://www.google.com/search?q={query}"),
         Quicklink::new("yt", "YouTube", "https://www.youtube.com/results?search_query={query}"),
         Quicklink::new("gh", "GitHub", "https://github.com/search?q={query}"),
-        Quicklink::new("w", "Wikipedia", "https://vi.wikipedia.org/w/index.php?search={query}"),
+        Quicklink::new("w", "Wikipedia", "https://en.wikipedia.org/w/index.php?search={query}"),
         Quicklink::new("map", "Google Maps", "https://www.google.com/maps/search/{query}"),
-        Quicklink::new("dich", "Google Dịch", "https://translate.google.com/?sl=auto&tl=vi&text={query}"),
-        Quicklink::new("dl", "Thư mục Downloads", r"%USERPROFILE%\Downloads"),
+        Quicklink::new("tr", "Google Translate", "https://translate.google.com/?sl=auto&tl=vi&text={query}"),
+        Quicklink::new("dl", "Downloads folder", r"%USERPROFILE%\Downloads"),
     ]
 }
 
@@ -119,7 +119,7 @@ impl QuicklinkProvider {
     fn catalog_item(l: &Quicklink) -> Item {
         let mut it = Item::new(&l.name, "Quicklink", Action::Open(l.expand("")), &format!("{} quicklink", l.keyword));
         it.group = "Quicklinks".into();
-        it.action_label = "Mở link".into();
+        it.action_label = "Open link".into();
         if l.takes_query() {
             // Wanting a query with nothing typed: fill "yt " instead of opening an empty page.
             it.fill = Some(format!("{} ", l.keyword));
@@ -137,7 +137,7 @@ impl Provider for QuicklinkProvider {
         let q = norm(raw.trim());
         let links = self.links.read();
         if q.is_empty() {
-            // Nothing typed: the most used ("Hay dùng").
+            // Nothing typed: the most used (most used).
             let all: Vec<Item> = links.iter().map(Self::catalog_item).collect();
             return self.usage.ranked(&all, 8);
         }
@@ -148,7 +148,7 @@ impl Provider for QuicklinkProvider {
                 let mut it = Item::new(&format!("{}: {sq}", l.name), "Quicklink", Action::Open(l.expand(sq)), "");
                 it.tracked = false;
                 it.group = "Quicklinks".into();
-                it.action_label = "Mở link".into();
+                it.action_label = "Open link".into();
                 it.score = 9_000;
                 res.push(it);
             }
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(r[0].fill.as_deref(), Some("yt "));
         // A folder link has nothing to fill
         let r = p.search("downloads");
-        assert_eq!(r[0].title, "Thư mục Downloads");
+        assert_eq!(r[0].title, "Downloads folder");
         assert!(r[0].fill.is_none());
     }
 }

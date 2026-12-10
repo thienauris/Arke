@@ -215,10 +215,10 @@ fn state_machine(r: &mut Vec<String>) {
     d.pointer_down(pt(30.0, 30.0));
     check(r, "the text tool opens an editor", d.editing.is_some() && d.drag == super::doc::Drag::None, String::new);
     if let Some(e) = d.editing.as_mut() {
-        e.text = "Xin chào".into();
+        e.text = "Hello there".into();
     }
     d.commit_text();
-    check(r, "committed text becomes a layer", d.objs.len() == 1 && d.objs[0].text == "Xin chào", String::new);
+    check(r, "committed text becomes a layer", d.objs.len() == 1 && d.objs[0].text == "Hello there", String::new);
     d.press(Tool::Text);
     let hit = d.double_click(pt(32.0, 32.0));
     check(r, "a double click edits the text", hit && d.editing.is_some(), String::new);
@@ -228,7 +228,7 @@ fn state_machine(r: &mut Vec<String>) {
     d.commit_text();
     check(r, "emptied text removes the layer", d.objs.is_empty(), String::new);
     d.do_undo();
-    check(r, "and it can be undone", d.objs.len() == 1 && d.objs[0].text == "Xin chào", String::new);
+    check(r, "and it can be undone", d.objs.len() == 1 && d.objs[0].text == "Hello there", String::new);
 
     // layers
     let mut d = Doc::new(Rgb(255, 0, 0));

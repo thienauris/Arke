@@ -13,7 +13,6 @@ shot.page:
   ru: "Скриншот"
   fr: "Capture"
   ko: "스크린샷"
-  vi: "Shot"
 shot.group_general:
   en: "General"
   zh-TW: "General"
@@ -25,7 +24,6 @@ shot.group_general:
   ru: "General"
   fr: "General"
   ko: "General"
-  vi: "Chung"
 shot.group_interface:
   en: "Interface"
   zh-TW: "Interface"
@@ -37,7 +35,6 @@ shot.group_interface:
   ru: "Interface"
   fr: "Interface"
   ko: "Interface"
-  vi: "Giao diện"
 shot.group_filename:
   en: "Filename Editor"
   zh-TW: "Filename Editor"
@@ -49,7 +46,6 @@ shot.group_filename:
   ru: "Filename Editor"
   fr: "Filename Editor"
   ko: "Filename Editor"
-  vi: "Tên tệp"
 shot.group_keys:
   en: "Shortcuts"
   zh-TW: "Shortcuts"
@@ -61,7 +57,6 @@ shot.group_keys:
   ru: "Shortcuts"
   fr: "Shortcuts"
   ko: "Shortcuts"
-  vi: "Phím tắt"
 shot.flags:
   en: "Options"
   zh-TW: "Options"
@@ -73,7 +68,6 @@ shot.flags:
   ru: "Options"
   fr: "Options"
   ko: "Options"
-  vi: "Tuỳ chọn"
 shot.save_path:
   en: "Save Path"
   zh-TW: "Save Path"
@@ -85,7 +79,6 @@ shot.save_path:
   ru: "Save Path"
   fr: "Save Path"
   ko: "Save Path"
-  vi: "Thư mục lưu"
 shot.save_path_desc:
   en: "The folder screenshots are saved to (it must exist)"
   zh-TW: "The folder screenshots are saved to (it must exist)"
@@ -97,7 +90,6 @@ shot.save_path_desc:
   ru: "The folder screenshots are saved to (it must exist)"
   fr: "The folder screenshots are saved to (it must exist)"
   ko: "The folder screenshots are saved to (it must exist)"
-  vi: "Thư mục lưu ảnh chụp (phải có sẵn)"
 shot.save_ext:
   en: "Preferred save file extension"
   zh-TW: "Preferred save file extension"
@@ -109,7 +101,6 @@ shot.save_ext:
   ru: "Preferred save file extension"
   fr: "Preferred save file extension"
   ko: "Preferred save file extension"
-  vi: "Đuôi tệp ưa dùng"
 shot.undo:
   en: "Undo limit"
   zh-TW: "Undo limit"
@@ -121,7 +112,6 @@ shot.undo:
   ru: "Undo limit"
   fr: "Undo limit"
   ko: "Undo limit"
-  vi: "Số bước hoàn tác"
 shot.jpeg:
   en: "JPEG Quality"
   zh-TW: "JPEG Quality"
@@ -133,7 +123,6 @@ shot.jpeg:
   ru: "JPEG Quality"
   fr: "JPEG Quality"
   ko: "JPEG Quality"
-  vi: "Chất lượng JPEG"
 shot.geometry:
   en: "Selection Geometry Display"
   zh-TW: "Selection Geometry Display"
@@ -145,7 +134,6 @@ shot.geometry:
   ru: "Selection Geometry Display"
   fr: "Selection Geometry Display"
   ko: "Selection Geometry Display"
-  vi: "Hiện kích thước vùng chọn"
 shot.geometry_time:
   en: "Display duration (ms)"
   zh-TW: "Display duration (ms)"
@@ -157,7 +145,6 @@ shot.geometry_time:
   ru: "Display duration (ms)"
   fr: "Display duration (ms)"
   ko: "Display duration (ms)"
-  vi: "Thời gian hiện (ms)"
 shot.geometry_time_desc:
   en: "0 = always"
   zh-TW: "0 = always"
@@ -169,7 +156,6 @@ shot.geometry_time_desc:
   ru: "0 = always"
   fr: "0 = always"
   ko: "0 = always"
-  vi: "0 = luôn hiện"
 shot.config_file:
   en: "Configuration File"
   zh-TW: "Configuration File"
@@ -181,7 +167,6 @@ shot.config_file:
   ru: "Configuration File"
   fr: "Configuration File"
   ko: "Configuration File"
-  vi: "Tệp cấu hình"
 shot.ui_color:
   en: "UI Color Editor: main color"
   zh-TW: "UI Color Editor: main color"
@@ -193,7 +178,6 @@ shot.ui_color:
   ru: "UI Color Editor: main color"
   fr: "UI Color Editor: main color"
   ko: "UI Color Editor: main color"
-  vi: "Màu giao diện: màu chính"
 shot.contrast_color:
   en: "UI Color Editor: contrast color"
   zh-TW: "UI Color Editor: contrast color"
@@ -205,7 +189,6 @@ shot.contrast_color:
   ru: "UI Color Editor: contrast color"
   fr: "UI Color Editor: contrast color"
   ko: "UI Color Editor: contrast color"
-  vi: "Màu giao diện: màu tương phản"
 shot.color_desc:
   en: "As #rrggbb"
   zh-TW: "As #rrggbb"
@@ -217,7 +200,6 @@ shot.color_desc:
   ru: "As #rrggbb"
   fr: "As #rrggbb"
   ko: "As #rrggbb"
-  vi: "Dạng #rrggbb"
 shot.opacity:
   en: "Opacity of area outside selection"
   zh-TW: "Opacity of area outside selection"
@@ -229,7 +211,6 @@ shot.opacity:
   ru: "Opacity of area outside selection"
   fr: "Opacity of area outside selection"
   ko: "Opacity of area outside selection"
-  vi: "Độ mờ vùng ngoài vùng chọn"
 shot.palette:
   en: "Colorpicker Editor"
   zh-TW: "Colorpicker Editor"
@@ -241,7 +222,6 @@ shot.palette:
   ru: "Colorpicker Editor"
   fr: "Colorpicker Editor"
   ko: "Colorpicker Editor"
-  vi: "Bảng màu"
 shot.palette_desc:
   en: "Colors separated by commas; picker opens the color picker (3 or more)"
   zh-TW: "Colors separated by commas; picker opens the color picker (3 or more)"
@@ -253,7 +233,6 @@ shot.palette_desc:
   ru: "Colors separated by commas; picker opens the color picker (3 or more)"
   fr: "Colors separated by commas; picker opens the color picker (3 or more)"
   ko: "Colors separated by commas; picker opens the color picker (3 or more)"
-  vi: "Các màu cách nhau bằng dấu phẩy; picker mở bộ chọn màu (từ 3 màu)"
 shot.palette_reset:
   en: "Reset"
   zh-TW: "Reset"
@@ -265,7 +244,6 @@ shot.palette_reset:
   ru: "Reset"
   fr: "Reset"
   ko: "Reset"
-  vi: "Mặc định"
 shot.buttons:
   en: "Button Selection"
   zh-TW: "Button Selection"
@@ -277,7 +255,6 @@ shot.buttons:
   ru: "Button Selection"
   fr: "Button Selection"
   ko: "Button Selection"
-  vi: "Chọn nút công cụ"
 shot.select_all:
   en: "Select All"
   zh-TW: "Select All"
@@ -289,7 +266,6 @@ shot.select_all:
   ru: "Select All"
   fr: "Select All"
   ko: "Select All"
-  vi: "Chọn tất cả"
 shot.select_all_button:
   en: "Select All"
   zh-TW: "Select All"
@@ -301,7 +277,6 @@ shot.select_all_button:
   ru: "Select All"
   fr: "Select All"
   ko: "Select All"
-  vi: "Chọn tất cả"
 shot.pattern:
   en: "Edit the name of your captures"
   zh-TW: "Edit the name of your captures"
@@ -313,7 +288,6 @@ shot.pattern:
   ru: "Edit the name of your captures"
   fr: "Edit the name of your captures"
   ko: "Edit the name of your captures"
-  vi: "Sửa tên ảnh chụp"
 shot.pattern_desc:
   en: "Pieces such as %F_%H-%M are filled with the date and time"
   zh-TW: "Pieces such as %F_%H-%M are filled with the date and time"
@@ -325,7 +299,6 @@ shot.pattern_desc:
   ru: "Pieces such as %F_%H-%M are filled with the date and time"
   fr: "Pieces such as %F_%H-%M are filled with the date and time"
   ko: "Pieces such as %F_%H-%M are filled with the date and time"
-  vi: "Các mảnh như %F_%H-%M được thay bằng ngày giờ"
 shot.pattern_clear:
   en: "Clear"
   zh-TW: "Clear"
@@ -337,7 +310,6 @@ shot.pattern_clear:
   ru: "Clear"
   fr: "Clear"
   ko: "Clear"
-  vi: "Xoá"
 shot.preview:
   en: "Preview"
   zh-TW: "Preview"
@@ -349,7 +321,6 @@ shot.preview:
   ru: "Preview"
   fr: "Preview"
   ko: "Preview"
-  vi: "Xem trước"
 shot.specifiers:
   en: "Add to the name"
   zh-TW: "Add to the name"
@@ -361,7 +332,6 @@ shot.specifiers:
   ru: "Add to the name"
   fr: "Add to the name"
   ko: "Add to the name"
-  vi: "Thêm vào tên"
 shot.specifiers_desc:
   en: "Click to append"
   zh-TW: "Click to append"
@@ -373,7 +343,6 @@ shot.specifiers_desc:
   ru: "Click to append"
   fr: "Click to append"
   ko: "Click to append"
-  vi: "Bấm để thêm vào cuối"
 shot.global:
   en: "Print and Ctrl+Print work in every program"
   zh-TW: "Print and Ctrl+Print work in every program"
@@ -385,7 +354,6 @@ shot.global:
   ru: "Print and Ctrl+Print work in every program"
   fr: "Print and Ctrl+Print work in every program"
   ko: "Print and Ctrl+Print work in every program"
-  vi: "Print và Ctrl+Print dùng được ở mọi chương trình"
 shot.global_desc:
   en: "They are released while a shortcut is being recorded"
   zh-TW: "They are released while a shortcut is being recorded"
@@ -397,7 +365,6 @@ shot.global_desc:
   ru: "They are released while a shortcut is being recorded"
   fr: "They are released while a shortcut is being recorded"
   ko: "They are released while a shortcut is being recorded"
-  vi: "Chúng được nhả ra khi đang ghi phím tắt"
 shot.print_taken:
   en: "Another program holds the Print key"
   zh-TW: "Another program holds the Print key"
@@ -409,7 +376,6 @@ shot.print_taken:
   ru: "Another program holds the Print key"
   fr: "Another program holds the Print key"
   ko: "Another program holds the Print key"
-  vi: "Một chương trình khác đang giữ phím Print"
 shot.print_taken_desc:
   en: "Often the Snipping Tool: turn off its Print Screen shortcut in Settings > Accessibility > Keyboard"
   zh-TW: "Often the Snipping Tool: turn off its Print Screen shortcut in Settings > Accessibility > Keyboard"
@@ -421,7 +387,6 @@ shot.print_taken_desc:
   ru: "Often the Snipping Tool: turn off its Print Screen shortcut in Settings > Accessibility > Keyboard"
   fr: "Often the Snipping Tool: turn off its Print Screen shortcut in Settings > Accessibility > Keyboard"
   ko: "Often the Snipping Tool: turn off its Print Screen shortcut in Settings > Accessibility > Keyboard"
-  vi: "Thường là Snipping Tool: tắt phím Print Screen của nó ở Cài đặt > Trợ năng > Bàn phím"
 shot.recheck:
   en: "Check again"
   zh-TW: "Check again"
@@ -433,7 +398,6 @@ shot.recheck:
   ru: "Check again"
   fr: "Check again"
   ko: "Check again"
-  vi: "Kiểm tra lại"
 shot.keys:
   en: "Shortcuts"
   zh-TW: "Shortcuts"
@@ -445,7 +409,6 @@ shot.keys:
   ru: "Shortcuts"
   fr: "Shortcuts"
   ko: "Shortcuts"
-  vi: "Phím tắt"
 shot.press:
   en: "Press a key... (Esc: cancel, Backspace: none)"
   zh-TW: "Press a key... (Esc: cancel, Backspace: none)"
@@ -457,7 +420,6 @@ shot.press:
   ru: "Press a key... (Esc: cancel, Backspace: none)"
   fr: "Press a key... (Esc: cancel, Backspace: none)"
   ko: "Press a key... (Esc: cancel, Backspace: none)"
-  vi: "Bấm một phím... (Esc: huỷ, Backspace: bỏ phím)"
 shot.none:
   en: "None"
   zh-TW: "None"
@@ -469,7 +431,6 @@ shot.none:
   ru: "None"
   fr: "None"
   ko: "None"
-  vi: "Không có"
 shot.default:
   en: "Default"
   zh-TW: "Default"
@@ -481,7 +442,6 @@ shot.default:
   ru: "Default"
   fr: "Default"
   ko: "Default"
-  vi: "Mặc định"
 shot.taken:
   en: "Unable to set the shortcut %{key}. It is already used by another action."
   zh-TW: "Unable to set the shortcut %{key}. It is already used by another action."
@@ -493,7 +453,6 @@ shot.taken:
   ru: "Unable to set the shortcut %{key}. It is already used by another action."
   fr: "Unable to set the shortcut %{key}. It is already used by another action."
   ko: "Unable to set the shortcut %{key}. It is already used by another action."
-  vi: "Không đặt được phím %{key}. Một thao tác khác đã dùng nó."
 shot.reset:
   en: "Reset"
   zh-TW: "Reset"
@@ -505,7 +464,6 @@ shot.reset:
   ru: "Reset"
   fr: "Reset"
   ko: "Reset"
-  vi: "Đặt lại"
 shot.reset_confirm:
   en: "Click again to reset"
   zh-TW: "Click again to reset"
@@ -517,7 +475,6 @@ shot.reset_confirm:
   ru: "Click again to reset"
   fr: "Click again to reset"
   ko: "Click again to reset"
-  vi: "Bấm lần nữa để đặt lại"
 shot.range_1_999:
   en: "1 to 999"
   zh-TW: "1 to 999"
@@ -529,7 +486,6 @@ shot.range_1_999:
   ru: "1 to 999"
   fr: "1 to 999"
   ko: "1 to 999"
-  vi: "Từ 1 đến 999"
 shot.range_0_100:
   en: "0 to 100"
   zh-TW: "0 to 100"
@@ -541,7 +497,6 @@ shot.range_0_100:
   ru: "0 to 100"
   fr: "0 to 100"
   ko: "0 to 100"
-  vi: "Từ 0 đến 100"
 shot.group_scroll:
   en: "Scrolling capture"
   zh-TW: "Scrolling capture"
@@ -553,7 +508,6 @@ shot.group_scroll:
   ru: "Scrolling capture"
   fr: "Scrolling capture"
   ko: "Scrolling capture"
-  vi: "Chụp cuộn"
 shot.scroll_method:
   en: "How to scroll"
   zh-TW: "How to scroll"
@@ -565,7 +519,6 @@ shot.scroll_method:
   ru: "How to scroll"
   fr: "How to scroll"
   ko: "How to scroll"
-  vi: "Cách cuộn"
 shot.scroll_method_desc:
   en: "If a program does not move, try another way"
   zh-TW: "If a program does not move, try another way"
@@ -577,7 +530,6 @@ shot.scroll_method_desc:
   ru: "If a program does not move, try another way"
   fr: "If a program does not move, try another way"
   ko: "If a program does not move, try another way"
-  vi: "Nếu cửa sổ không cuộn, thử cách khác"
 shot.scroll_amount:
   en: "Steps per frame"
   zh-TW: "Steps per frame"
@@ -589,7 +541,6 @@ shot.scroll_amount:
   ru: "Steps per frame"
   fr: "Steps per frame"
   ko: "Steps per frame"
-  vi: "Số bước cuộn mỗi khung"
 shot.scroll_amount_desc:
   en: "Wheel notches or arrow presses, 0 to 20 (0 = automatic)"
   zh-TW: "Wheel notches or arrow presses, 0 to 20 (0 = automatic)"
@@ -601,7 +552,6 @@ shot.scroll_amount_desc:
   ru: "Wheel notches or arrow presses, 0 to 20 (0 = automatic)"
   fr: "Wheel notches or arrow presses, 0 to 20 (0 = automatic)"
   ko: "Wheel notches or arrow presses, 0 to 20 (0 = automatic)"
-  vi: "Số nấc con lăn hoặc lần bấm mũi tên, 0 đến 20 (0 = tự chọn)"
 shot.scroll_delay:
   en: "Wait after scrolling (ms)"
   zh-TW: "Wait after scrolling (ms)"
@@ -613,7 +563,6 @@ shot.scroll_delay:
   ru: "Wait after scrolling (ms)"
   fr: "Wait after scrolling (ms)"
   ko: "Wait after scrolling (ms)"
-  vi: "Thời gian chờ sau khi cuộn (ms)"
 shot.scroll_delay_desc:
   en: "0 to 5000; raise it for pages that load slowly"
   zh-TW: "0 to 5000; raise it for pages that load slowly"
@@ -625,7 +574,6 @@ shot.scroll_delay_desc:
   ru: "0 to 5000; raise it for pages that load slowly"
   fr: "0 to 5000; raise it for pages that load slowly"
   ko: "0 to 5000; raise it for pages that load slowly"
-  vi: "0 đến 5000; tăng lên nếu trang tải chậm"
 shot.scroll_top:
   en: "Go to the top first"
   zh-TW: "Go to the top first"
@@ -637,7 +585,6 @@ shot.scroll_top:
   ru: "Go to the top first"
   fr: "Go to the top first"
   ko: "Go to the top first"
-  vi: "Về đầu trang trước khi chụp"
 shot.scroll_top_desc:
   en: "Otherwise the capture starts where the page is"
   zh-TW: "Otherwise the capture starts where the page is"
@@ -649,7 +596,6 @@ shot.scroll_top_desc:
   ru: "Otherwise the capture starts where the page is"
   fr: "Otherwise the capture starts where the page is"
   ko: "Otherwise the capture starts where the page is"
-  vi: "Tắt thì chụp từ chỗ đang xem"
 shot.scroll_height:
   en: "Maximum height (pixels)"
   zh-TW: "Maximum height (pixels)"
@@ -661,7 +607,6 @@ shot.scroll_height:
   ru: "Maximum height (pixels)"
   fr: "Maximum height (pixels)"
   ko: "Maximum height (pixels)"
-  vi: "Chiều cao tối đa (px)"
 shot.scroll_height_desc:
   en: "500 to 100000"
   zh-TW: "500 to 100000"
@@ -673,7 +618,6 @@ shot.scroll_height_desc:
   ru: "500 to 100000"
   fr: "500 to 100000"
   ko: "500 to 100000"
-  vi: "500 đến 100000"
 shot.scroll_cut:
   en: "Keep only the scrolling part"
   zh-TW: "Keep only the scrolling part"
@@ -685,7 +629,6 @@ shot.scroll_cut:
   ru: "Keep only the scrolling part"
   fr: "Keep only the scrolling part"
   ko: "Keep only the scrolling part"
-  vi: "Chỉ lấy phần cuộn được"
 shot.scroll_cut_desc:
   en: "Cut off sidebars and the taskbar beside the page; otherwise they appear once"
   zh-TW: "Cut off sidebars and the taskbar beside the page; otherwise they appear once"
@@ -697,4 +640,3 @@ shot.scroll_cut_desc:
   ru: "Cut off sidebars and the taskbar beside the page; otherwise they appear once"
   fr: "Cut off sidebars and the taskbar beside the page; otherwise they appear once"
   ko: "Cut off sidebars and the taskbar beside the page; otherwise they appear once"
-  vi: "Bật: cắt bỏ cột menu, thanh tác vụ bên cạnh trang. Tắt: giữ lại một lần"

@@ -1,4 +1,4 @@
-//! "Chụp cuộn" as the user sees it: the region comes from the overlay, the driver and the
+//! "Scrolling capture" as the user sees it: the region comes from the overlay, the driver and the
 //! stitcher (`shot/scroll/`) make the long picture while a small indicator outside the region
 //! counts the frames, and the result opens in the editor, which scrolls and zooms.
 //!

@@ -797,6 +797,8 @@ pub(crate) enum Language {
     System,
     ZhTw,
     ZhCn,
+    /// Also reads `vi`, a choice this fork offered for a while.
+    #[serde(alias = "vi")]
     En,
     Ja,
     De,
@@ -805,8 +807,6 @@ pub(crate) enum Language {
     Ru,
     Fr,
     Ko,
-    /// Tiếng Việt: only the launcher's texts are translated; the rest falls back to English.
-    Vi,
 }
 
 impl Language {
@@ -827,7 +827,6 @@ impl Language {
             Self::Ru => "ru".into(),
             Self::Fr => "fr".into(),
             Self::Ko => "ko".into(),
-            Self::Vi => "vi".into(),
         }
     }
 }

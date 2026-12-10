@@ -29,7 +29,7 @@ pub struct Item {
     pub alt_label: String,
     /// Emoji or glyph drawn as the icon.
     pub glyph: String,
-    /// Counted in "Hay dùng" (most used).
+    /// Counted in the most used rows.
     pub tracked: bool,
     /// When set, Enter puts this text in the search box instead of running.
     pub fill: Option<String>,

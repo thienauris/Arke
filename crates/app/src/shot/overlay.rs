@@ -3,10 +3,10 @@
 //! (Shift: symmetric), drag inside to move, arrows nudge, Enter / double click keeps it,
 //! Esc closes (`capture.go`: `newCapture`, `paint`, `pointerDown/Drag/Up`, `key`).
 //!
-//! The "Chụp cuộn" button, or Enter on an overlay opened for a scrolling capture, closes the
+//! The "Scrolling capture" button, or Enter on an overlay opened for a scrolling capture, closes the
 //! overlay and hands the region to `scroll_ui`.
 //!
-//! Opened to pick a window ("Chụp cuộn cửa sổ"), there is nothing to drag: the box that scrolls
+//! Opened to pick a window ("Scrolling window capture"), there is nothing to drag: the box that scrolls
 //! under the pointer is highlighted (`scroll/pick.rs`) and a click scrolls it.
 //!
 //! The screenshot is taken *before* the window exists (off the UI thread), so the overlay is
@@ -141,7 +141,7 @@ pub(crate) fn start_scroll(cx: &mut App) {
     start_for(None, Purpose::Scroll, cx);
 }
 
-/// The overlay of "Chụp cuộn cửa sổ": point at what to scroll and click.
+/// The overlay of "Scrolling window capture": point at what to scroll and click.
 pub(crate) fn start_pick(cx: &mut App) {
     start_for(None, Purpose::Pick, cx);
 }
@@ -882,7 +882,7 @@ impl Focusable for Overlay {
     }
 }
 
-/// The bar with "Chụp cuộn" before Copy (or at its end). It is not one of flameshot.ini's
+/// The bar with "Scrolling capture" before Copy (or at its end). It is not one of flameshot.ini's
 /// buttons, so it is there whatever `buttons=` says.
 fn with_scroll(mut buttons: Vec<Tool>) -> Vec<Tool> {
     let at = buttons.iter().position(|t| *t == Tool::Copy).unwrap_or(buttons.len());
@@ -1112,9 +1112,9 @@ impl Render for Overlay {
         }
         if self.scrolling && !self.done {
             let hint = if self.picking {
-                "Chụp cuộn cửa sổ: rê chuột lên khung cần cuộn rồi bấm chuột · Esc để dừng"
+                "Scrolling window capture: point at the area to scroll and click · Esc to cancel"
             } else {
-                "Chụp cuộn: kéo chọn vùng cuộn được, rồi bấm Enter · W: bấm chọn cả khung · Esc để thoát"
+                "Scrolling capture: drag over a scrollable area, then press Enter · W: pick a whole pane · Esc to exit"
             };
             root = root.child(
                 div().absolute().top(px(12.)).left_0().w(px(w)).flex().justify_center().child(

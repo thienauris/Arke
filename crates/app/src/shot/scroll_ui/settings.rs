@@ -1,4 +1,4 @@
-//! The options of the scrolling capture (Settings > Shot > Chụp cuộn), kept in `flameshot.ini`
+//! The options of the scrolling capture (Settings > Shot > Scrolling capture), kept in `flameshot.ini`
 //! beside Flameshot's own, under names it does not use.
 
 use std::time::Duration;
@@ -15,10 +15,10 @@ pub(crate) const CUT_KEY: &str = "scrollCutSides";
 
 /// The ways of scrolling: the word in the file, the label, what the driver is told.
 pub(crate) const METHODS: [(&str, &str, Method); 4] = [
-    ("wheel", "Con lăn chuột", Method::Wheel),
-    ("message", "Con lăn (gửi cửa sổ)", Method::WheelMessage),
-    ("pagedown", "Phím Page Down", Method::PageDown),
-    ("arrow", "Phím mũi tên", Method::ArrowDown),
+    ("wheel", "Mouse wheel", Method::Wheel),
+    ("message", "Wheel (window message)", Method::WheelMessage),
+    ("pagedown", "Page Down key", Method::PageDown),
+    ("arrow", "Down arrow key", Method::ArrowDown),
 ];
 
 /// (default, lowest, highest) of the numbers. Steps per frame: 0 lets the driver choose by the

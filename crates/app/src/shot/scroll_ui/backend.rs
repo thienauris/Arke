@@ -62,15 +62,15 @@ pub(super) fn start(
     driver::start(region, None, settings.options(), stitcher, move |result| {
         done(match result {
             Ok(outcome) => finish(outcome.stitcher.inner.finish(), outcome.frames, outcome.stop),
-            Err(Error::NoTarget) => Err("Không tìm thấy cửa sổ nào để cuộn trong vùng chọn".to_owned()),
-            Err(Error::EmptyRegion) => Err("Vùng chọn trống".to_owned()),
+            Err(Error::NoTarget) => Err("No window to scroll in the selected area".to_owned()),
+            Err(Error::EmptyRegion) => Err("The selection is empty".to_owned()),
         });
     })
 }
 
 fn finish(image: RgbaImage, frames: u32, stop: Stop) -> Result<Done, String> {
     if image.width() == 0 || image.height() == 0 {
-        return Err(format!("Chưa chụp được khung nào ({stop:?})"));
+        return Err(format!("No frames were captured ({stop:?})"));
     }
     Ok(Done { image, frames, why: format!("{stop:?}") })
 }

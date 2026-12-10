@@ -1,6 +1,6 @@
 //! `arke.exe --shot-selftest-scroll-real <report>`: the scrolling capture of a real program, for
 //! trying a page by hand. `ARKE_SCROLL_REAL` says what: `x,y,w,h` (a region, physical pixels) or
-//! `pick:x,y` (what "Chụp cuộn cửa sổ" would take at that point). The picture is saved as
+//! `pick:x,y` (what "Scrolling window capture" would take at that point). The picture is saved as
 //! `<report>.png`; with `ARKE_SCROLL_FRAMES=<folder>` every frame is saved there too, for the
 //! stitcher self-test. Moves the real mouse: run it when nobody is using the machine.
 

@@ -471,7 +471,7 @@ pub(super) fn config_file(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyE
     )
 }
 
-// ----------------------------------------------------------------------------- Chụp cuộn
+// ----------------------------------------------------------------------------- Scrolling capture
 
 pub(super) fn scroll_method(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     let options: Vec<(usize, Cow<'static, str>)> = scroll::METHODS
@@ -728,7 +728,7 @@ pub(super) fn keys_note(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEle
             Icon::Info,
             SharedString::from(warning),
             None,
-            button("shot-snipping-off", SharedString::from("Tắt Snipping Tool"), |_, _, cx| {
+            button("shot-snipping-off", SharedString::from("Turn off Snipping Tool"), |_, _, cx| {
                 crate::shot::turn_off_snipping(cx);
                 changed(cx);
             }),

@@ -1,4 +1,4 @@
-//! "Chụp cuộn cửa sổ": the box that scrolls under a point of the screen, as FastStone's
+//! "Scrolling window capture": the box that scrolls under a point of the screen, as FastStone's
 //! "Capture Scrolling Window" highlights it. Arke's own windows (the overlay doing the asking) are
 //! looked through. In order:
 //!

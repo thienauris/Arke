@@ -102,8 +102,8 @@ const fn ti(
     ToolInfo { tool, key, name, desc, icon, shortcut, drawing }
 }
 
-/// The "Chụp cuộn" button.
-pub static SCROLL: ToolInfo = ti(Tool::Scroll, "ARKE_SCROLL", "Chụp cuộn", "Chụp cuộn trang trong vùng chọn", "arrow-line-down", "", false);
+/// The "Scrolling capture" button.
+pub static SCROLL: ToolInfo = ti(Tool::Scroll, "ARKE_SCROLL", "Scrolling capture", "Capture a scrolling page in the selection", "arrow-line-down", "", false);
 
 /// Flameshot's button order.
 pub static TOOLS: [ToolInfo; 21] = [
@@ -147,7 +147,7 @@ pub static EXTRA_SHORTCUTS: [(&str, &str, &str); 16] = [
     ("TYPE_CANCEL", "Cancel current selection", "Ctrl+Backspace"),
     ("TAKE_SCREENSHOT", "Capture the active window", "Print"),
     ("TAKE_REGION_SCREENSHOT", "Capture a region (select with the mouse)", "Ctrl+Print"),
-    ("TAKE_SCROLL_SCREENSHOT", "Chụp cuộn trang (chọn vùng rồi Enter)", ""),
+    ("TAKE_SCROLL_SCREENSHOT", "Capture a scrolling page (select an area, then press Enter)", ""),
 ];
 
 /// Tools that need no per-object data are the buttons; `default_buttons` is what shows when

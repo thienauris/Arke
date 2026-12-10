@@ -90,6 +90,8 @@ jobs:
           name: clip-shots
           path: ${{ runner.temp }}/clip-shots
           retention-days: 14
+      - name: test launcher tools
+        run: cargo test --release -p arke-launcher-tools -- --test-threads=1
       - name: test arke-convert
         run: cargo test --release -p arke-convert -- --test-threads=1
       # For committing a Cargo.lock without having cargo locally.

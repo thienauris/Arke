@@ -214,10 +214,10 @@ fn explain(chord: &str, err: &HotkeyError) -> String {
     let shown = crate::launcher::chips(&chord.replace('-', "+")).join("+");
     if matches!(err, HotkeyError::Taken) {
         format!(
-            "{shown} đang bị ứng dụng khác dùng (có thể là FlameSharp hoặc Tinycast cũ). Tắt ứng dụng đó hoặc đổi phím. Arke thử lại mỗi 30 giây."
+            "{shown} is in use by another app (possibly FlameSharp or the old Tinycast). Close that app or choose another shortcut. Arke retries every 30 seconds."
         )
     } else {
-        format!("Không đăng ký được phím {shown} cho Shot. Đổi phím khác.")
+        format!("Couldn't register {shown} for Shot. Choose another shortcut.")
     }
 }
 
@@ -241,7 +241,7 @@ pub(crate) fn observe_status(cx: &mut App, f: impl FnMut(&mut App) + 'static) ->
 /// `Some` while Windows keeps Print Screen for the Snipping Tool; [`turn_off_snipping`] fixes it.
 pub(crate) fn snipping_warning(cx: &App) -> Option<String> {
     cx.try_global::<State>()?.snipping.then(|| {
-        "Windows đang mở Snipping Tool khi bấm Print Screen. Tắt nó để Print chụp bằng Shot (có thể cần đăng xuất rồi đăng nhập lại)."
+        "Print Screen opens Snipping Tool. Turn that off so it captures with Shot (you may need to sign out and back in)."
             .to_owned()
     })
 }

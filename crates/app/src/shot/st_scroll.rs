@@ -6,7 +6,7 @@
 //! scrolls with the wheel, the scroll messages and the keys.
 //!
 //! The test goes the user's way: the overlay opens on the real screen with the window selected,
-//! the real mouse clicks "Chụp cuộn" on the bar, and the picture is read from the editor that
+//! the real mouse clicks "Scrolling capture" on the bar, and the picture is read from the editor that
 //! opens. It must be the page: the exact height, every line once and in place (no repeat, no
 //! gap), the header only at the top, and no pixel of a colour the page does not have (the overlay,
 //! its frame, its buttons, the indicator or a dimmed screen would be one).
@@ -15,7 +15,7 @@
 //! unit tests all use the same one. With a report file, the stitched picture is saved beside it as
 //! `<report>.png`.
 //!
-//! A second round is "Chụp cuộn cửa sổ" on a desk: the same page with, left of it, a fake
+//! A second round is "Scrolling window capture" on a desk: the same page with, left of it, a fake
 //! taskbar, a fixed sidebar and a sidebar that scrolls at its own speed, all in one window. The
 //! real mouse points at it, the highlight must be the window, and a click scrolls it. The page must
 //! come out whole and nothing beside it may appear twice.
@@ -349,7 +349,7 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             let mut lines = vec![format!("monitor {:?}, dpi {}", monitor.bounds, monitor.dpi)];
             let mut ok = through_the_button(&monitor, report.as_deref(), &mut lines, cx).await;
             cx.background_executor().timer(Duration::from_millis(800)).await;
-            lines.push("--- Chụp cuộn cửa sổ, with a taskbar and sidebars".into());
+            lines.push("--- Scrolling window capture, with a taskbar and sidebars".into());
             ok &= through_the_pick(&monitor, report.as_deref(), &mut lines, cx).await;
             cx.background_executor().timer(Duration::from_millis(500)).await;
             crate::crashlog::flush(Duration::from_millis(500));
@@ -453,7 +453,7 @@ async fn through_the_button(monitor: &MonitorInfo, report: Option<&str>, lines: 
     lines.push(format!("overlay: selected {selected:?}, the window is {local:?}: {}", verdict(selected == local)));
     ok &= selected == local;
     let Some((x, y)) = button else {
-        lines.push("FAIL: the bar never showed the Chụp cuộn button".into());
+        lines.push("FAIL: the bar never showed the Scrolling capture button".into());
         let _ = over.update(cx, |v, window, cx| v.close(window, cx));
         return false;
     };
@@ -490,7 +490,7 @@ fn save(img: &RgbaImage, report: Option<&str>, ext: &str, lines: &mut Vec<String
     }
 }
 
-/// "Chụp cuộn cửa sổ": the pointer on the desk window, the highlight, a click.
+/// "Scrolling window capture": the pointer on the desk window, the highlight, a click.
 async fn through_the_pick(monitor: &MonitorInfo, report: Option<&str>, lines: &mut Vec<String>, cx: &mut AsyncApp) -> bool {
     let frame = Region::new(monitor.work.x + 200, monitor.work.y + 80, (SIDES_W + WIDTH) as i32, VIEW_H as i32);
     if frame.intersect(&monitor.work) != frame {

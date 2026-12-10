@@ -54,7 +54,7 @@ pub(crate) fn open_ready(
 ) -> Option<WindowHandle<AnnotView>> {
     let scale = monitor.scale();
     let (w, h) = window_size(image.width(), (monitor.work.w, monitor.work.h), scale);
-    let title = format!("Shot — ảnh chụp cuộn {} × {}", image.width(), image.height());
+    let title = format!("Shot — scrolling capture {} × {}", image.width(), image.height());
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(w), px(h)), cx)),
         titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
