@@ -22,6 +22,14 @@ pub(crate) fn get(cx: &App) -> Settings {
         .map_or_else(load, |p| p.0.clone())
 }
 
+/// Reads the settings once, so that [`get`] (asked on every frame of the slide) never goes
+/// to the disk.
+pub(super) fn prime(cx: &mut App) {
+    if !cx.has_global::<Prefs>() {
+        cx.set_global(Prefs(load()));
+    }
+}
+
 /// Changes the settings: saved at once, and everything showing them redraws.
 pub(crate) fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     let mut settings = get(cx);

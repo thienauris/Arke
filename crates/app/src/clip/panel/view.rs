@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, ClickEvent, Context, Div,
+    AnyElement, App, Bounds, ClickEvent, Context, Div,
     DispatchPhase, Entity, ExternalPaths, FocusHandle, Focusable, KeyBinding, ListAlignment,
     ListState, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, Render,
     Rgba, ScrollDelta, ScrollWheelEvent, SharedString, StyledImage as _, Subscription, Window,
@@ -21,6 +21,7 @@ use super::Open;
 use super::dropping::{self, LetGo, SPLIT_ZONE, Spot};
 use super::entry::{Backend, Content, Entry, FileRef, Part, Picture};
 use super::rows::{self, Filter, Row};
+use super::slide::Slide;
 use super::{prefs, text, winpos};
 use crate::assets::Icon;
 use crate::clip::format::{format_bytes, preview_text};
@@ -37,7 +38,12 @@ actions!(clip_panel, [Up, Down, CopyOnly, PinSelected, RemoveSelected, NextFilte
 const CONTEXT: &str = "ClipPanel";
 /// The panel's width at 100%.
 const WIDTH: f32 = 384.;
-const SLIDE: Duration = Duration::from_millis(220);
+/// A window that stops drawing is still hidden this long after it was told to close.
+const HIDE_ANYWAY: Duration = Duration::from_millis(600);
+/// The same for a paste, which wants the other window back now.
+const HIDE_NOW: Duration = Duration::from_millis(60);
+/// A drag whose end was never reported is forgotten this long after the button came up.
+const DRAG_LOST: Duration = Duration::from_millis(600);
 /// The pointer may leave a hover-opened panel this long before it closes.
 const LEAVE_GRACE: Duration = Duration::from_millis(250);
 /// How often a panel opened by the edge looks for the pointer.
@@ -119,8 +125,13 @@ pub(super) struct PanelView {
     /// Bundles shown unfolded.
     expanded: HashSet<String>,
     open: Option<Open>,
-    /// Bumped on every open and close: it restarts the slide and cancels what waits.
+    /// Bumped on every open and close: it cancels what waits.
     generation: usize,
+    slide: Slide,
+    /// Closed, and the window is to be hidden once the slide is over.
+    hide_pending: bool,
+    /// The panel asked for the keyboard (Alt+C, or a click in the search box).
+    keyboard: bool,
     opened_at: Instant,
     hwnd: isize,
     previous: isize,
@@ -276,6 +287,9 @@ impl PanelView {
             expanded: HashSet::new(),
             open: None,
             generation: 0,
+            slide: Slide::default(),
+            hide_pending: false,
+            keyboard: false,
             opened_at: Instant::now(),
             hwnd: winpos::hwnd(window).unwrap_or(0),
             previous: 0,
@@ -294,9 +308,14 @@ impl PanelView {
         }
     }
 
-    /// Whether the panel was opened by a key (it then has the keyboard, and losing it closes it).
-    fn had_keyboard(&self) -> bool {
-        self.open == Some(Open::Key)
+    /// Whether the panel has had the keyboard: losing it then closes it.
+    const fn had_keyboard(&self) -> bool {
+        self.keyboard
+    }
+
+    /// Something is being typed in the search box.
+    fn typing(&self) -> bool {
+        self.keyboard && !self.query.trim().is_empty() && winpos::foreground() == self.hwnd
     }
 
     pub(super) const fn is_open(&self) -> bool {
@@ -323,6 +342,14 @@ impl PanelView {
         let place = winpos::place(f32::from(theme::scaled_px(WIDTH)), &s);
         self.previous = winpos::foreground();
         self.rect = Some(place.rect);
+        // Still on its way out: it turns back from where it is.
+        if winpos::visible(self.hwnd) {
+            self.slide.head(1., Instant::now());
+        } else {
+            self.slide = Slide::appear();
+        }
+        self.hide_pending = false;
+        self.keyboard = how == Open::Key;
         self.open = Some(how);
         self.drag = None;
         self.generation += 1;
@@ -343,6 +370,7 @@ impl PanelView {
     }
 
     fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keyboard = true;
         winpos::focus(cx, self.hwnd);
         window.focus(&self.input.focus_handle(cx), cx);
     }
@@ -353,12 +381,28 @@ impl PanelView {
             return;
         }
         self.generation += 1;
+        self.slide.head(0., Instant::now());
+        self.hide_after(HIDE_ANYWAY, cx);
+    }
+
+    /// Hides at once (a paste: the other window needs the focus back now), after one empty
+    /// frame.
+    fn close_now(&mut self, cx: &mut Context<Self>) {
+        self.open = None;
+        self.generation += 1;
+        self.slide.vanish();
+        self.hide_after(HIDE_NOW, cx);
+    }
+
+    /// The window is hidden when the slide has been drawn to its end, or after `at_most`.
+    fn hide_after(&mut self, at_most: Duration, cx: &mut Context<Self>) {
+        self.hide_pending = true;
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SLIDE).await;
+            cx.background_executor().timer(at_most).await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation == generation {
-                    this.put_away(cx);
+                    this.finish_hide(cx);
                 }
             });
         })
@@ -366,11 +410,11 @@ impl PanelView {
         cx.notify();
     }
 
-    /// Hides at once (a paste: the other window needs the focus back now).
-    fn close_now(&mut self, cx: &mut Context<Self>) {
-        self.open = None;
-        self.generation += 1;
-        self.put_away(cx);
+    fn finish_hide(&mut self, cx: &mut Context<Self>) {
+        if self.hide_pending && self.open.is_none() {
+            self.hide_pending = false;
+            self.put_away(cx);
+        }
     }
 
     fn put_away(&mut self, cx: &mut Context<Self>) {
@@ -579,14 +623,22 @@ impl PanelView {
         let generation = self.generation;
         cx.spawn_in(window, async move |this, cx| {
             let mut away: Option<Instant> = None;
+            let mut released: Option<Instant> = None;
             loop {
                 cx.background_executor().timer(POINTER_EVERY).await;
                 let go_on = this.update_in(cx, |this, window, cx| {
                     if this.generation != generation || this.open != Some(Open::Hover) {
                         return false;
                     }
-                    // While dragging, `drag_moved` watches instead.
+                    if this.drag.is_none() || winpos::button_down() {
+                        released = None;
+                    } else if released.get_or_insert_with(Instant::now).elapsed() >= DRAG_LOST {
+                        this.drag = None;
+                        cx.notify();
+                    }
+                    // While dragging, `drag_moved` watches instead; while typing, it stays.
                     let near = this.drag.is_some()
+                        || this.typing()
                         || winpos::cursor().is_none_or(|at| winpos::keeps_open(rect, right, at));
                     if near {
                         away = None;
@@ -853,14 +905,13 @@ impl PanelView {
                                 })),
                         )
                     })
-                    // The panel opened by the pointer has no keyboard until the box is clicked.
+                    // The panel opened by the pointer has no keyboard until the box is
+                    // clicked. It still closes when the pointer leaves, unless something
+                    // has been typed.
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            if this.open == Some(Open::Hover) {
-                                this.open = Some(Open::Key);
-                                this.opened_at = Instant::now();
-                            }
+                            this.opened_at = Instant::now();
                             this.take_keyboard(window, cx);
                         }),
                     ),
@@ -1572,6 +1623,7 @@ impl Focusable for PanelView {
 
 impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let started = Instant::now();
         self.glide_step(window);
         // Only what this frame lays out can be dropped on.
         self.layout.cards.borrow_mut().clear();
@@ -1580,7 +1632,18 @@ impl Render for PanelView {
         // The corners against the screen edge are pushed past it, so only the free ones round.
         let tuck = f32::from(theme::r_12());
         let width = f32::from(window.viewport_size().width);
-        let open = self.open.is_some();
+        // The window stays where it is; only what is in it moves, once per screen refresh.
+        let slide = self.slide.frame(Instant::now(), winpos::visible(self.hwnd));
+        if slide.moving {
+            window.request_animation_frame();
+        } else if self.hide_pending {
+            let this = cx.entity();
+            cx.defer(move |cx| this.update(cx, |this, cx| this.finish_hide(cx)));
+        }
+        if let Some(report) = self.slide.report() {
+            log::info!("clip panel: {report}");
+        }
+        let away = (1. - slide.shown) * width;
         let blade = div()
             .absolute()
             .top_0()
@@ -1599,15 +1662,10 @@ impl Render for PanelView {
             .child(self.chips(cx))
             .child(self.list_area(cx))
             .child(self.footer(cx))
-            .with_animation(
-                ("clip-slide", self.generation),
-                Animation::new(SLIDE).with_easing(gpui::ease_out_quint()),
-                move |el, t| {
-                    let shown = if open { t } else { 1. - t };
-                    let away = (1. - shown) * width;
-                    el.left(px(if right { away } else { -tuck - away }))
-                },
-            );
+            .left(px(if right { away } else { -tuck - away }));
+        if started.elapsed() > Duration::from_millis(10) {
+            log::info!("clip panel: slow render: {:?}", started.elapsed());
+        }
         div()
             .id("clip-panel")
             .key_context(CONTEXT)

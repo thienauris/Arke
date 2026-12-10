@@ -111,6 +111,16 @@ pub(super) fn foreground() -> isize {
     imp::foreground()
 }
 
+/// Whether the window is on screen.
+pub(super) fn visible(hwnd: isize) -> bool {
+    imp::visible(hwnd)
+}
+
+/// Whether a mouse button is held.
+pub(super) fn button_down() -> bool {
+    imp::button_down()
+}
+
 /// The pointer, in physical screen pixels.
 pub(super) fn cursor() -> Option<(i32, i32)> {
     #[cfg(windows)]
@@ -183,6 +193,22 @@ mod imp {
         }
     }
 
+    pub(super) fn visible(hwnd: isize) -> bool {
+        // SAFETY: a plain query.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(handle(hwnd)) }.as_bool()
+    }
+
+    pub(super) fn button_down() -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
+        };
+        [VK_LBUTTON, VK_RBUTTON].iter().any(|key| {
+            // SAFETY: a plain query.
+            let state = unsafe { GetAsyncKeyState(i32::from(key.0)) };
+            state < 0
+        })
+    }
+
     /// Where the drawn area starts on the screen.
     pub(super) fn client_origin(hwnd: isize) -> Option<(i32, i32)> {
         let mut origin = POINT::default();
@@ -242,6 +268,12 @@ mod imp {
 mod imp {
     pub(super) fn show(_: isize, _: (i32, i32, i32, i32), _: bool) {}
     pub(super) fn focus(_: isize) {}
+    pub(super) fn visible(_: isize) -> bool {
+        true
+    }
+    pub(super) fn button_down() -> bool {
+        false
+    }
     pub(super) fn client_origin(_: isize) -> Option<(i32, i32)> {
         None
     }

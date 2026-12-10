@@ -13,6 +13,7 @@ mod dropping;
 mod entry;
 pub(crate) mod prefs;
 mod rows;
+mod slide;
 pub(super) mod selftest;
 mod text;
 mod view;
@@ -47,6 +48,7 @@ impl Global for Panel {}
 /// Makes the panel's window, hidden. Once per process, UI thread. False when it cannot be made.
 pub(crate) fn init(backend: Rc<dyn Backend>, cx: &mut App) -> bool {
     view::bind_keys(cx);
+    prefs::prime(cx);
     let Some(window) = view::create(backend, cx) else {
         return false;
     };
