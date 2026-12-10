@@ -6,10 +6,19 @@
 //! rows are compared by hash, a fixed header is detected as well as a fixed footer, and every
 //! possible shift is scored (so a few changed rows, like a blinking caret, do not break it).
 //!
+//!
+//! A region may hold things that do not scroll with the page: a fixed sidebar, one scrolling on
+//! its own, the taskbar. Only the columns that moved are joined (`columns.rs`); the ones left and
+//! right of them are taken once, from the first frame (or cut off).
+//!
 //! Usage: [`Stitcher::push`] every frame (top to bottom, all the same width) and stop on
 //! anything but [`Progress::Added`]; [`Stitcher::finish`] returns the picture.
 
-use image::RgbaImage;
+use std::ops::Range;
+
+use image::{Rgba, RgbaImage};
+
+use super::columns::{self, Strips};
 
 /// The tallest picture made unless asked otherwise: still under the 16384 px a GPU texture can
 /// have.
@@ -41,6 +50,14 @@ pub(crate) struct Stitcher {
     /// The last frame taken into the picture; the picture ends with its bottom rows.
     prev: Option<RgbaImage>,
     last_shift: Option<usize>,
+    /// The first frame: what stands beside the scrolling columns is taken from it.
+    first: Option<RgbaImage>,
+    /// For each pixel column: pairs of frames in which it scrolled, less those in which it did
+    /// not. Empty until a pair told.
+    columns: Vec<i32>,
+    /// Rows at the bottom that no pair saw move: a fixed footer.
+    footer: Option<usize>,
+    cut_sides: bool,
 }
 
 impl Default for Stitcher {
@@ -61,7 +78,34 @@ impl Stitcher {
             canvas: Vec::new(),
             prev: None,
             last_shift: None,
+            first: None,
+            columns: Vec::new(),
+            footer: None,
+            cut_sides: false,
         }
+    }
+
+    /// Leave out what is left and right of the scrolling columns, instead of keeping it once.
+    pub(crate) fn cut_sides(mut self, cut: bool) -> Self {
+        self.cut_sides = cut;
+        self
+    }
+
+    /// The pixel columns that scroll: all of them until a pair of frames showed otherwise.
+    pub(crate) fn scrolling_columns(&self) -> Range<usize> {
+        let w = self.width as usize;
+        let mut best = 0..0;
+        let mut from = 0;
+        for x in 0..=self.columns.len() {
+            if self.columns.get(x).is_some_and(|v| *v > 0) {
+                continue;
+            }
+            if x - from > best.len() {
+                best = from..x;
+            }
+            from = x + 1;
+        }
+        if best.is_empty() { 0..w } else { best }
     }
 
     /// Height of the picture so far.
@@ -81,6 +125,7 @@ impl Stitcher {
             }
             self.width = w;
             self.canvas = frame.as_raw().clone();
+            self.first = Some(frame.clone());
             self.prev = Some(frame);
             return self.grown(0);
         };
@@ -106,6 +151,13 @@ impl Stitcher {
         let start = ph - cut - found.shift;
         self.canvas.extend_from_slice(&frame.as_raw()[start * stride..]);
         self.last_shift = Some(found.shift);
+        self.footer = Some(self.footer.map_or(found.bottom, |f| f.min(found.bottom)));
+        if let Some(span) = found.columns {
+            self.columns.resize(w as usize, 0);
+            for (x, v) in self.columns.iter_mut().enumerate() {
+                *v += if span.contains(&x) { 1 } else { -1 };
+            }
+        }
         self.prev = Some(frame);
         self.grown(before)
     }
@@ -121,9 +173,52 @@ impl Stitcher {
     }
 
     /// The finished picture (0×0 when no frame was pushed).
-    pub(crate) fn finish(self) -> RgbaImage {
+    pub(crate) fn finish(mut self) -> RgbaImage {
         let h = self.height();
-        RgbaImage::from_raw(self.width, h, self.canvas).unwrap_or_else(|| RgbaImage::new(0, 0))
+        let span = self.scrolling_columns();
+        let whole = span == (0..self.width as usize);
+        if !whole && !self.cut_sides {
+            self.still_sides(&span);
+        }
+        let out = RgbaImage::from_raw(self.width, h, self.canvas).unwrap_or_else(|| RgbaImage::new(0, 0));
+        if whole || !self.cut_sides {
+            return out;
+        }
+        image::imageops::crop_imm(&out, span.start as u32, 0, span.len() as u32, h).to_image()
+    }
+
+    /// Redraws the columns beside `span` so that what stands there appears once: the first
+    /// frame's rows at the top, its footer rows at the bottom, plain background between.
+    fn still_sides(&mut self, span: &Range<usize>) {
+        let Some(first) = &self.first else { return };
+        let (w, h) = (self.width as usize, self.height() as usize);
+        let fh = first.height() as usize;
+        if h <= fh {
+            return;
+        }
+        // A "footer" taller than this is blank space that happened to look alike.
+        let footer = self.footer.filter(|f| *f <= fh / 4).unwrap_or(0);
+        let top = fh - footer;
+        for side in [0..span.start, span.end..w] {
+            if side.is_empty() {
+                continue;
+            }
+            let background = commonest(first, &side, top);
+            for y in 0..h {
+                let from = if y < top {
+                    Some(y)
+                } else if y >= h - footer {
+                    Some(y + fh - h)
+                } else {
+                    None
+                };
+                let to = &mut self.canvas[(y * w + side.start) * 4..(y * w + side.end) * 4];
+                match from {
+                    Some(f) => to.copy_from_slice(&first.as_raw()[(f * w + side.start) * 4..(f * w + side.end) * 4]),
+                    None => to.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&background.0)),
+                }
+            }
+        }
     }
 }
 
@@ -134,6 +229,20 @@ struct Found {
     bottom: usize,
     /// Rows both frames show, between the fixed top and bottom.
     overlap: usize,
+    /// The columns that moved, when they could be told apart.
+    columns: Option<Range<usize>>,
+}
+
+/// The colour most of the columns `side` have in the first `rows` rows.
+fn commonest(img: &RgbaImage, side: &Range<usize>, rows: usize) -> Rgba<u8> {
+    let mut seen = std::collections::HashMap::<[u8; 4], u32>::new();
+    for y in 0..rows {
+        for x in side.clone() {
+            *seen.entry(img.get_pixel(x as u32, y as u32).0).or_default() += 1;
+        }
+    }
+    let best = seen.into_iter().max_by_key(|(colour, n)| (*n, *colour));
+    Rgba(best.map_or([255; 4], |b| b.0))
 }
 
 enum Align {
@@ -174,32 +283,37 @@ fn align(prev: &RgbaImage, cur: &RgbaImage, hint: Option<usize>) -> Align {
     let w = cur.width() as usize;
     // The sides hold scrollbars and other things that move on their own.
     let side = (w / 20).max(50).min(w / 4);
-    // The whole width first; then narrower strips, for pages with a sidebar that does not
-    // scroll.
-    let spans = [
-        (side, w - side),
-        (w / 3, w * 2 / 3),
-        (w / 2, w * 4 / 5),
-        (w / 5, w / 2),
-    ];
-    for (i, &(x0, x1)) in spans.iter().enumerate() {
-        if x1 <= x0 {
+    if prev.height() == cur.height() {
+        let a = row_hashes(prev, side, w - side);
+        let b = row_hashes(cur, side, w - side);
+        let changed = a.iter().zip(&b).filter(|(a, b)| a != b).count();
+        // A caret or a small spinner is not a scroll.
+        if changed <= a.len() / 50 {
+            return Align::Same;
+        }
+    }
+    // Find what moved and by how much, then place the frame by those columns alone.
+    let (a, b) = (Strips::new(prev), Strips::new(cur));
+    for d in columns::shifts(&a, &b) {
+        let Some(span) = columns::scrolling(prev, cur, &a, &b, d) else {
+            continue;
+        };
+        if span.len() < (w / 10).min(64) {
             continue;
         }
-        let a = row_hashes(prev, x0, x1);
-        let b = row_hashes(cur, x0, x1);
-        if i == 0 && a.len() == b.len() {
-            let changed = a.iter().zip(&b).filter(|(a, b)| a != b).count();
-            // A caret or a small spinner is not a scroll.
-            if changed <= a.len() / 50 {
-                return Align::Same;
-            }
-        }
-        if let Some(found) = best_shift(&a, &b, hint) {
+        // The sides of a wide span still hold scrollbars and the like.
+        let inset = (span.len() / 40).min(side);
+        let (x0, x1) = (span.start + inset, span.end - inset);
+        if let Some(mut found) = best_shift(&row_hashes(prev, x0, x1), &row_hashes(cur, x0, x1), hint) {
+            found.columns = Some(span);
             return Align::Shift(found);
         }
     }
-    Align::None
+    // The columns could not be told apart (very little on the page): the middle as a whole.
+    match best_shift(&row_hashes(prev, side, w - side), &row_hashes(cur, side, w - side), hint) {
+        Some(found) => Align::Shift(found),
+        None => Align::None,
+    }
 }
 
 fn best_shift(a: &[u64], b: &[u64], hint: Option<usize>) -> Option<Found> {
@@ -255,7 +369,7 @@ fn best_shift(a: &[u64], b: &[u64], hint: Option<usize>) -> Option<Found> {
     if ratio(same, other) >= pick.2 {
         return None;
     }
-    Some(Found { shift: pick.0, bottom, overlap: pick.3 })
+    Some(Found { shift: pick.0, bottom, overlap: pick.3, columns: None })
 }
 
 #[cfg(test)]
@@ -371,6 +485,57 @@ mod tests {
             assert!(matches!(s.push(f), Progress::Added { .. }), "at {at}");
         }
         assert_eq!(s.height(), 1200);
+    }
+
+    use super::super::stitch_selftest::Desk;
+
+    /// Scrolls a desk (taskbar, sidebars, page with a header and a footer) and checks that the
+    /// page is whole and everything beside it appears once.
+    fn desk(own_sidebar: bool, step: usize) {
+        let desk = Desk::new(own_sidebar);
+        let end = desk.page.last_offset();
+        let mut s = Stitcher::new();
+        let mut at = 0;
+        loop {
+            let p = s.push(desk.frame(at));
+            assert!(matches!(p, Progress::Added { .. }), "step {step} at {at}: {p:?}");
+            if at == end {
+                break;
+            }
+            at = (at + step).min(end);
+        }
+        assert_eq!(s.push(desk.frame(end)), Progress::Unchanged);
+        let columns = s.scrolling_columns();
+        let out = s.finish();
+        desk.check(&out, end, &columns).unwrap_or_else(|e| panic!("step {step}, columns {columns:?}: {e}"));
+    }
+
+    #[test]
+    fn taskbar_and_fixed_sidebar_appear_once() {
+        for step in [90, 200, 310] {
+            desk(false, step);
+        }
+    }
+
+    #[test]
+    fn a_sidebar_scrolling_at_its_own_speed_appears_once() {
+        for step in [90, 200, 310] {
+            desk(true, step);
+        }
+    }
+
+    #[test]
+    fn the_sides_can_be_cut_off() {
+        let desk = Desk::new(true);
+        let mut s = Stitcher::new().cut_sides(true);
+        for at in [0usize, 200, 400] {
+            assert!(matches!(s.push(desk.frame(at)), Progress::Added { .. }), "at {at}");
+        }
+        let columns = s.scrolling_columns();
+        let out = s.finish();
+        assert_eq!(out.width() as usize, columns.len());
+        assert!((columns.len() as u32).abs_diff(Desk::PAGE_W) <= 40, "{columns:?}");
+        assert_eq!(out.height(), desk.page.expected(400).height());
     }
 
     #[test]

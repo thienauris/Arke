@@ -11,6 +11,7 @@ pub(crate) const AMOUNT_KEY: &str = "scrollAmount";
 pub(crate) const DELAY_KEY: &str = "scrollDelay";
 pub(crate) const TOP_KEY: &str = "scrollToTop";
 pub(crate) const HEIGHT_KEY: &str = "scrollMaxHeight";
+pub(crate) const CUT_KEY: &str = "scrollCutSides";
 
 /// The ways of scrolling: the word in the file, the label, what the driver is told.
 pub(crate) const METHODS: [(&str, &str, Method); 4] = [
@@ -36,6 +37,9 @@ pub(crate) struct Settings {
     pub(crate) delay_ms: u64,
     pub(crate) to_top: bool,
     pub(crate) max_height: u32,
+    /// Leave out what does not scroll left and right of the page (a sidebar, the taskbar),
+    /// instead of keeping it once.
+    pub(crate) cut_sides: bool,
 }
 
 impl Settings {
@@ -53,6 +57,7 @@ impl Settings {
             delay_ms: u64::from(int(DELAY_KEY, DELAY)),
             to_top: c.flag(TOP_KEY, true),
             max_height: int(HEIGHT_KEY, HEIGHT),
+            cut_sides: c.flag(CUT_KEY, false),
         }
     }
 
@@ -85,7 +90,7 @@ mod tests {
     #[test]
     fn defaults() {
         let s = Settings::read(&Config::default());
-        assert_eq!(s, Settings { method: 0, amount: 0, delay_ms: 200, to_top: true, max_height: 16_000 });
+        assert_eq!(s, Settings { method: 0, amount: 0, delay_ms: 200, to_top: true, max_height: 16_000, cut_sides: false });
     }
 
     #[test]
@@ -94,7 +99,7 @@ mod tests {
             "read",
             "[General]\r\nscrollMethod=pagedown\r\nscrollAmount=3\r\nscrollDelay=999999\r\nscrollToTop=false\r\nscrollMaxHeight=4000\r\n",
         ));
-        assert_eq!(s, Settings { method: 2, amount: 3, delay_ms: 200, to_top: false, max_height: 4000 });
+        assert_eq!(s, Settings { method: 2, amount: 3, delay_ms: 200, to_top: false, max_height: 4000, cut_sides: false });
         assert_eq!(s.options().method, Method::PageDown);
         assert!(!s.options().start_at_top);
     }

@@ -54,6 +54,7 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
         "scroll-ui" => super::st_scroll_ui::run(report),
         "scroll" => super::st_scroll::run(report),
         "scroll-page" => super::st_scroll::page_process(report),
+        "scroll-real" => super::scroll::st_real::run(report),
         other => {
             eprintln!("unknown Shot selftest part: {other}");
             ExitCode::FAILURE

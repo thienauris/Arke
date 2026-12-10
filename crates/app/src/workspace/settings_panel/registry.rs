@@ -1767,6 +1767,13 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["scrolling capture", "limit"]),
     Row::new(
+        (P::Shot, G::ShotScroll, 60),
+        "shot-scroll-cut",
+        "shot.scroll_cut",
+        shot_page::scroll_cut,
+    )
+    .words(&["scrolling capture", "sidebar", "taskbar"]),
+    Row::new(
         (P::Shot, G::ShotKeys, 10),
         "shot-keys-note",
         "shot.global",

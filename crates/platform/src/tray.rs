@@ -18,4 +18,6 @@ pub enum TrayCommand {
     ShotWindow,
     /// Shot: capture a scrolling page
     ShotScroll,
+    /// Shot: click a window or box and capture all it scrolls
+    ShotScrollWindow,
 }

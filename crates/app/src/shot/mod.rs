@@ -270,6 +270,8 @@ pub(crate) enum Mode {
     Full,
     /// Pick a region, then scroll it into one tall picture (`scroll`).
     Scroll,
+    /// Click the window or box to scroll; nothing to drag (`scroll --window`).
+    ScrollWindow,
 }
 
 /// A region as the command line gives it.
@@ -342,6 +344,17 @@ pub(crate) fn capture_scroll(cx: &mut App) {
     start(
         Request {
             mode: Mode::Scroll,
+            ..Request::default()
+        },
+        cx,
+    );
+}
+
+/// Scrolling capture of whatever the user clicks (tray, palette).
+pub(crate) fn capture_scroll_window(cx: &mut App) {
+    start(
+        Request {
+            mode: Mode::ScrollWindow,
             ..Request::default()
         },
         cx,

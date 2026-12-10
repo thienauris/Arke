@@ -6,6 +6,9 @@
 //! The "Chụp cuộn" button, or Enter on an overlay opened for a scrolling capture, closes the
 //! overlay and hands the region to `scroll_ui`.
 //!
+//! Opened to pick a window ("Chụp cuộn cửa sổ"), there is nothing to drag: the box that scrolls
+//! under the pointer is highlighted (`scroll/pick.rs`) and a click scrolls it.
+//!
 //! The screenshot is taken *before* the window exists (off the UI thread), so the overlay is
 //! never in it. The window is placed with Win32 only after GPUI has released its borrow
 //! (`place`, like `launcher/winpos.rs`) and sized with `Window::resize`.
@@ -26,6 +29,7 @@ use super::annot::view::{AnnotEvent, AnnotView};
 use super::annot::Doc;
 use super::buttons;
 use super::export;
+use super::scroll::pick;
 use super::sel::{self, Rect};
 use super::{Capture, MonitorInfo, Region, Source};
 
@@ -129,15 +133,28 @@ pub(crate) type Group = Arc<std::sync::Mutex<Vec<gpui::AnyWindowHandle>>>;
 /// rectangle on the desktop, the window key) the monitor holding most of it takes the focus and
 /// starts with it selected.
 pub(crate) fn start(window: Option<Region>, cx: &mut App) {
-    start_for(window, false, cx);
+    start_for(window, Purpose::Capture, cx);
 }
 
 /// The overlay for a scrolling capture: the region is chosen the same way, Enter scrolls it.
 pub(crate) fn start_scroll(cx: &mut App) {
-    start_for(None, true, cx);
+    start_for(None, Purpose::Scroll, cx);
 }
 
-fn start_for(window: Option<Region>, scroll: bool, cx: &mut App) {
+/// The overlay of "Chụp cuộn cửa sổ": point at what to scroll and click.
+pub(crate) fn start_pick(cx: &mut App) {
+    start_for(None, Purpose::Pick, cx);
+}
+
+/// What an overlay is opened for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Capture,
+    Scroll,
+    Pick,
+}
+
+fn start_for(window: Option<Region>, purpose: Purpose, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut shots = cx.background_executor().spawn(async { grab_all() }).await;
         if shots.is_empty() {
@@ -158,8 +175,14 @@ fn start_for(window: Option<Region>, scroll: bool, cx: &mut App) {
             for (i, shot) in shots.into_iter().enumerate() {
                 let mode = if i == 0 { Mode::Foreground } else { Mode::Secondary };
                 if let Some(handle) = open_in(shot, mode, Some(group.clone()), cx) {
-                    if scroll {
-                        let _ = handle.update(cx, |view, _, cx| view.set_scrolling(cx));
+                    match purpose {
+                        Purpose::Capture => {}
+                        Purpose::Scroll => {
+                            let _ = handle.update(cx, |view, _, cx| view.set_scrolling(cx));
+                        }
+                        Purpose::Pick => {
+                            let _ = handle.update(cx, |view, _, cx| view.set_picking(cx));
+                        }
                     }
                     if let (0, Some(w)) = (i, window) {
                         let _ = handle.update(cx, |view, _, cx| view.preselect(w, cx));
@@ -241,6 +264,13 @@ pub(crate) struct Overlay {
     done: bool,
     /// Opened for a scrolling capture: accepting the selection scrolls it.
     scrolling: bool,
+    /// Pointing at what to scroll instead of dragging a region.
+    picking: bool,
+    /// The box under the pointer, physical pixels on the desktop.
+    picked: Option<Region>,
+    /// A question about the point is out; the pointer's newest place waits for its answer.
+    asking: bool,
+    ask_next: Option<(i32, i32)>,
     /// The editor over the screenshot: made when the first selection is done.
     annot: Option<gpui::Entity<AnnotView>>,
     /// The visible toolbar buttons, in order.
@@ -298,6 +328,10 @@ impl Overlay {
             native: None,
             done: false,
             scrolling: false,
+            picking: false,
+            picked: None,
+            asking: false,
+            ask_next: None,
             annot: None,
             buttons: Vec::new(),
             bar: Vec::new(),
@@ -344,6 +378,69 @@ impl Overlay {
     /// Enter and double click start a scrolling capture of the selection.
     pub(crate) fn set_scrolling(&mut self, cx: &mut Context<Self>) {
         self.scrolling = true;
+        cx.notify();
+    }
+
+    /// The pointer chooses a window or a box in it to scroll.
+    pub(crate) fn set_picking(&mut self, cx: &mut Context<Self>) {
+        self.scrolling = true;
+        self.picking = true;
+        self.has_sel = false;
+        cx.notify();
+    }
+
+    /// The box highlighted now, physical pixels on the desktop (self-test).
+    pub(crate) fn picked(&self) -> Option<Region> {
+        self.picked
+    }
+
+    /// The pointer is at (`x`, `y`) of the viewport: find what scrolls there, off the UI thread,
+    /// one question at a time.
+    fn point_at(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let k = self.k();
+        let origin = self.shot.monitor.bounds;
+        let at = (origin.x + (x * k) as i32, origin.y + (y * k) as i32);
+        if self.asking {
+            self.ask_next = Some(at);
+        } else {
+            self.ask(at, cx);
+        }
+    }
+
+    fn ask(&mut self, at: (i32, i32), cx: &mut Context<Self>) {
+        self.asking = true;
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_executor().spawn(async move { pick::at(at.0, at.1) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.asking = false;
+                this.highlight(found, cx);
+                if let Some(next) = this.ask_next.take() {
+                    this.ask(next, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn highlight(&mut self, found: Option<pick::Picked>, cx: &mut Context<Self>) {
+        if !self.picking || self.done {
+            return;
+        }
+        let m = self.shot.monitor.bounds;
+        let region = found.map(|f| f.region.intersect(&m)).filter(|r| !r.is_empty());
+        if region == self.picked {
+            return;
+        }
+        if let Some(f) = found {
+            log::debug!("shot: under the pointer: {:?} ({})", f.region, f.how);
+        }
+        self.picked = region;
+        self.has_sel = region.is_some();
+        if let Some(r) = region.map(|r| r.translate(-m.x, -m.y)) {
+            let k = self.k();
+            self.sel = Rect::new(r.x as f32 / k, r.y as f32 / k, r.w as f32 / k, r.h as f32 / k);
+            self.touch_badge();
+        }
         cx.notify();
     }
 
@@ -486,6 +583,8 @@ impl Overlay {
         match e.keystroke.key.as_str() {
             "escape" => self.close(window, cx),
             "enter" => self.accept(window, cx),
+            "w" if self.scrolling && !self.picking => self.set_picking(cx),
+            _ if self.picking => return,
             "a" if m.control => self.select_all(),
             "left" if m.shift => self.nudge(0.0, 0.0, -step, 0.0),
             "right" if m.shift => self.nudge(0.0, 0.0, step, 0.0),
@@ -579,7 +678,7 @@ impl Overlay {
 
     /// Makes the editor once a selection is done (the screenshot is copied into it once).
     fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.annot.is_some() || !self.has_sel || self.drag != Drag::None || self.view.0 <= 0.0 {
+        if self.picking || self.annot.is_some() || !self.has_sel || self.drag != Drag::None || self.view.0 <= 0.0 {
             return;
         }
         let scale = self.k();
@@ -650,11 +749,16 @@ impl Overlay {
     /// Closes the overlay, then makes the picture (the selection with its drawings) and does
     /// `what` with it, all off the UI thread but the pin window and the save dialog.
     fn finish(&mut self, what: Finish, window: &mut Window, cx: &mut Context<Self>) {
-        if self.done {
+        if self.done || (self.picking && self.picked.is_none()) {
             return;
         }
         let what = if self.scrolling && what == Finish::Accept { Finish::Scroll } else { what };
-        let local = self.selection();
+        let origin = self.shot.monitor.bounds;
+        // A picked box is taken to the pixel, not through the logical selection.
+        let local = match self.picked {
+            Some(r) if self.picking => r.translate(-origin.x, -origin.y),
+            _ => self.selection(),
+        };
         let shot = Arc::clone(&self.shot.image);
         let (objs, opts) = match &self.annot {
             Some(a) => {
@@ -667,7 +771,6 @@ impl Overlay {
         let crop = Rc { x: crop.x, y: crop.y, w: crop.w, h: crop.h };
         let scale = self.k();
         let monitors = self.shot.monitors.clone();
-        let origin = self.shot.monitor.bounds;
         let source = self.shot.source;
         log::info!("shot: {what:?} {}x{} at +{}+{} ({source:?})", local.w, local.h, local.x, local.y);
         self.close(window, cx);
@@ -729,6 +832,9 @@ impl Overlay {
     }
 
     fn cursor(&self) -> CursorStyle {
+        if self.picking {
+            return CursorStyle::PointingHand;
+        }
         let side = if self.drag == Drag::None {
             sel::mouse_side(self.sel, self.has_sel, self.mouse.0, self.mouse.1)
         } else {
@@ -898,6 +1004,14 @@ impl Render for Overlay {
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.refocus(window, cx);
                     let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
+                    if this.picking {
+                        if this.has_sel && this.sel.contains(x, y) {
+                            this.accept(window, cx);
+                        } else {
+                            this.point_at(x, y, cx);
+                        }
+                        return;
+                    }
                     if e.click_count >= 2 && this.has_sel && this.sel.contains(x, y) {
                         this.accept(window, cx);
                         return;
@@ -912,6 +1026,9 @@ impl Render for Overlay {
                     this.pointer_move(x, y, e.modifiers.shift);
                 } else {
                     this.mouse = (x, y);
+                    if this.picking {
+                        this.point_at(x, y, cx);
+                    }
                 }
                 cx.notify();
             }))
@@ -943,7 +1060,22 @@ impl Render for Overlay {
                         .border_1()
                         .border_color(accent),
                 );
-            for (fx, fy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.0, 0.5), (0.5, 0.0), (1.0, 0.5), (0.5, 1.0)] {
+            // Nothing to drag on a picked box: a thicker frame instead of handles.
+            if self.picking {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(px(s.x))
+                        .top(px(s.y))
+                        .w(px(s.w))
+                        .h(px(s.h))
+                        .border_3()
+                        .border_color(accent)
+                        .bg(look.accent(0x30)),
+                );
+            }
+            let handles = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.0, 0.5), (0.5, 0.0), (1.0, 0.5), (0.5, 1.0)];
+            for (fx, fy) in handles.into_iter().filter(|_| !self.picking) {
                 root = root.child(
                     div()
                         .absolute()
@@ -979,7 +1111,11 @@ impl Render for Overlay {
             root = root.child(fill(0.0, 0.0, w, h, dim));
         }
         if self.scrolling && !self.done {
-            let hint = "Chụp cuộn: kéo chọn vùng cuộn được, rồi bấm Enter · Esc để thoát";
+            let hint = if self.picking {
+                "Chụp cuộn cửa sổ: rê chuột lên khung cần cuộn rồi bấm chuột · Esc để dừng"
+            } else {
+                "Chụp cuộn: kéo chọn vùng cuộn được, rồi bấm Enter · W: bấm chọn cả khung · Esc để thoát"
+            };
             root = root.child(
                 div().absolute().top(px(12.)).left_0().w(px(w)).flex().justify_center().child(
                     div()

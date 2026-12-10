@@ -93,6 +93,97 @@ impl Page {
     }
 }
 
+/// A screen as a user's region often is: the taskbar at its left edge, a sidebar of the site
+/// that stays put (or scrolls at its own speed), a scrollbar-like gap, and the page.
+#[cfg(test)]
+pub(super) struct Desk {
+    pub(super) page: Page,
+    taskbar: RgbaImage,
+    fixed: RgbaImage,
+    /// A tall sidebar that moves a third as far as the page.
+    own: Option<RgbaImage>,
+}
+
+#[cfg(test)]
+impl Desk {
+    const H: u32 = 600;
+    const TASKBAR_W: u32 = 44;
+    const SIDE_W: u32 = 150;
+    pub(super) const PAGE_W: u32 = 600;
+    /// Where the page starts: not a multiple of a strip's width.
+    const PAGE_X: u32 = Self::TASKBAR_W + Self::SIDE_W + 3;
+
+    pub(super) fn new(own_sidebar: bool) -> Self {
+        let dark = |mut img: RgbaImage| {
+            for p in img.pixels_mut() {
+                if p.0 == [255, 255, 255, 255] {
+                    *p = Rgba([30, 30, 30, 255]);
+                }
+            }
+            img
+        };
+        let mut taskbar = RgbaImage::from_pixel(Self::TASKBAR_W, Self::H, Rgba([20, 20, 40, 255]));
+        for i in 0..8u32 {
+            let icon = text(32, 32, 77 + u64::from(i));
+            image::imageops::replace(&mut taskbar, &icon, 6, i64::from(20 + i * 70));
+        }
+        Self {
+            page: Page::new(Self::PAGE_W, Self::H, 2400, 70, 40),
+            taskbar,
+            fixed: dark(text(Self::SIDE_W, Self::H, 4242)),
+            own: own_sidebar.then(|| dark(text(Self::SIDE_W, 2400, 5151))),
+        }
+    }
+
+    fn width() -> u32 {
+        Self::PAGE_X + Self::PAGE_W
+    }
+
+    pub(super) fn frame(&self, offset: usize) -> RgbaImage {
+        let mut out = RgbaImage::from_pixel(Self::width(), Self::H, Rgba([30, 30, 30, 255]));
+        image::imageops::replace(&mut out, &self.taskbar, 0, 0);
+        let side = match &self.own {
+            Some(own) => own.view_rows(offset as u32 / 3, Self::H),
+            None => self.fixed.clone(),
+        };
+        image::imageops::replace(&mut out, &side, i64::from(Self::TASKBAR_W), 0);
+        image::imageops::replace(&mut out, &self.page.frame(offset), i64::from(Self::PAGE_X), 0);
+        out
+    }
+
+    /// The page is whole; left of it the first frame is there once, and below it nothing but one
+    /// flat colour (the footer's rows at the very bottom aside).
+    pub(super) fn check(&self, out: &RgbaImage, end: usize, columns: &std::ops::Range<usize>) -> Result<(), String> {
+        let want = self.page.expected(end);
+        if out.dimensions() != (Self::width(), want.height()) {
+            return Err(format!("size {:?}, want {}x{}", out.dimensions(), Self::width(), want.height()));
+        }
+        let page = image::imageops::crop_imm(out, Self::PAGE_X, 0, Self::PAGE_W, want.height()).to_image();
+        assert_same(&page, &want).map_err(|e| format!("the page: {e}"))?;
+        let left = Self::TASKBAR_W + Self::SIDE_W;
+        if columns.start < left as usize - 8 {
+            return Err(format!("a sidebar was taken as scrolling: {columns:?}"));
+        }
+        let first = self.frame(0);
+        // The footer is 40 rows; blank rows above it may count with it.
+        let top = Self::H - 80;
+        for y in 0..top {
+            for x in 0..left {
+                if out.get_pixel(x, y) != first.get_pixel(x, y) {
+                    return Err(format!("the sides at the top differ from the first frame at {x},{y}"));
+                }
+            }
+        }
+        for x in 0..left.min(columns.start as u32) {
+            let flat = out.get_pixel(x, Self::H);
+            if let Some(y) = (Self::H..out.height() - 80).find(|&y| out.get_pixel(x, y) != flat) {
+                return Err(format!("something repeats beside the page at {x},{y}"));
+            }
+        }
+        Ok(())
+    }
+}
+
 trait Rows {
     fn view_rows(&self, from: u32, rows: u32) -> RgbaImage;
 }

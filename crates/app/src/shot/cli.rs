@@ -23,7 +23,8 @@ Shot (screenshots):
   gui     Start a manual capture in GUI mode.
   screen  Capture a screenshot of the specified monitor.
   full    Capture screenshot of all monitors at the same time.
-  scroll  Choose a region, scroll it and stitch one tall picture (-d only).
+  scroll  Choose a region, scroll it and stitch one tall picture (-d, --window).
+          --window: click the window or box to scroll instead of dragging.
   config  Open the Shot configuration.
 
 Options (gui, screen, full):
@@ -141,15 +142,19 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
     Ok(Command::Capture(req))
 }
 
-/// `scroll [-d <ms>]`: what to do with the picture is chosen in its editor.
+/// `scroll [--window] [-d <ms>]`: what to do with the picture is chosen in its editor.
 fn parse_scroll(args: &[String]) -> Result<Command, String> {
     let bad = || "Invalid delay, it must be a number greater than 0".to_owned();
+    let (mode, args) = match args {
+        [first, rest @ ..] if matches!(first.as_str(), "-w" | "--window") => (Mode::ScrollWindow, rest),
+        _ => (Mode::Scroll, args),
+    };
     let delay_ms = match args {
         [] => 0,
         [flag, ms] if matches!(flag.as_str(), "-d" | "--delay") => ms.trim().parse().map_err(|_| bad())?,
-        _ => return Err("scroll only takes -d <ms>".into()),
+        _ => return Err("scroll only takes --window and -d <ms>".into()),
     };
-    Ok(Command::Capture(Request { mode: Mode::Scroll, delay_ms, ..Request::default() }))
+    Ok(Command::Capture(Request { mode, delay_ms, ..Request::default() }))
 }
 
 fn parse_config(args: &[String]) -> Result<Command, String> {
@@ -203,11 +208,14 @@ pub(crate) fn to_args(req: &Request) -> Vec<String> {
         match req.mode {
             Mode::Screen(_) => "screen",
             Mode::Full => "full",
-            Mode::Scroll => "scroll",
+            Mode::Scroll | Mode::ScrollWindow => "scroll",
             _ => "gui",
         }
         .to_owned(),
     ];
+    if req.mode == Mode::ScrollWindow {
+        out.push("--window".into());
+    }
     if let Mode::Screen(Some(n)) = req.mode {
         out.extend(["-n".into(), n.to_string()]);
     }

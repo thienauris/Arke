@@ -55,7 +55,10 @@ pub(super) fn start(
     progress: Arc<Progress>,
     done: impl FnOnce(Result<Done, String>) + Send + 'static,
 ) -> Handle {
-    let stitcher = Counted { inner: stitch::Stitcher::with_max_height(settings.max_height), progress };
+    let stitcher = Counted {
+        inner: stitch::Stitcher::with_max_height(settings.max_height).cut_sides(settings.cut_sides),
+        progress,
+    };
     driver::start(region, None, settings.options(), stitcher, move |result| {
         done(match result {
             Ok(outcome) => finish(outcome.stitcher.inner.finish(), outcome.frames, outcome.stop),

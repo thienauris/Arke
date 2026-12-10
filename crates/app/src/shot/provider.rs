@@ -1,5 +1,5 @@
-//! Shot in the command palette: "Chụp vùng", "Chụp cửa sổ", "Chụp cuộn", and, while Windows
-//! keeps Print Screen for the Snipping Tool, the row that turns that off.
+//! Shot in the command palette: "Chụp vùng", "Chụp cửa sổ", "Chụp cuộn", "Chụp cuộn cửa sổ",
+//! and, while Windows keeps Print Screen for the Snipping Tool, the row that turns that off.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -25,6 +25,7 @@ pub(crate) struct ShotProvider;
 const REGION: &str = "region";
 const WINDOW: &str = "window";
 const SCROLL: &str = "scroll";
+const SCROLL_WINDOW: &str = "scroll-window";
 const SNIP: &str = "snipping";
 
 fn rows() -> Vec<(&'static str, &'static str, String, &'static str)> {
@@ -33,6 +34,7 @@ fn rows() -> Vec<(&'static str, &'static str, String, &'static str)> {
         (REGION, "Chụp vùng", region, "chup vung region screenshot capture shot man hinh"),
         (WINDOW, "Chụp cửa sổ", window, "chup cua so window screenshot capture shot man hinh"),
         (SCROLL, "Chụp cuộn", scroll, "chup cuon trang dai scroll scrolling long page screenshot capture shot"),
+        (SCROLL_WINDOW, "Chụp cuộn cửa sổ", String::new(), "chup cuon cua so trang scroll scrolling window faststone screenshot capture shot"),
     ];
     if SNIPPING.load(Ordering::Relaxed) {
         rows.push((
@@ -83,6 +85,7 @@ impl Provider for ShotProvider {
                 REGION => super::capture_region(cx),
                 WINDOW => super::capture_window(cx),
                 SCROLL => super::capture_scroll(cx),
+                SCROLL_WINDOW => super::capture_scroll_window(cx),
                 SNIP => super::turn_off_snipping(cx),
                 _ => {}
             });

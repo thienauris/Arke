@@ -528,6 +528,22 @@ pub(super) fn scroll_height(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> An
     card(Icon::Dimensions, title("shot.scroll_height"), Some(t!("shot.scroll_height_desc")), field(p, SCROLL_HEIGHT, cx, false))
 }
 
+pub(super) fn scroll_cut(_: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let on = scroll::Settings::from_config().cut_sides;
+    card(
+        Icon::Check,
+        title("shot.scroll_cut"),
+        Some(t!("shot.scroll_cut_desc")),
+        crate::components::Switch::new("shot-scroll-cut", on)
+            .key_stop()
+            .on_toggle(|on, _, cx| {
+                config::with(|c| c.set_flag(scroll::CUT_KEY, on));
+                changed(cx);
+            })
+            .into_any_element(),
+    )
+}
+
 // ----------------------------------------------------------------------------- Interface
 
 pub(super) fn ui_color(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {

@@ -40,6 +40,7 @@ const MENU_UPDATE: usize = 4;
 const MENU_SHOT_REGION: usize = 5;
 const MENU_SHOT_WINDOW: usize = 6;
 const MENU_SHOT_SCROLL: usize = 7;
+const MENU_SHOT_SCROLL_WINDOW: usize = 8;
 
 /// The menu's words, in the user's language when the menu opens.
 pub struct Labels {
@@ -55,6 +56,8 @@ pub struct Labels {
     pub shot_window: String,
     /// Shot: capture a scrolling page.
     pub shot_scroll: String,
+    /// Shot: click a window or box and capture all it scrolls.
+    pub shot_scroll_window: String,
     /// Shows the update that was found; `None` when there is none.
     pub update: Option<String>,
 }
@@ -240,6 +243,7 @@ fn show_menu(hwnd: HWND) {
     let shot_region = wide(&labels.shot_region);
     let shot_window = wide(&labels.shot_window);
     let shot_scroll = wide(&labels.shot_scroll);
+    let shot_scroll_window = wide(&labels.shot_scroll_window);
     let update: Option<Vec<u16>> = labels.update.as_deref().map(wide);
     // SAFETY: a new popup menu; nothing is passed.
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
@@ -285,6 +289,10 @@ fn show_menu(hwnd: HWND) {
     let _ = unsafe {
         AppendMenuW(*menu, MF_STRING, MENU_SHOT_SCROLL, PCWSTR(shot_scroll.as_ptr()))
     };
+    // SAFETY: as above.
+    let _ = unsafe {
+        AppendMenuW(*menu, MF_STRING, MENU_SHOT_SCROLL_WINDOW, PCWSTR(shot_scroll_window.as_ptr()))
+    };
     // SAFETY: the menu is ours.
     let _ = unsafe { AppendMenuW(*menu, MF_SEPARATOR, 0, PCWSTR::null()) };
     // SAFETY: the menu is ours; the string outlives the call.
@@ -319,6 +327,7 @@ fn show_menu(hwnd: HWND) {
         MENU_SHOT_REGION => send(TrayCommand::ShotRegion),
         MENU_SHOT_WINDOW => send(TrayCommand::ShotWindow),
         MENU_SHOT_SCROLL => send(TrayCommand::ShotScroll),
+        MENU_SHOT_SCROLL_WINDOW => send(TrayCommand::ShotScrollWindow),
         _ => {}
     }
 }

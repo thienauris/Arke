@@ -15,6 +15,11 @@
 //! unit tests all use the same one. With a report file, the stitched picture is saved beside it as
 //! `<report>.png`.
 //!
+//! A second round is "Chụp cuộn cửa sổ" on a desk: the same page with, left of it, a fake
+//! taskbar, a fixed sidebar and a sidebar that scrolls at its own speed, all in one window. The
+//! real mouse points at it, the highlight must be the window, and a click scrolls it. The page must
+//! come out whole and nothing beside it may appear twice.
+//!
 //! Moves the real mouse and takes the focus: run it when nobody is using the machine. Uses its
 //! own settings file; the clipboard is not touched.
 
@@ -62,6 +67,12 @@ const HEADER: [u8; 3] = [150, 0, 150];
 const END: [u8; 3] = [0, 60, 200];
 const PALETTE: [[u8; 3]; 8] = [WHITE, BLACK, ZERO, BAR, GREEN, RED, HEADER, END];
 const TOLERANCE: i32 = 6;
+
+// The desk's columns left of the page: taskbar, fixed sidebar, sidebar with its own scrolling.
+const TASKBAR_W: u32 = 40;
+const SIDE_W: u32 = 152;
+const SIDES_W: u32 = TASKBAR_W + 2 * SIDE_W;
+const SIDE_BG: [u8; 3] = [30, 32, 38];
 
 fn fill(img: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32, c: [u8; 3]) {
     for py in y..(y + h).min(img.height()) {
@@ -131,6 +142,69 @@ pub(crate) fn page() -> RgbaImage {
 pub(crate) fn view_at(page: &RgbaImage, scroll: u32) -> RgbaImage {
     let scroll = scroll.min(PAGE_H - VIEW_H);
     RgbaImage::from_fn(WIDTH, VIEW_H, |x, y| *page.get_pixel(x, if y < HEADER_H { y } else { scroll + y }))
+}
+
+/// Made-up words, no two alike: blocks of varied widths and colours on the sidebar's colour.
+fn words(img: &mut RgbaImage, x: u32, w: u32, from: u32, rows: u32, seed: u32) {
+    for y in 0..img.height().min(rows) {
+        let line = (from + y) / 36;
+        let inside = (from + y) % 36;
+        if !(10..24).contains(&inside) {
+            continue;
+        }
+        let mut at = 12;
+        let mut k = seed.wrapping_add(line.wrapping_mul(2_654_435_761));
+        while at + 24 < w {
+            k = k.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let len = 4 + (k >> 16) % 14;
+            let shade = 120 + ((k >> 8) % 120) as u8;
+            // The letters' height differs along the word, so rows of one word differ.
+            if inside > 10 + (k >> 4) % 6 {
+                fill(img, x + at, y, len, 1, [shade, shade, (inside * 9) as u8]);
+            }
+            at += len + 5;
+        }
+    }
+}
+
+/// What the desk window shows when its page is scrolled by `scroll`.
+pub(crate) fn desk_view(page: &RgbaImage, scroll: u32) -> RgbaImage {
+    let scroll = scroll.min(PAGE_H - VIEW_H);
+    let mut img = RgbaImage::from_pixel(SIDES_W + WIDTH, VIEW_H, Rgba([SIDE_BG[0], SIDE_BG[1], SIDE_BG[2], 255]));
+    fill(&mut img, 0, 0, TASKBAR_W, VIEW_H, [12, 12, 20]);
+    for i in 0..8 {
+        fill(&mut img, 8, 14 + i * 70, 24, 24, [40 + i as u8 * 25, 120, 230 - i as u8 * 20]);
+        fill(&mut img, 14, 20 + i * 70, 6 + i, 6, [250, 250, 250]);
+    }
+    words(&mut img, TASKBAR_W, SIDE_W, 0, VIEW_H, 11);
+    words(&mut img, TASKBAR_W + SIDE_W, SIDE_W, scroll / 3, VIEW_H, 97);
+    image::imageops::replace(&mut img, &view_at(page, scroll), i64::from(SIDES_W), 0);
+    img
+}
+
+/// Checks a stitched picture of the desk: the page as [`check`] wants it, and left of it the
+/// first view once, then nothing.
+pub(crate) fn check_desk(img: &RgbaImage) -> (bool, Vec<String>) {
+    if img.width() != SIDES_W + WIDTH || img.height() < VIEW_H {
+        return (false, vec![format!("desk: size {}x{}, want {}x{PAGE_H}: FAIL", img.width(), img.height(), SIDES_W + WIDTH)]);
+    }
+    let page_part = image::imageops::crop_imm(img, SIDES_W, 0, WIDTH, img.height()).to_image();
+    let (mut ok, mut lines) = check(&page_part);
+    let first = desk_view(&page(), 0);
+    // The last rows may be moved to the bottom as a footer.
+    let kept = VIEW_H - 48;
+    let differ = (0..kept)
+        .flat_map(|y| (0..SIDES_W - 8).map(move |x| (x, y)))
+        .filter(|&(x, y)| img.get_pixel(x, y) != first.get_pixel(x, y))
+        .count();
+    ok &= differ == 0;
+    lines.push(format!("taskbar and sidebars at the top: {differ} pixels differ from the first view: {}", verdict(differ == 0)));
+    let repeated = (VIEW_H..img.height().saturating_sub(48))
+        .filter(|&y| (0..SIDES_W - 8).any(|x| img.get_pixel(x, y) != img.get_pixel(x, VIEW_H)))
+        .count();
+    ok &= repeated == 0;
+    lines.push(format!("below them: {repeated} rows with something repeated beside the page: {}", verdict(repeated == 0)));
+    (ok, lines)
 }
 
 fn is(p: &Rgba<u8>, c: [u8; 3]) -> bool {
@@ -271,6 +345,9 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
         cx.spawn(async move |cx| {
             let mut lines = vec![format!("monitor {:?}, dpi {}", monitor.bounds, monitor.dpi)];
             let mut ok = through_the_button(&monitor, report.as_deref(), &mut lines, cx).await;
+            cx.background_executor().timer(Duration::from_millis(800)).await;
+            lines.push("--- Chụp cuộn cửa sổ, with a taskbar and sidebars".into());
+            ok &= through_the_pick(&monitor, report.as_deref(), &mut lines, cx).await;
             cx.background_executor().timer(Duration::from_millis(500)).await;
             crate::crashlog::flush(Duration::from_millis(500));
             let log = crate::paths::log_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
@@ -312,7 +389,7 @@ async fn through_the_button(monitor: &MonitorInfo, report: Option<&str>, lines: 
     let started = cx
         .background_executor()
         .spawn(async move {
-            let window = PageProcess::start(frame)?;
+            let window = PageProcess::start(frame, false)?;
             if !raise(window.hwnd) {
                 return Err("Windows would not give it the focus".to_owned());
             }
@@ -392,6 +469,92 @@ async fn through_the_button(monitor: &MonitorInfo, report: Option<&str>, lines: 
         return false;
     }
 
+    let Some(img) = from_the_editor(lines, &mut ok, cx).await else {
+        return false;
+    };
+    save(&img, report, "png", lines);
+    let (good, more) = check(&img);
+    lines.extend(more);
+    ok && good
+}
+
+fn save(img: &RgbaImage, report: Option<&str>, ext: &str, lines: &mut Vec<String>) {
+    let Some(report) = report else { return };
+    let png = format!("{report}.{ext}");
+    match img.save(&png) {
+        Ok(()) => lines.push(format!("picture: {png}")),
+        Err(err) => lines.push(format!("picture not saved: {err}")),
+    }
+}
+
+/// "Chụp cuộn cửa sổ": the pointer on the desk window, the highlight, a click.
+async fn through_the_pick(monitor: &MonitorInfo, report: Option<&str>, lines: &mut Vec<String>, cx: &mut AsyncApp) -> bool {
+    let frame = Region::new(monitor.work.x + 200, monitor.work.y + 80, (SIDES_W + WIDTH) as i32, VIEW_H as i32);
+    if frame.intersect(&monitor.work) != frame {
+        lines.push(format!("FAIL: the desk window {frame:?} does not fit in {:?}", monitor.work));
+        return false;
+    }
+    let started = cx
+        .background_executor()
+        .spawn(async move {
+            let window = PageProcess::start(frame, true)?;
+            if !raise(window.hwnd) {
+                return Err("Windows would not give it the focus".to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(400));
+            Ok(window)
+        })
+        .await;
+    let _window = match started {
+        Ok(w) => w,
+        Err(err) => {
+            lines.push(format!("FAIL: the desk window: {err}"));
+            return false;
+        }
+    };
+    let bounds = monitor.bounds;
+    let shot = cx
+        .background_executor()
+        .spawn(async move { overlay::grab_all().into_iter().find(|s| s.monitor.bounds == bounds) })
+        .await;
+    let Some(over) = shot.and_then(|shot| cx.update(|cx| overlay::open(shot, overlay::Mode::Foreground, cx))) else {
+        lines.push("FAIL: the overlay could not be made".into());
+        return false;
+    };
+    let _ = over.update(cx, |v, _, cx| v.set_picking(cx));
+    cx.background_executor().timer(Duration::from_millis(1200)).await;
+    // On the page, as a person would point.
+    let (x, y) = (frame.x + (SIDES_W + WIDTH / 2) as i32, frame.y + frame.h / 2);
+    mouse::move_to(x - 30, y - 30);
+    cx.background_executor().timer(Duration::from_millis(150)).await;
+    mouse::move_to(x, y);
+    let t = Instant::now();
+    let mut picked = None;
+    while t.elapsed() < Duration::from_secs(8) && picked != Some(frame) {
+        cx.background_executor().timer(Duration::from_millis(150)).await;
+        picked = over.update(cx, |v, _, _| v.picked()).ok().flatten();
+    }
+    let mut ok = picked == Some(frame);
+    lines.push(format!("highlight: {picked:?}, the window is {frame:?}: {}", verdict(ok)));
+    if !ok {
+        let _ = over.update(cx, |v, window, cx| v.close(window, cx));
+        return false;
+    }
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    mouse::button(true);
+    cx.background_executor().timer(Duration::from_millis(80)).await;
+    mouse::button(false);
+    let Some(img) = from_the_editor(lines, &mut ok, cx).await else {
+        return false;
+    };
+    save(&img, report, "desk.png", lines);
+    let (good, more) = check_desk(&img);
+    lines.extend(more);
+    ok && good
+}
+
+/// Waits for the editor of a started capture and takes its picture.
+async fn from_the_editor(lines: &mut Vec<String>, ok: &mut bool, cx: &mut AsyncApp) -> Option<RgbaImage> {
     // The editor opens with the long picture; the indicator is up meanwhile.
     let t = Instant::now();
     let mut said = String::new();
@@ -411,29 +574,20 @@ async fn through_the_button(monitor: &MonitorInfo, report: Option<&str>, lines: 
         });
     }
     lines.push(format!("indicator: last said {said:?}: {}", verdict(!said.is_empty())));
-    ok &= !said.is_empty();
+    *ok &= !said.is_empty();
     let Some(editor) = editor else {
         lines.push("FAIL: no editor opened within 90 s".into());
-        return false;
+        return None;
     };
     cx.background_executor().timer(Duration::from_millis(500)).await;
     let picture = editor.update(cx, |v, _, _| v.screenshot()).ok();
     let _ = editor.update(cx, |_, window, _| window.remove_window());
     let Some(img) = picture else {
         lines.push("FAIL: the editor closed before its picture could be read".into());
-        return false;
+        return None;
     };
     lines.push(format!("editor: opened after {:?} with {}x{}", t.elapsed(), img.width(), img.height()));
-    if let Some(report) = report {
-        let png = format!("{report}.png");
-        match img.save(&png) {
-            Ok(()) => lines.push(format!("picture: {png}")),
-            Err(err) => lines.push(format!("picture not saved: {err}")),
-        }
-    }
-    let (good, more) = check(&img);
-    lines.extend(more);
-    ok && good
+    Some(img)
 }
 
 /// Brings another process's window to the front.
@@ -454,11 +608,11 @@ struct PageProcess {
 }
 
 impl PageProcess {
-    fn start(frame: Region) -> Result<Self, String> {
+    fn start(frame: Region, desk: bool) -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let child = Command::new(exe)
             .arg(PAGE_ARG)
-            .arg(format!("{},{}", frame.x, frame.y))
+            .arg(format!("{},{}{}", frame.x, frame.y, if desk { ",desk" } else { "" }))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -488,14 +642,18 @@ impl Drop for PageProcess {
     }
 }
 
-/// `--shot-selftest-scroll-page x,y`: the test window alone, until the input closes (or two
+/// `--shot-selftest-scroll-page x,y[,desk]`: the test window alone, until the input closes (or two
 /// minutes, should the test hang).
 pub(crate) fn page_process(at: Option<String>) -> ExitCode {
-    let Some((x, y)) = at.as_deref().and_then(|a| a.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
-    else {
+    let at = at.unwrap_or_default();
+    let mut parts = at.split(',');
+    let mut number = || parts.next().and_then(|p| p.parse::<i32>().ok());
+    let (Some(x), Some(y)) = (number(), number()) else {
         return ExitCode::FAILURE;
     };
-    let Some(window) = win::PageWindow::create(Region::new(x, y, WIDTH as i32, VIEW_H as i32), page()) else {
+    let desk = parts.next() == Some("desk");
+    let width = if desk { SIDES_W + WIDTH } else { WIDTH };
+    let Some(window) = win::PageWindow::create(Region::new(x, y, width as i32, VIEW_H as i32), page(), desk) else {
         return ExitCode::FAILURE;
     };
     println!("{}", window.hwnd);
@@ -532,6 +690,9 @@ mod win {
 
     use super::{PAGE_H, Region, VIEW_H, WIDTH};
 
+    /// The window shows the desk around the page.
+    static DESK: AtomicBool = AtomicBool::new(false);
+
     /// Pixels one notch of the wheel moves the page.
     const NOTCH: i32 = 100;
     const MAX: i32 = (PAGE_H - VIEW_H) as i32;
@@ -556,7 +717,8 @@ mod win {
     fn paint(hwnd: HWND) {
         let view = {
             let page = PAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            page.as_ref().map(|p| super::view_at(p, SCROLL.load(Ordering::Relaxed) as u32))
+            let at = SCROLL.load(Ordering::Relaxed) as u32;
+            page.as_ref().map(|p| if DESK.load(Ordering::Relaxed) { super::desk_view(p, at) } else { super::view_at(p, at) })
         };
         let mut ps = PAINTSTRUCT::default();
         // SAFETY: BeginPaint/EndPaint around the drawing; `bgra` outlives the call and matches
@@ -564,6 +726,7 @@ mod win {
         unsafe {
             let dc = BeginPaint(hwnd, &mut ps);
             if let Some(view) = view {
+                let width = view.width();
                 let mut bgra = view.into_raw();
                 for p in bgra.chunks_exact_mut(4) {
                     p.swap(0, 2);
@@ -571,7 +734,7 @@ mod win {
                 let info = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
                         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                        biWidth: WIDTH as i32,
+                        biWidth: width as i32,
                         biHeight: -(VIEW_H as i32),
                         biPlanes: 1,
                         biBitCount: 32,
@@ -580,7 +743,7 @@ mod win {
                     },
                     ..Default::default()
                 };
-                SetDIBitsToDevice(dc, 0, 0, WIDTH, VIEW_H, 0, 0, 0, VIEW_H, bgra.as_ptr().cast(), &info, DIB_RGB_COLORS);
+                SetDIBitsToDevice(dc, 0, 0, width, VIEW_H, 0, 0, 0, VIEW_H, bgra.as_ptr().cast(), &info, DIB_RGB_COLORS);
             }
             let _ = EndPaint(hwnd, &ps);
         }
@@ -638,7 +801,8 @@ mod win {
     }
 
     impl PageWindow {
-        pub(super) fn create(frame: Region, page: RgbaImage) -> Option<Self> {
+        pub(super) fn create(frame: Region, page: RgbaImage, desk: bool) -> Option<Self> {
+            DESK.store(desk, Ordering::Relaxed);
             *PAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(page);
             SCROLL.store(super::OPENS_AT as i32, Ordering::Relaxed);
             let (tx, rx) = std::sync::mpsc::channel::<isize>();
@@ -708,7 +872,7 @@ mod win {
     }
 
     impl PageWindow {
-        pub(super) fn create(_: Region, _: RgbaImage) -> Option<Self> {
+        pub(super) fn create(_: Region, _: RgbaImage, _: bool) -> Option<Self> {
             None
         }
     }
@@ -813,6 +977,27 @@ mod tests {
             assert_eq!(s.push(view_at(&p, end)), Progress::Unchanged);
             let (ok, lines) = check(&s.finish());
             assert!(ok, "step {step}: {lines:?}");
+        }
+    }
+
+    #[test]
+    fn the_stitcher_keeps_the_desk_once() {
+        let p = page();
+        let end = PAGE_H - VIEW_H;
+        for step in [100u32, 200, 300] {
+            let mut s = Stitcher::new();
+            let mut at = 0;
+            loop {
+                let progress = s.push(desk_view(&p, at));
+                assert!(matches!(progress, Progress::Added { .. }), "step {step}, at {at}: {progress:?}");
+                if at == end {
+                    break;
+                }
+                at = (at + step).min(end);
+            }
+            let columns = s.scrolling_columns();
+            let (ok, lines) = check_desk(&s.finish());
+            assert!(ok, "step {step}, columns {columns:?}: {lines:?}");
         }
     }
 
