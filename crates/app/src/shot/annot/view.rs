@@ -24,7 +24,6 @@ use super::geom::{pt, rect_of, seg_dist, Pt, Rc};
 use super::object::{arrow_parts, rect_offset, Object, COUNTER_OFFSET, COUNTER_PADDING, TEXT_PAD};
 use super::raster::{self, Options};
 use super::tool::{self, color_hex, is_dark, parse_color, Rgb, Tool};
-use super::viewport::Viewport;
 
 mod long;
 pub(crate) use long::{tiles, Tile};

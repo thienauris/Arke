@@ -55,7 +55,7 @@ pub(crate) fn open_ready(
     let (w, h) = window_size(image.width(), (monitor.work.w, monitor.work.h), scale);
     let title = format!("Shot — ảnh chụp cuộn {} × {}", image.width(), image.height());
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(w), px(h)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(w), px(h)), cx)),
         titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
         focus: mode == Mode::Foreground,
         // The self-test shows it itself, at the screen's corner.
