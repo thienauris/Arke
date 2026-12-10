@@ -68,6 +68,7 @@ mod build_info;
 mod caption;
 mod child_hosts;
 mod cli;
+mod clip;
 mod cloud_places;
 mod commands;
 mod converter;
