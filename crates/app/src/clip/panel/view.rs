@@ -1623,6 +1623,7 @@ impl Focusable for PanelView {
 
 impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let started = Instant::now();
         self.glide_step(window);
         // Only what this frame lays out can be dropped on.
         self.layout.cards.borrow_mut().clear();
@@ -1662,6 +1663,9 @@ impl Render for PanelView {
             .child(self.list_area(cx))
             .child(self.footer(cx))
             .left(px(if right { away } else { -tuck - away }));
+        if started.elapsed() > Duration::from_millis(10) {
+            log::info!("clip panel: slow render: {:?}", started.elapsed());
+        }
         div()
             .id("clip-panel")
             .key_context(CONTEXT)

@@ -26,8 +26,11 @@ use crate::clip::model::{self, RectI, Settings};
 use crate::global_hotkey::{Backend, SystemBackend};
 use crate::platform::hotkey::{Chord, HotkeyError};
 
-const FULLSCREEN_EVERY: u64 = 800;
-const GAME_EVERY: Duration = Duration::from_secs(3);
+/// How often a full-screen app is looked for, and every how many of those a game.
+const FULLSCREEN_EVERY: Duration = Duration::from_millis(800);
+const GAME_EVERY: u32 = 4;
+/// A poll that holds the UI thread longer than this is logged: it can make a frame late.
+const SLOW_POLL: Duration = Duration::from_millis(8);
 const BATTERY_EVERY: u64 = 5000;
 const KEY_RETRY: Duration = Duration::from_secs(30);
 
@@ -103,8 +106,8 @@ pub(crate) struct Edge {
     chord: String,
     key_problem: Option<String>,
     key_presses: Option<flume::Sender<()>>,
-    game: bool,
-    fullscreen_checked: u64,
+    /// A full-screen app or a game is there, as last looked for (off the UI thread).
+    full_screen: bool,
     battery_checked: u64,
     battery: bool,
     dragging: bool,
@@ -151,8 +154,7 @@ pub(crate) fn start(host: Host, history: Option<History>, cx: &mut App) {
         chord: String::new(),
         key_problem: None,
         key_presses: None,
-        game: false,
-        fullscreen_checked: 0,
+        full_screen: false,
         battery_checked: 0,
         battery: false,
         dragging: false,
@@ -254,20 +256,42 @@ impl Edge {
         })
         .detach();
 
+        // Both questions can take a while (one asks Explorer, one lists every process), so
+        // neither is asked on the UI thread.
         cx.spawn(async move |this, cx| {
+            let mut game = false;
+            let mut turn = 0_u32;
             loop {
-                let game = cx.background_executor().spawn(async { win::game_running() }).await;
-                if this.update(cx, |edge, _| edge.game = game).is_err() {
+                let look_for_game = turn % GAME_EVERY == 0;
+                turn = turn.wrapping_add(1);
+                let (screen, running) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        (
+                            win::fullscreen_app_active(),
+                            look_for_game.then(win::game_running),
+                        )
+                    })
+                    .await;
+                game = running.unwrap_or(game);
+                if this.update(cx, |edge, _| edge.full_screen = screen || game).is_err() {
                     break;
                 }
-                cx.background_executor().timer(GAME_EVERY).await;
+                cx.background_executor().timer(FULLSCREEN_EVERY).await;
             }
         })
         .detach();
 
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(wait) = this.update(cx, |edge, cx| edge.tick(cx)) else {
+                let Ok(wait) = this.update(cx, |edge, cx| {
+                    let started = Instant::now();
+                    let wait = edge.tick(cx);
+                    if started.elapsed() > SLOW_POLL {
+                        log::info!("clip: slow poll: {:?}", started.elapsed());
+                    }
+                    wait
+                }) else {
                     break;
                 };
                 cx.background_executor().timer(wait).await;
@@ -299,12 +323,9 @@ impl Edge {
         let now = self.now();
         let mut changed = self.machine.expire(now);
         self.track_foreground();
-        if now.saturating_sub(self.fullscreen_checked) >= FULLSCREEN_EVERY {
-            self.fullscreen_checked = now;
-            let active = self.game || win::fullscreen_app_active();
-            if active != self.machine.fullscreen {
-                log::info!("clip: full-screen app or game: {active}");
-            }
+        let active = self.full_screen;
+        if active != self.machine.fullscreen {
+            log::info!("clip: full-screen app or game: {active}");
             if self.machine.set_fullscreen(active, &self.settings) {
                 (self.host.close)(cx);
             }
