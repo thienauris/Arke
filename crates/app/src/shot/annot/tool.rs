@@ -25,6 +25,9 @@ pub enum Tool {
     SizeDown,
     Invert,
     Accept,
+    /// Arke's own: scroll what is under the selection and stitch it into one tall picture. A
+    /// bar button only: not in [`TOOLS`], so `buttons=` of flameshot.ini neither lists nor hides it.
+    Scroll,
 }
 
 impl Tool {
@@ -53,6 +56,8 @@ impl Tool {
             Tool::SizeDown => 21,
             Tool::Invert => 22,
             Tool::Accept => 23,
+            // Far from Flameshot's numbers; never written to flameshot.ini.
+            Tool::Scroll => 100,
         }
     }
 
@@ -61,6 +66,9 @@ impl Tool {
     }
 
     pub fn info(self) -> &'static ToolInfo {
+        if self == Tool::Scroll {
+            return &SCROLL;
+        }
         TOOLS.iter().find(|t| t.tool == self).unwrap_or(&TOOLS[0])
     }
 
@@ -94,6 +102,9 @@ const fn ti(
     ToolInfo { tool, key, name, desc, icon, shortcut, drawing }
 }
 
+/// The "Chụp cuộn" button.
+pub static SCROLL: ToolInfo = ti(Tool::Scroll, "ARKE_SCROLL", "Chụp cuộn", "Chụp cuộn trang trong vùng chọn", "arrow-line-down", "", false);
+
 /// Flameshot's button order.
 pub static TOOLS: [ToolInfo; 21] = [
     ti(Tool::Pencil, "TYPE_PENCIL", "Pencil", "Set the Pencil as the paint tool", "pencil-simple", "P", true),
@@ -120,7 +131,7 @@ pub static TOOLS: [ToolInfo; 21] = [
 ];
 
 /// Shortcuts that are not tool buttons: (name in `[Shortcuts]`, description, default).
-pub static EXTRA_SHORTCUTS: [(&str, &str, &str); 15] = [
+pub static EXTRA_SHORTCUTS: [(&str, &str, &str); 16] = [
     ("TYPE_TOGGLE_PANEL", "Toggle side panel", "Space"),
     ("TYPE_RESIZE_LEFT", "Resize selection left 1px", "Shift+Left"),
     ("TYPE_RESIZE_RIGHT", "Resize selection right 1px", "Shift+Right"),
@@ -136,6 +147,7 @@ pub static EXTRA_SHORTCUTS: [(&str, &str, &str); 15] = [
     ("TYPE_CANCEL", "Cancel current selection", "Ctrl+Backspace"),
     ("TAKE_SCREENSHOT", "Capture the active window", "Print"),
     ("TAKE_REGION_SCREENSHOT", "Capture a region (select with the mouse)", "Ctrl+Print"),
+    ("TAKE_SCROLL_SCREENSHOT", "Chụp cuộn trang (chọn vùng rồi Enter)", ""),
 ];
 
 /// Tools that need no per-object data are the buttons; `default_buttons` is what shows when

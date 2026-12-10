@@ -24,6 +24,10 @@ use super::geom::{pt, rect_of, seg_dist, Pt, Rc};
 use super::object::{arrow_parts, rect_offset, Object, COUNTER_OFFSET, COUNTER_PADDING, TEXT_PAD};
 use super::raster::{self, Options};
 use super::tool::{self, color_hex, is_dark, parse_color, Rgb, Tool};
+use super::viewport::Viewport;
+
+mod long;
+pub(crate) use long::{tiles, Tile};
 
 /// What the view tells its host.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,7 +45,10 @@ pub(crate) enum AnnotEvent {
 pub(crate) struct AnnotView {
     pub(crate) doc: Doc,
     shot: Arc<RgbaImage>,
-    bg: Arc<RenderImage>,
+    /// The screenshot's texture; empty for a long picture, which has [`long::Long`]'s tiles.
+    bg: Vec<Tile>,
+    /// A picture bigger than the window: zoomed, scrolled, with its own bar.
+    long: Option<long::Long>,
     /// Pixels per DIP.
     scale: f32,
     pub(crate) opts: Options,
@@ -97,8 +104,19 @@ fn hsla(c: Rgb, a: f32) -> Hsla {
     gpui::Rgba { r: c.0 as f32 / 255.0, g: c.1 as f32 / 255.0, b: c.2 as f32 / 255.0, a }.into()
 }
 
-fn gp(origin: Point<Pixels>, p: Pt) -> Point<Pixels> {
-    point(origin.x + px(p.x), origin.y + px(p.y))
+/// Doc coordinates to the window: `origin + p * zoom`.
+#[derive(Clone, Copy)]
+struct Xf {
+    origin: Point<Pixels>,
+    zoom: f32,
+}
+
+fn gp(xf: Xf, p: Pt) -> Point<Pixels> {
+    point(xf.origin.x + px(p.x * xf.zoom), xf.origin.y + px(p.y * xf.zoom))
+}
+
+fn gb(xf: Xf, r: Rc) -> Bounds<Pixels> {
+    Bounds::new(gp(xf, pt(r.x, r.y)), size(px(r.w * xf.zoom), px(r.h * xf.zoom)))
 }
 
 impl AnnotView {
@@ -111,11 +129,24 @@ impl AnnotView {
         lookup: Box<dyn Fn(&str) -> String>,
         cx: &mut Context<Self>,
     ) -> AnnotView {
-        let bg = to_render_image(&shot);
+        let bg = vec![Tile { y: 0, w: shot.width(), h: shot.height(), image: to_render_image(&shot) }];
+        Self::with_tiles(shot, bg, scale, doc, buttons, lookup, cx)
+    }
+
+    fn with_tiles(
+        shot: Arc<RgbaImage>,
+        bg: Vec<Tile>,
+        scale: f32,
+        doc: Doc,
+        buttons: Vec<Tool>,
+        lookup: Box<dyn Fn(&str) -> String>,
+        cx: &mut Context<Self>,
+    ) -> AnnotView {
         AnnotView {
             doc,
             shot,
             bg,
+            long: None,
             scale,
             opts: Options::default(),
             buttons,
@@ -142,6 +173,11 @@ impl AnnotView {
         self.shot.clone()
     }
 
+    /// Pixels per DIP of the picture.
+    pub(crate) fn scale(&self) -> f32 {
+        self.scale
+    }
+
     pub(crate) fn mouse(&self) -> Pt {
         self.mouse
     }
@@ -161,6 +197,9 @@ impl AnnotView {
         let ks = &e.keystroke;
         let (ctrl, shift, alt, meta) = (ks.modifiers.control, ks.modifiers.shift, ks.modifiers.alt, ks.modifiers.platform);
         let key = ks.key.as_str();
+        if self.doc.editing.is_none() && self.long_key(key, ctrl, shift, alt, cx) {
+            return;
+        }
         // typing a text layer
         if self.doc.editing.is_some() {
             if key == "escape" && !ctrl {
@@ -228,7 +267,7 @@ impl AnnotView {
     }
 
     fn mouse_down(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) {
-        let p = pt(f32::from(e.position.x), f32::from(e.position.y));
+        let p = self.doc_point(e.position);
         self.mouse = p;
         if e.button == MouseButton::Right {
             self.doc.commit_text();
@@ -245,13 +284,18 @@ impl AnnotView {
             // The editor took the press: the selection under it must not move too.
             cx.stop_propagation();
         } else {
+            self.start_pan(e.position);
             cx.emit(AnnotEvent::Unhandled(p));
         }
         cx.notify();
     }
 
     fn mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let p = pt(f32::from(e.position.x), f32::from(e.position.y));
+        if self.drag_long(e) {
+            cx.notify();
+            return;
+        }
+        let p = self.doc_point(e.position);
         self.mouse = p;
         if let Some(w) = self.wheel.as_mut() {
             w.idx = wheel_index(w.at, p, self.palette.len(), w.idx);
@@ -271,11 +315,16 @@ impl AnnotView {
             }
             return;
         }
+        self.end_pan();
         self.doc.pointer_up();
         cx.notify();
     }
 
     fn scroll(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
+        if self.long.is_some() {
+            self.long_wheel(e, cx);
+            return;
+        }
         let dy = f32::from(e.delta.pixel_delta(px(20.0)).y);
         if dy != 0.0 {
             self.doc.scroll(dy > 0.0, e.modifiers.control);
@@ -417,9 +466,11 @@ fn text_run(o: &Object, len: usize, color: Hsla, bold: bool) -> TextRun {
 // ------------------------------------------------------------------- paint
 
 struct Scene {
-    bg: Arc<RenderImage>,
-    width: f32,
-    height: f32,
+    /// Each piece of the picture and where it goes, in doc units.
+    bg: Vec<(Rc, Arc<RenderImage>)>,
+    /// Where doc (0, 0) is, from the element's corner, and the zoom.
+    offset: Pt,
+    zoom: f32,
     objs: Vec<Object>,
     cur: Option<Object>,
     editing: Option<Object>,
@@ -432,7 +483,7 @@ struct Scene {
     painted: Arc<AtomicUsize>,
 }
 
-fn poly(pts: &[Pt], origin: Point<Pixels>) -> Vec<Point<Pixels>> {
+fn poly(pts: &[Pt], origin: Xf) -> Vec<Point<Pixels>> {
     pts.iter().map(|p| gp(origin, *p)).collect()
 }
 
@@ -473,7 +524,7 @@ fn round_rect_pts(r: Rc, rad: f32) -> Vec<Pt> {
     out
 }
 
-fn fill_poly(window: &mut Window, pts: &[Pt], origin: Point<Pixels>, color: Hsla) {
+fn fill_poly(window: &mut Window, pts: &[Pt], origin: Xf, color: Hsla) {
     if pts.len() < 3 {
         return;
     }
@@ -484,11 +535,11 @@ fn fill_poly(window: &mut Window, pts: &[Pt], origin: Point<Pixels>, color: Hsla
     }
 }
 
-fn stroke_poly(window: &mut Window, pts: &[Pt], closed: bool, w: f32, origin: Point<Pixels>, color: Hsla) {
+fn stroke_poly(window: &mut Window, pts: &[Pt], closed: bool, w: f32, origin: Xf, color: Hsla) {
     if pts.len() < 2 {
         return;
     }
-    let mut b = PathBuilder::stroke(px(w.max(0.5)));
+    let mut b = PathBuilder::stroke(px((w * origin.zoom).max(0.5)));
     b.add_polygon(&poly(pts, origin), closed);
     if let Ok(path) = b.build() {
         window.paint_path(path, color);
@@ -496,7 +547,7 @@ fn stroke_poly(window: &mut Window, pts: &[Pt], closed: bool, w: f32, origin: Po
 }
 
 /// A line with round caps.
-fn segment(window: &mut Window, a: Pt, b: Pt, w: f32, origin: Point<Pixels>, color: Hsla) {
+fn segment(window: &mut Window, a: Pt, b: Pt, w: f32, origin: Xf, color: Hsla) {
     stroke_poly(window, &[a, b], false, w, origin, color);
     fill_poly(window, &circle_pts(a, w / 2.0), origin, color);
     fill_poly(window, &circle_pts(b, w / 2.0), origin, color);
@@ -506,7 +557,7 @@ fn rect_frame(r: Rc) -> [Pt; 4] {
     [pt(r.x, r.y), pt(r.x + r.w, r.y), pt(r.x + r.w, r.y + r.h), pt(r.x, r.y + r.h)]
 }
 
-fn paint_text(window: &mut Window, cx: &mut App, o: &Object, at: Pt, origin: Point<Pixels>, color: Hsla) {
+fn paint_text(window: &mut Window, cx: &mut App, o: &Object, at: Pt, origin: Xf, color: Hsla) {
     let size_px = o.font_px();
     let line_h = size_px * 1.25;
     for (i, l) in o.text.split('\n').enumerate() {
@@ -514,12 +565,12 @@ fn paint_text(window: &mut Window, cx: &mut App, o: &Object, at: Pt, origin: Poi
             continue;
         }
         let run = text_run(o, l.len(), color, o.bold);
-        let line = window.text_system().shape_line(SharedString::from(l.to_owned()), px(size_px), &[run], None);
-        let _ = line.paint(gp(origin, pt(at.x, at.y + i as f32 * line_h)), px(line_h), TextAlign::Left, None, window, cx);
+        let line = window.text_system().shape_line(SharedString::from(l.to_owned()), px(size_px * origin.zoom), &[run], None);
+        let _ = line.paint(gp(origin, pt(at.x, at.y + i as f32 * line_h)), px(line_h * origin.zoom), TextAlign::Left, None, window, cx);
     }
 }
 
-fn paint_object(window: &mut Window, cx: &mut App, o: &Object, origin: Point<Pixels>, scene: &Scene) {
+fn paint_object(window: &mut Window, cx: &mut App, o: &Object, origin: Xf, scene: &Scene) {
     let w = o.size as f32;
     let col = hsla(o.color, 1.0);
     match o.tool {
@@ -578,7 +629,9 @@ fn paint_object(window: &mut Window, cx: &mut App, o: &Object, origin: Point<Pix
                 if f32::from(line.width) <= bubble || size_px <= 3.0 {
                     let x = a.x - f32::from(line.width) / 2.0;
                     let y = a.y - size_px * 1.25 / 2.0;
-                    let _ = line.paint(gp(origin, pt(x, y)), px(size_px * 1.25), TextAlign::Left, None, window, cx);
+                    let run = text_run(o, label.len(), hsla(contrast, 1.0), true);
+                    let drawn = window.text_system().shape_line(SharedString::from(label.clone()), px(size_px * origin.zoom), &[run], None);
+                    let _ = drawn.paint(gp(origin, pt(x, y)), px(size_px * 1.25 * origin.zoom), TextAlign::Left, None, window, cx);
                     break;
                 }
                 size_px -= 1.0;
@@ -587,7 +640,7 @@ fn paint_object(window: &mut Window, cx: &mut App, o: &Object, origin: Point<Pix
         Tool::Pixelate | Tool::Invert => {
             let r = rect_of(o.a(), o.b());
             if let Some((_, img)) = scene.effects.iter().find(|(er, _)| *er == r) {
-                let b = Bounds::new(gp(origin, pt(r.x, r.y)), size(px(r.w), px(r.h)));
+                let b = gb(origin, r);
                 let _ = window.paint_image(b, b, Corners::default(), img.clone(), 0, false);
             }
         }
@@ -597,9 +650,17 @@ fn paint_object(window: &mut Window, cx: &mut App, o: &Object, origin: Point<Pix
 
 fn paint_scene(bounds: Bounds<Pixels>, scene: &Scene, window: &mut Window, cx: &mut App) {
     scene.painted.fetch_add(1, Ordering::Relaxed);
-    let origin = bounds.origin;
-    let full = Bounds::new(origin, size(px(scene.width), px(scene.height)));
-    let _ = window.paint_image(full, full, Corners::default(), scene.bg.clone(), 0, false);
+    let origin = Xf {
+        origin: point(bounds.origin.x + px(scene.offset.x), bounds.origin.y + px(scene.offset.y)),
+        zoom: scene.zoom,
+    };
+    for (r, image) in &scene.bg {
+        let b = gb(origin, *r);
+        // A long picture is mostly out of sight: what is not on screen is not sent to the GPU.
+        if b.intersects(&bounds) {
+            let _ = window.paint_image(b, b, Corners::default(), image.clone(), 0, false);
+        }
+    }
     let editing_pts = scene.editing.as_ref().map(|e| e.pts.clone());
     for (i, o) in scene.objs.iter().enumerate() {
         if editing_pts.as_ref() != Some(&o.pts) {
@@ -672,7 +733,7 @@ fn wheel_index(center: Pt, p: Pt, n: usize, cur: usize) -> usize {
     best
 }
 
-fn paint_wheel(window: &mut Window, origin: Point<Pixels>, center: Pt, slots: &[Option<Rgb>], idx: usize) {
+fn paint_wheel(window: &mut Window, origin: Xf, center: Pt, slots: &[Option<Rgb>], idx: usize) {
     let n = slots.len();
     if n == 0 {
         return;
@@ -887,6 +948,7 @@ impl Render for AnnotView {
         let vp = window.viewport_size();
         let (width, height) = (f32::from(vp.width), f32::from(vp.height));
         self.viewport = (width, height);
+        let (offset, zoom) = self.layout_long(width, height);
         self.renders += 1;
         // pictures for the layers that read the screenshot
         let mut effects = Vec::new();
@@ -905,10 +967,14 @@ impl Render for AnnotView {
         }
         let t = self.doc.tool;
         let drawing = t != Tool::None && t != Tool::Move;
+        let bg = match self.long {
+            None => self.bg.iter().map(|t| (Rc { x: 0.0, y: 0.0, w: width, h: height }, t.image.clone())).collect(),
+            Some(_) => self.bg.iter().map(|t| (t.rect(self.scale), t.image.clone())).collect(),
+        };
         let scene = Scene {
-            bg: self.bg.clone(),
-            width,
-            height,
+            bg,
+            offset,
+            zoom,
             objs: self.doc.objs.clone(),
             cur: self.doc.cur.clone(),
             editing: self.doc.editing.clone(),
@@ -922,11 +988,15 @@ impl Render for AnnotView {
             painted: self.painted.clone(),
         };
         let panel = if self.panel { Some(self.render_panel(cx)) } else { None };
+        let long_bar = self.render_long(cx);
+        let long = self.long.is_some();
         div()
             .id("annot")
             .track_focus(&self.focus)
             .size_full()
             .relative()
+            .overflow_hidden()
+            .when(long, |d| d.bg(rgb_u32(PANEL_BG)))
             .cursor(if drawing { gpui::CursorStyle::Crosshair } else { gpui::CursorStyle::Arrow })
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.mouse_down(e, cx)))
@@ -942,6 +1012,7 @@ impl Render for AnnotView {
                     .left_0()
                     .size_full(),
             )
+            .children(long_bar)
             .children(panel)
     }
 }

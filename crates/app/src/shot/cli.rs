@@ -13,7 +13,7 @@ use super::{Mode, CliRegion, Request};
 pub(crate) fn is_command(arg: &str) -> bool {
     matches!(
         arg,
-        "gui" | "screen" | "full" | "config" | "-h" | "--help" | "-v" | "--version"
+        "gui" | "screen" | "full" | "scroll" | "config" | "-h" | "--help" | "-v" | "--version"
     )
 }
 
@@ -23,6 +23,7 @@ Shot (screenshots):
   gui     Start a manual capture in GUI mode.
   screen  Capture a screenshot of the specified monitor.
   full    Capture screenshot of all monitors at the same time.
+  scroll  Choose a region, scroll it and stitch one tall picture (-d only).
   config  Open the Shot configuration.
 
 Options (gui, screen, full):
@@ -55,6 +56,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
         "-h" | "--help" => return Ok(Command::Help),
         "-v" | "--version" => return Ok(Command::Version),
         "gui" | "screen" | "full" => {}
+        "scroll" => return parse_scroll(&args[1..]),
         "config" => return parse_config(&args[1..]),
         other => return Err(format!("'{other}' is not a valid argument.")),
     }
@@ -139,6 +141,17 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
     Ok(Command::Capture(req))
 }
 
+/// `scroll [-d <ms>]`: what to do with the picture is chosen in its editor.
+fn parse_scroll(args: &[String]) -> Result<Command, String> {
+    let bad = || "Invalid delay, it must be a number greater than 0".to_owned();
+    let delay_ms = match args {
+        [] => 0,
+        [flag, ms] if matches!(flag.as_str(), "-d" | "--delay") => ms.trim().parse().map_err(|_| bad())?,
+        _ => return Err("scroll only takes -d <ms>".into()),
+    };
+    Ok(Command::Capture(Request { mode: Mode::Scroll, delay_ms, ..Request::default() }))
+}
+
 fn parse_config(args: &[String]) -> Result<Command, String> {
     match args {
         [] => Ok(Command::Config(false)),
@@ -190,6 +203,7 @@ pub(crate) fn to_args(req: &Request) -> Vec<String> {
         match req.mode {
             Mode::Screen(_) => "screen",
             Mode::Full => "full",
+            Mode::Scroll => "scroll",
             _ => "gui",
         }
         .to_owned(),
@@ -274,6 +288,15 @@ mod tests {
         assert!(r.save && r.mode == Mode::Screen(Some(1)) && r.delay_ms == 500);
         let Ok(Command::Capture(r)) = p("full") else { panic!() };
         assert!(r.save && r.mode == Mode::Full);
+    }
+
+    #[test]
+    fn scroll_command() {
+        let Ok(Command::Capture(r)) = p("scroll -d 300") else { panic!() };
+        assert!(r.mode == Mode::Scroll && r.delay_ms == 300 && !r.save);
+        assert_eq!(parse(&to_args(&r)), Ok(Command::Capture(r)));
+        assert!(p("scroll -c").is_err());
+        assert!(is_command("scroll"));
     }
 
     #[test]

@@ -305,6 +305,7 @@ const SHOT_ICONS: &[(&str, &[u8])] = &[
     ("push-pin", include_bytes!("../assets/shot/push-pin.svg")),
     ("plus", include_bytes!("../assets/shot/plus.svg")),
     ("minus", include_bytes!("../assets/shot/minus.svg")),
+    ("arrow-line-down", include_bytes!("../assets/shot/arrow-line-down.svg")),
 ];
 
 impl AssetSource for Assets {

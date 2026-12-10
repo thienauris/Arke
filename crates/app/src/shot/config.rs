@@ -57,7 +57,7 @@ pub(crate) const TOOLS: [Tool; 21] = [
 ];
 
 /// Shortcuts that are not tool buttons: name, label, default.
-pub(crate) const EXTRA_SHORTCUTS: [(&str, &str, &str); 15] = [
+pub(crate) const EXTRA_SHORTCUTS: [(&str, &str, &str); 16] = [
     ("TYPE_TOGGLE_PANEL", "Toggle side panel", "Space"),
     ("TYPE_RESIZE_LEFT", "Resize selection left 1px", "Shift+Left"),
     ("TYPE_RESIZE_RIGHT", "Resize selection right 1px", "Shift+Right"),
@@ -73,10 +73,11 @@ pub(crate) const EXTRA_SHORTCUTS: [(&str, &str, &str); 15] = [
     ("TYPE_CANCEL", "Cancel current selection", "Ctrl+Backspace"),
     ("TAKE_SCREENSHOT", "Capture the active window", "Print"),
     ("TAKE_REGION_SCREENSHOT", "Capture a region (select with the mouse)", "Ctrl+Print"),
+    ("TAKE_SCROLL_SCREENSHOT", "Chụp cuộn trang (chọn vùng rồi Enter)", ""),
 ];
 
-/// The two shortcuts that work in every program.
-pub(crate) const GLOBAL_KEYS: [&str; 2] = ["TAKE_SCREENSHOT", "TAKE_REGION_SCREENSHOT"];
+/// The shortcuts that work in every program: window, region, scrolling (none until set).
+pub(crate) const GLOBAL_KEYS: [&str; 3] = ["TAKE_SCREENSHOT", "TAKE_REGION_SCREENSHOT", "TAKE_SCROLL_SCREENSHOT"];
 
 /// The default file name pattern.
 pub(crate) const DEFAULT_PATTERN: &str = "%F_%H-%M";

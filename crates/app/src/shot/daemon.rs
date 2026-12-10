@@ -1,5 +1,5 @@
-//! Shot's global keys: Print (the window in front) and Ctrl+Print (a region), or what
-//! `flameshot.ini` says. Ported from `main.go` (`updateHotkeys`, `checkPrintScreen`).
+//! Shot's global keys: Print (the window in front), Ctrl+Print (a region) and, if one is set,
+//! the scrolling capture's, or what `flameshot.ini` says. Ported from `main.go` (`updateHotkeys`, `checkPrintScreen`).
 //!
 //! Nothing here opens a dialog: a key that cannot be registered, or Windows keeping the Print
 //! key for the Snipping Tool, is a warning line in Settings > Shot (`status`), because a pop-up
@@ -15,7 +15,7 @@ use super::{config, keys};
 use crate::global_hotkey::{Backend, SystemBackend};
 use crate::platform::hotkey::{Chord, HotkeyError};
 
-/// One of the two keys.
+/// One of the keys.
 struct Slot {
     /// The stored spelling asked for now (`ctrl-print`).
     chord: Option<String>,
@@ -40,12 +40,13 @@ impl Slot {
 struct State {
     window: Slot,
     region: Slot,
+    scroll: Slot,
     /// Modified time of the ini last read.
     stamp: Option<SystemTime>,
     /// The window key is plain Print and Windows still sends it to the Snipping Tool.
     snipping: bool,
-    /// Where each key's presses go (window key, region key).
-    tx: (flume::Sender<()>, flume::Sender<()>),
+    /// Where each key's presses go (window key, region key, scrolling key).
+    tx: [flume::Sender<()>; 3],
 }
 
 impl Global for State {}
@@ -68,15 +69,17 @@ fn on_pause(paused: bool) {
 pub(crate) fn init(cx: &mut App) {
     let (win_tx, win_rx) = flume::bounded::<()>(4);
     let (reg_tx, reg_rx) = flume::bounded::<()>(4);
+    let (scroll_tx, scroll_rx) = flume::bounded::<()>(4);
     let (pause_tx, pause_rx) = flume::bounded::<bool>(8);
     let _ = PAUSES.set(pause_tx);
     keys::set_pause_hook(on_pause);
     cx.set_global(State {
         window: Slot::new(),
         region: Slot::new(),
+        scroll: Slot::new(),
         stamp: None,
         snipping: false,
-        tx: (win_tx, reg_tx),
+        tx: [win_tx, reg_tx, scroll_tx],
     });
     cx.spawn(async move |cx| {
         while win_rx.recv_async().await.is_ok() {
@@ -89,6 +92,13 @@ pub(crate) fn init(cx: &mut App) {
         while reg_rx.recv_async().await.is_ok() {
             log::info!("shot: region key pressed");
             cx.update(super::capture_region);
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        while scroll_rx.recv_async().await.is_ok() {
+            log::info!("shot: scrolling capture key pressed");
+            cx.update(super::capture_scroll);
         }
     })
     .detach();
@@ -113,13 +123,16 @@ pub(crate) fn init(cx: &mut App) {
                     // Another program (or the command line) wrote the file.
                     config::reload();
                 }
-                let (window, region) = wanted();
+                let [window, region, scroll] = wanted();
                 let retry = turn % RETRY_EVERY == 0
-                    && (state.window.problem.is_some() || state.region.problem.is_some());
+                    && (state.window.problem.is_some()
+                        || state.region.problem.is_some()
+                        || state.scroll.problem.is_some());
                 if retry
                     || state.stamp != stamp
                     || state.window.chord != window
                     || state.region.chord != region
+                    || state.scroll.chord != scroll
                 {
                     sync(cx);
                 }
@@ -136,22 +149,20 @@ fn modified() -> Option<SystemTime> {
 }
 
 /// The keys the configuration asks for now, as stored spellings; none while paused.
-fn wanted() -> (Option<String>, Option<String>) {
+fn wanted() -> [Option<String>; 3] {
     if keys::paused() {
-        return (None, None);
+        return [None, None, None];
     }
     config::with(|c| {
-        let chord = |name: &str| {
+        config::GLOBAL_KEYS.map(|name| {
             config::to_chord(&c.shortcut(name)).filter(|chord| Chord::parse(chord).is_some())
-        };
-        (chord(config::GLOBAL_KEYS[0]), chord(config::GLOBAL_KEYS[1]))
+        })
     })
 }
 
 fn sync(cx: &mut App) {
-    let (window, region) = wanted();
-    let (shown_window, shown_region) =
-        config::with(|c| (c.shortcut(config::GLOBAL_KEYS[0]), c.shortcut(config::GLOBAL_KEYS[1])));
+    let [window, region, scroll] = wanted();
+    let shown = config::with(|c| config::GLOBAL_KEYS.map(|name| c.shortcut(name)));
     let snipping = window.as_deref() == Some("print")
         && !config::with(|c| c.flag("ignorePrntScrForcesSnipping", false))
         && windows_keeps_print();
@@ -159,12 +170,13 @@ fn sync(cx: &mut App) {
     let state = cx.global_mut::<State>();
     state.stamp = stamp;
     state.snipping = snipping;
-    let (win_tx, reg_tx) = state.tx.clone();
+    let [win_tx, reg_tx, scroll_tx] = state.tx.clone();
     update(&mut state.window, window, &win_tx);
     update(&mut state.region, region, &reg_tx);
+    update(&mut state.scroll, scroll, &scroll_tx);
     // Tells the Settings page whether this process holds Print itself, so it does not probe.
     keys::set_own_print(state.window.key.is_some() && state.window.chord.as_deref() == Some("print"));
-    super::provider::publish(snipping, shown_window, shown_region);
+    super::provider::publish(snipping, shown);
 }
 
 /// Brings one slot to `wanted`. A key that works is left alone; one that failed is tried again.
@@ -213,7 +225,7 @@ fn explain(chord: &str, err: &HotkeyError) -> String {
 /// Never a pop-up; the page redraws on [`observe_status`].
 pub(crate) fn status(cx: &App) -> Option<String> {
     let state = cx.try_global::<State>()?;
-    let lines: Vec<&str> = [&state.window, &state.region]
+    let lines: Vec<&str> = [&state.window, &state.region, &state.scroll]
         .into_iter()
         .filter_map(|s| s.problem.as_deref())
         .collect();

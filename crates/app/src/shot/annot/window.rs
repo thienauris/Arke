@@ -74,7 +74,7 @@ pub(crate) fn install(cx: &mut App) {
 }
 
 /// The drawing state flameshot.ini asks for.
-fn doc_from_config() -> (Doc, Vec<Tool>, Vec<String>, super::raster::Options) {
+pub(crate) fn doc_from_config() -> (Doc, Vec<Tool>, Vec<String>, super::raster::Options) {
     config::with(|c| {
         let color = parse_color(&c.color("drawColor", "#ff0000")).unwrap_or(tool::Rgb(255, 0, 0));
         let mut doc = Doc::new(color);
@@ -96,7 +96,7 @@ fn doc_from_config() -> (Doc, Vec<Tool>, Vec<String>, super::raster::Options) {
 }
 
 /// Writes the color and the sizes the user changed back to flameshot.ini.
-fn save_prefs(view: &AnnotView) {
+pub(crate) fn save_prefs(view: &AnnotView) {
     config::with(|c| {
         c.set("drawColor", &color_hex(view.doc.color));
         for (key, n) in view.doc.remembered_sizes() {
@@ -175,7 +175,7 @@ pub(crate) fn open(capture: Capture, mode: Mode, cx: &mut App) -> Option<WindowH
     Some(handle)
 }
 
-mod place {
+pub(crate) mod place {
     //! Win32 placement, deferred past GPUI's borrow (see `launcher/winpos.rs`).
     use gpui::{App, Window};
 
@@ -183,12 +183,12 @@ mod place {
     use crate::shot::Region;
 
     #[derive(Clone, Copy)]
-    pub(super) struct Target {
+    pub(crate) struct Target {
         #[cfg_attr(not(windows), allow(dead_code))]
         hwnd: isize,
     }
 
-    pub(super) fn target(window: &Window) -> Option<Target> {
+    pub(crate) fn target(window: &Window) -> Option<Target> {
         #[cfg(windows)]
         {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -207,7 +207,7 @@ mod place {
     impl Target {
         /// Puts the window at `region` (a sliver at the corner of the screen it is on in the
         /// self-test), on top. Its size is GPUI's.
-        pub(super) fn show(self, cx: &App, region: Region, mode: Mode) {
+        pub(crate) fn show(self, cx: &App, region: Region, mode: Mode) {
             cx.foreground_executor()
                 .spawn(async move { imp::show(self.hwnd, region, mode) })
                 .detach();

@@ -108,6 +108,9 @@ fn on_request(request: Request, cx: &mut App) {
             Mode::Region => {
                 let _ = cx.update(super::start_region);
             }
+            Mode::Scroll => {
+                let _ = cx.update(super::overlay::start_scroll);
+            }
             // The overlay, with the window selected (none to pick: nothing selected, so the key
             // still does something visible).
             Mode::ActiveWindow if !direct => {
@@ -172,7 +175,7 @@ fn capture_for(mode: Mode, target: Option<super::Target>) -> Option<Capture> {
             let image = super::grab_region(all)?;
             Some(Capture { image: Arc::new(image), region: all, monitors, source: super::Source::Monitor })
         }
-        Mode::Region => None,
+        Mode::Region | Mode::Scroll => None,
     }
 }
 
