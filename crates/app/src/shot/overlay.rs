@@ -1048,6 +1048,7 @@ mod place {
     mod imp {
         use windows::Win32::Foundation::{HWND, POINT, RECT};
         use windows::Win32::Graphics::Gdi::ClientToScreen;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput};
         use windows::Win32::UI::WindowsAndMessaging::{
             GetClientRect, GetWindowRect, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
             SetForegroundWindow, SetWindowPos, ShowWindow,
@@ -1115,6 +1116,11 @@ mod place {
                 let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), target.x, target.y, target.w, target.h, flags);
                 fit(hwnd, target);
                 if mode == Mode::Foreground {
+                    // Windows lets the process that sent the last input take the foreground. The
+                    // right the global key gave is gone once the keys are released (before the
+                    // overlay is up), so send an input of our own: a mouse move of nothing.
+                    let nothing = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } };
+                    SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32);
                     let _ = SetForegroundWindow(hwnd);
                 }
             }
