@@ -227,8 +227,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = ClipStore::open_with(dir.path(), None);
         let text = store.add(ItemData::text("hello", None));
-        let one = store.add(ItemData::files([r"C:\gone.txt"]));
-        let two = store.add(ItemData::files([r"C:\gone.txt"]));
+        let one = store.add(ItemData::files([r"C:\gone\a.txt"]));
+        let two = store.add(ItemData::files([r"C:\gone\b.txt"]));
         let hooks = Hooks {
             paste: |_| {},
             begin_drag: |_| {},
@@ -243,8 +243,8 @@ mod tests {
             let items = backend.items();
             assert_eq!(items.len(), 2);
             let bundle = backend.piece(&one, None).unwrap();
-            assert_eq!(bundle.data, ItemData::files([r"C:\gone.txt", r"C:\gone.txt"]));
-            backend.split(&one, &Part::File(PathBuf::from(r"C:\gone.txt")), cx);
+            assert_eq!(bundle.data, ItemData::files([r"C:\gone\a.txt", r"C:\gone\b.txt"]));
+            backend.split(&one, &Part::File(PathBuf::from(r"C:\gone\b.txt")), cx);
             assert_eq!(backend.items().len(), 3);
         });
     }
