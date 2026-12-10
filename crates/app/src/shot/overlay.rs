@@ -3,6 +3,9 @@
 //! (Shift: symmetric), drag inside to move, arrows nudge, Enter / double click keeps it,
 //! Esc closes (`capture.go`: `newCapture`, `paint`, `pointerDown/Drag/Up`, `key`).
 //!
+//! The "Chụp cuộn" button, or Enter on an overlay opened for a scrolling capture, closes the
+//! overlay and hands the region to `scroll_ui`.
+//!
 //! The screenshot is taken *before* the window exists (off the UI thread), so the overlay is
 //! never in it. The window is placed with Win32 only after GPUI has released its borrow
 //! (`place`, like `launcher/winpos.rs`) and sized with `Window::resize`.
@@ -126,6 +129,15 @@ pub(crate) type Group = Arc<std::sync::Mutex<Vec<gpui::AnyWindowHandle>>>;
 /// rectangle on the desktop, the window key) the monitor holding most of it takes the focus and
 /// starts with it selected.
 pub(crate) fn start(window: Option<Region>, cx: &mut App) {
+    start_for(window, false, cx);
+}
+
+/// The overlay for a scrolling capture: the region is chosen the same way, Enter scrolls it.
+pub(crate) fn start_scroll(cx: &mut App) {
+    start_for(None, true, cx);
+}
+
+fn start_for(window: Option<Region>, scroll: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut shots = cx.background_executor().spawn(async { grab_all() }).await;
         if shots.is_empty() {
@@ -146,6 +158,9 @@ pub(crate) fn start(window: Option<Region>, cx: &mut App) {
             for (i, shot) in shots.into_iter().enumerate() {
                 let mode = if i == 0 { Mode::Foreground } else { Mode::Secondary };
                 if let Some(handle) = open_in(shot, mode, Some(group.clone()), cx) {
+                    if scroll {
+                        let _ = handle.update(cx, |view, _, cx| view.set_scrolling(cx));
+                    }
                     if let (0, Some(w)) = (i, window) {
                         let _ = handle.update(cx, |view, _, cx| view.preselect(w, cx));
                     }
@@ -224,6 +239,8 @@ pub(crate) struct Overlay {
     /// The native window, for the self-test and the log.
     native: Option<place::Target>,
     done: bool,
+    /// Opened for a scrolling capture: accepting the selection scrolls it.
+    scrolling: bool,
     /// The editor over the screenshot: made when the first selection is done.
     annot: Option<gpui::Entity<AnnotView>>,
     /// The visible toolbar buttons, in order.
@@ -252,6 +269,8 @@ enum Finish {
     Copy,
     Save(Variant),
     Pin,
+    /// Scroll what is under the selection into one tall picture; the drawings are not kept.
+    Scroll,
 }
 
 impl Overlay {
@@ -278,6 +297,7 @@ impl Overlay {
             preselect: None,
             native: None,
             done: false,
+            scrolling: false,
             annot: None,
             buttons: Vec::new(),
             bar: Vec::new(),
@@ -319,6 +339,12 @@ impl Overlay {
             self.preselect = Some(on);
             cx.notify();
         }
+    }
+
+    /// Enter and double click start a scrolling capture of the selection.
+    pub(crate) fn set_scrolling(&mut self, cx: &mut Context<Self>) {
+        self.scrolling = true;
+        cx.notify();
     }
 
     /// Makes the waiting selection, once the viewport is the monitor's size: before that the
@@ -560,7 +586,7 @@ impl Overlay {
         let shot = Arc::clone(&self.shot.image);
         let (color, codes) = super::config::with(|c| (c.color("drawColor", "#ff0000"), c.buttons()));
         let color = tool::parse_color(&color).unwrap_or(Rgb(255, 0, 0));
-        let buttons: Vec<Tool> = codes.into_iter().filter_map(Tool::from_code).collect();
+        let buttons = with_scroll(codes.into_iter().filter_map(Tool::from_code).collect());
         let lookup: Box<dyn Fn(&str) -> String> = Box::new(|name| super::config::with(|c| c.shortcut(name)));
         let view = cx.new(|cx| AnnotView::new(shot, scale, Doc::new(color), buttons.clone(), lookup, cx));
         cx.subscribe_in(&view, window, |this, _, ev: &AnnotEvent, window, cx| this.on_editor(ev, window, cx))
@@ -575,6 +601,7 @@ impl Overlay {
             AnnotEvent::Leave(t) => self.leave(*t, Variant::Plain, window, cx),
             AnnotEvent::Action(name) => {
                 match *name {
+                    "TAKE_SCROLL_SCREENSHOT" => self.finish(Finish::Scroll, window, cx),
                     "TYPE_SELECT_ALL" => self.select_all(),
                     "TYPE_MOVE_LEFT" => self.nudge(-1.0, 0.0, -1.0, 0.0),
                     "TYPE_MOVE_RIGHT" => self.nudge(1.0, 0.0, 1.0, 0.0),
@@ -596,7 +623,9 @@ impl Overlay {
     /// editor, the others end the capture.
     pub(crate) fn press_button(&mut self, tool: Tool, variant: Variant, window: &mut Window, cx: &mut Context<Self>) {
         match tool {
-            Tool::Copy | Tool::Save | Tool::Pin | Tool::Accept | Tool::Exit => self.leave(tool, variant, window, cx),
+            Tool::Copy | Tool::Save | Tool::Pin | Tool::Accept | Tool::Exit | Tool::Scroll => {
+                self.leave(tool, variant, window, cx);
+            }
             t => {
                 if let Some(a) = self.annot.clone() {
                     a.update(cx, |v, cx| v.press_tool(t, cx));
@@ -613,6 +642,7 @@ impl Overlay {
             Tool::Copy => self.finish(Finish::Copy, window, cx),
             Tool::Save => self.finish(Finish::Save(variant), window, cx),
             Tool::Pin => self.finish(Finish::Pin, window, cx),
+            Tool::Scroll => self.finish(Finish::Scroll, window, cx),
             _ => {}
         }
     }
@@ -623,6 +653,7 @@ impl Overlay {
         if self.done {
             return;
         }
+        let what = if self.scrolling && what == Finish::Accept { Finish::Scroll } else { what };
         let local = self.selection();
         let shot = Arc::clone(&self.shot.image);
         let (objs, opts) = match &self.annot {
@@ -640,6 +671,10 @@ impl Overlay {
         let source = self.shot.source;
         log::info!("shot: {what:?} {}x{} at +{}+{} ({source:?})", local.w, local.h, local.x, local.y);
         self.close(window, cx);
+        if what == Finish::Scroll {
+            super::scroll_ui::start(local.translate(origin.x, origin.y), &monitors, cx);
+            return;
+        }
         cx.spawn(async move |_, cx| {
             let image = cx
                 .background_executor()
@@ -679,6 +714,8 @@ impl Overlay {
                     });
                 }
                 Finish::Save(Variant::Quick) => quick_save(image),
+                // Handled before the crop.
+                Finish::Scroll => {}
                 Finish::Save(Variant::Plain) => {
                     if super::config::with(|c| c.flag("savePathFixed", false)) {
                         quick_save(image);
@@ -739,6 +776,14 @@ impl Focusable for Overlay {
     }
 }
 
+/// The bar with "Chụp cuộn" before Copy (or at its end). It is not one of flameshot.ini's
+/// buttons, so it is there whatever `buttons=` says.
+fn with_scroll(mut buttons: Vec<Tool>) -> Vec<Tool> {
+    let at = buttons.iter().position(|t| *t == Tool::Copy).unwrap_or(buttons.len());
+    buttons.insert(at, Tool::Scroll);
+    buttons
+}
+
 fn log_outcomes(outcomes: &[export::Outcome]) {
     for o in outcomes {
         log::info!("shot: {}", o.message());
@@ -746,14 +791,14 @@ fn log_outcomes(outcomes: &[export::Outcome]) {
 }
 
 /// Saves into the quick-save folder under a name from the pattern, in the background.
-fn quick_save(image: Arc<image::RgbaImage>) {
+pub(super) fn quick_save(image: Arc<image::RgbaImage>) {
     let req = export::Request { copy: false, save: export::SaveTo::Folder };
     export::spawn(image, req, super::wire::export_settings(), |o| log_outcomes(&o));
 }
 
 /// Asks where to save (after the overlay is gone, so the dialog is not behind it), writes the
 /// file in the background and shows it selected in Arke.
-async fn save_with_dialog(image: Arc<image::RgbaImage>, cx: &mut gpui::AsyncApp) {
+pub(super) async fn save_with_dialog(image: Arc<image::RgbaImage>, cx: &mut gpui::AsyncApp) {
     let settings = super::wire::export_settings();
     let suggested = export::dialog_default_path(&settings);
     let name = suggested.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -932,6 +977,21 @@ impl Render for Overlay {
             }
         } else {
             root = root.child(fill(0.0, 0.0, w, h, dim));
+        }
+        if self.scrolling && !self.done {
+            let hint = "Chụp cuộn: kéo chọn vùng cuộn được, rồi bấm Enter · Esc để thoát";
+            root = root.child(
+                div().absolute().top(px(12.)).left_0().w(px(w)).flex().justify_center().child(
+                    div()
+                        .px(px(14.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .bg(look.accent(0xF0))
+                        .text_size(px(14.))
+                        .text_color(rgba(0xFFFFFFFF))
+                        .child(hint),
+                ),
+            );
         }
         if self.bar_visible() {
             let s = self.sel;

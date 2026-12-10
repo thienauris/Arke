@@ -22,6 +22,7 @@ const PARTS: &[&str] = &[
     "dpi",
     "stitch",
     "scroll-driver",
+    "scroll-ui",
     "scroll",
 ];
 
@@ -50,6 +51,7 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
         "dpi" => super::st_dpi::run(report),
         "stitch" => super::scroll::stitch_selftest::run(report),
         "scroll-driver" => super::scroll::st_driver::run(report),
+        "scroll-ui" => super::st_scroll_ui::run(report),
         "scroll" => super::st_scroll::run(report),
         "scroll-page" => super::st_scroll::page_process(report),
         other => {

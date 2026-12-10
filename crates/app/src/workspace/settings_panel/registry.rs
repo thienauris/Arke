@@ -166,6 +166,7 @@ pub(super) enum GroupId {
     ShotGeneral,
     ShotInterface,
     ShotFilename,
+    ShotScroll,
     ShotKeys,
     AboutHead,
     AboutRows,
@@ -394,6 +395,11 @@ pub(super) static GROUPS: &[GroupDef] = &[
         GroupId::ShotFilename,
         PageId::Shot,
         Some("shot.group_filename"),
+    ),
+    GroupDef::boxed(
+        GroupId::ShotScroll,
+        PageId::Shot,
+        Some("shot.group_scroll"),
     ),
     GroupDef::boxed(
         GroupId::ShotKeys,
@@ -1725,6 +1731,41 @@ pub(super) static ROWS: &[Row] = &[
         "shot.specifiers",
         shot_page::specifiers,
     ),
+    Row::new(
+        (P::Shot, G::ShotScroll, 10),
+        "shot-scroll-method",
+        "shot.scroll_method",
+        shot_page::scroll_method,
+    )
+    .words(&["scrolling capture", "wheel", "page down"]),
+    Row::new(
+        (P::Shot, G::ShotScroll, 20),
+        "shot-scroll-amount",
+        "shot.scroll_amount",
+        shot_page::scroll_amount,
+    )
+    .words(&["scrolling capture", "steps"]),
+    Row::new(
+        (P::Shot, G::ShotScroll, 30),
+        "shot-scroll-delay",
+        "shot.scroll_delay",
+        shot_page::scroll_delay,
+    )
+    .words(&["scrolling capture", "wait"]),
+    Row::new(
+        (P::Shot, G::ShotScroll, 40),
+        "shot-scroll-top",
+        "shot.scroll_top",
+        shot_page::scroll_top,
+    )
+    .words(&["scrolling capture", "top"]),
+    Row::new(
+        (P::Shot, G::ShotScroll, 50),
+        "shot-scroll-height",
+        "shot.scroll_height",
+        shot_page::scroll_height,
+    )
+    .words(&["scrolling capture", "limit"]),
     Row::new(
         (P::Shot, G::ShotKeys, 10),
         "shot-keys-note",

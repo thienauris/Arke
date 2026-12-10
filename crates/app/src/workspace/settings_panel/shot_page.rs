@@ -19,6 +19,7 @@ use crate::assets::Icon;
 use crate::settings::SettingsStore;
 use crate::shot::config::{self, EXTRA_SHORTCUTS, TOOLS};
 use crate::shot::keys;
+use crate::shot::scroll_ui::settings as scroll;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
@@ -31,7 +32,10 @@ const CONTRAST: usize = 5;
 const OPACITY: usize = 6;
 const PALETTE: usize = 7;
 const PATTERN: usize = 8;
-const FIELDS: usize = 9;
+const SCROLL_AMOUNT: usize = 9;
+const SCROLL_DELAY: usize = 10;
+const SCROLL_HEIGHT: usize = 11;
+const FIELDS: usize = 12;
 
 /// The page's own state: its text boxes, the shortcut being recorded, what to tell.
 pub(super) struct State {
@@ -121,6 +125,9 @@ fn text_of(ix: usize) -> String {
         OPACITY => (c.opacity() * 100 / 255).to_string(),
         PALETTE => c.user_colors().join(", "),
         PATTERN => c.text("filenamePattern", config::DEFAULT_PATTERN),
+        SCROLL_AMOUNT => scroll::Settings::read(c).amount.to_string(),
+        SCROLL_DELAY => scroll::Settings::read(c).delay_ms.to_string(),
+        SCROLL_HEIGHT => scroll::Settings::read(c).max_height.to_string(),
         _ => String::new(),
     })
 }
@@ -171,6 +178,21 @@ fn commit(ix: usize, text: &str) {
             }
         }
         PATTERN => c.set("filenamePattern", if text.is_empty() { config::DEFAULT_PATTERN } else { text }),
+        SCROLL_AMOUNT => {
+            if let Some(n) = number(scroll::AMOUNT.1, scroll::AMOUNT.2) {
+                c.set_int(scroll::AMOUNT_KEY, n);
+            }
+        }
+        SCROLL_DELAY => {
+            if let Some(n) = number(scroll::DELAY.1, scroll::DELAY.2) {
+                c.set_int(scroll::DELAY_KEY, n);
+            }
+        }
+        SCROLL_HEIGHT => {
+            if let Some(n) = number(scroll::HEIGHT.1, scroll::HEIGHT.2) {
+                c.set_int(scroll::HEIGHT_KEY, n);
+            }
+        }
         _ => {}
     });
 }
@@ -447,6 +469,63 @@ pub(super) fn config_file(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyE
             }),
         ),
     )
+}
+
+// ----------------------------------------------------------------------------- Chụp cuộn
+
+pub(super) fn scroll_method(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let options: Vec<(usize, Cow<'static, str>)> = scroll::METHODS
+        .iter()
+        .enumerate()
+        .map(|(ix, m)| (ix, Cow::Borrowed(m.1)))
+        .collect();
+    let current = scroll::Settings::from_config().method;
+    card(
+        Icon::Bolt,
+        title("shot.scroll_method"),
+        Some(t!("shot.scroll_method_desc")),
+        choice_with(
+            "shot-scroll-method",
+            &options,
+            current,
+            |ix, cx| {
+                if let Some(m) = scroll::METHODS.get(ix) {
+                    config::with(|c| c.set(scroll::METHOD_KEY, m.0));
+                    changed(cx);
+                }
+            },
+            None,
+            p.ui,
+        ),
+    )
+}
+
+pub(super) fn scroll_amount(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    card(Icon::Dimensions, title("shot.scroll_amount"), Some(t!("shot.scroll_amount_desc")), field(p, SCROLL_AMOUNT, cx, false))
+}
+
+pub(super) fn scroll_delay(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    card(Icon::Dimensions, title("shot.scroll_delay"), Some(t!("shot.scroll_delay_desc")), field(p, SCROLL_DELAY, cx, false))
+}
+
+pub(super) fn scroll_top(_: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let on = scroll::Settings::from_config().to_top;
+    card(
+        Icon::Check,
+        title("shot.scroll_top"),
+        Some(t!("shot.scroll_top_desc")),
+        crate::components::Switch::new("shot-scroll-top", on)
+            .key_stop()
+            .on_toggle(|on, _, cx| {
+                config::with(|c| c.set_flag(scroll::TOP_KEY, on));
+                changed(cx);
+            })
+            .into_any_element(),
+    )
+}
+
+pub(super) fn scroll_height(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    card(Icon::Dimensions, title("shot.scroll_height"), Some(t!("shot.scroll_height_desc")), field(p, SCROLL_HEIGHT, cx, false))
 }
 
 // ----------------------------------------------------------------------------- Interface

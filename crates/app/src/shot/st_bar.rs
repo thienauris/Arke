@@ -63,14 +63,18 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
                 bar = handle.update(cx, |view, _, _| view.bar_layout()).unwrap_or_default();
             }
-            let want = config::with(|c| c.buttons()).len();
+            // flameshot.ini's buttons, and "Chụp cuộn".
+            let want = config::with(|c| c.buttons()).len() + 1;
             let (vw, vh, ..) = handle.update(cx, |view, _, _| view.diagnostics()).unwrap_or_default();
             let on_screen = bar.iter().all(|p| p.rect.x >= 0.0 && p.rect.y >= 0.0 && p.rect.x + p.rect.w <= vw && p.rect.y + p.rect.h <= vh);
             let apart = bar.iter().enumerate().all(|(i, a)| bar[i + 1..].iter().all(|b| a.rect.intersect(&b.rect).is_empty()));
             let good = bar.len() == want && want > 0 && on_screen && apart;
             lines.push(format!("bar: {} of {want} buttons after {:?}, on screen {on_screen}, apart {apart}: {}", bar.len(), t.elapsed(), if good { "ok" } else { "FAIL" }));
             ok &= good;
-            let order: Vec<Tool> = bar.iter().map(|p| p.tool).collect();
+            let has_scroll = bar.iter().any(|p| p.tool == Tool::Scroll);
+            lines.push(format!("bar: the scrolling capture button: {}", if has_scroll { "ok" } else { "FAIL" }));
+            ok &= has_scroll;
+            let order: Vec<Tool> = bar.iter().map(|p| p.tool).filter(|t| *t != Tool::Scroll).collect();
             let mut sorted = order.clone();
             sorted.sort_by_key(|t| tool::TOOLS.iter().position(|i| i.tool == *t));
             lines.push(format!("bar: FlameSharp order: {}", if order == sorted { "ok" } else { "FAIL" }));

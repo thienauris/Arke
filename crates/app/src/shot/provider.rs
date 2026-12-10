@@ -1,5 +1,5 @@
-//! Shot in the command palette: "Chụp vùng", "Chụp cửa sổ", and, while Windows keeps Print
-//! Screen for the Snipping Tool, the row that turns that off.
+//! Shot in the command palette: "Chụp vùng", "Chụp cửa sổ", "Chụp cuộn", and, while Windows
+//! keeps Print Screen for the Snipping Tool, the row that turns that off.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,13 +10,13 @@ use crate::launcher::fold::fold;
 use crate::launcher::{Icon, Item, Outcome, Provider, chips};
 
 static SNIPPING: AtomicBool = AtomicBool::new(false);
-/// The keys as the user set them (window, region), for the chips.
-static KEYS: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+/// The keys as the user set them (window, region, scrolling), for the chips.
+static KEYS: Mutex<[String; 3]> = Mutex::new([String::new(), String::new(), String::new()]);
 
 /// Called by the daemon when it reads the keys.
-pub(super) fn publish(snipping: bool, window: String, region: String) {
+pub(super) fn publish(snipping: bool, keys: [String; 3]) {
     SNIPPING.store(snipping, Ordering::Relaxed);
-    *KEYS.lock() = (window, region);
+    *KEYS.lock() = keys;
 }
 
 /// The palette source.
@@ -24,13 +24,15 @@ pub(crate) struct ShotProvider;
 
 const REGION: &str = "region";
 const WINDOW: &str = "window";
+const SCROLL: &str = "scroll";
 const SNIP: &str = "snipping";
 
 fn rows() -> Vec<(&'static str, &'static str, String, &'static str)> {
-    let (window, region) = KEYS.lock().clone();
+    let [window, region, scroll] = KEYS.lock().clone();
     let mut rows = vec![
         (REGION, "Chụp vùng", region, "chup vung region screenshot capture shot man hinh"),
         (WINDOW, "Chụp cửa sổ", window, "chup cua so window screenshot capture shot man hinh"),
+        (SCROLL, "Chụp cuộn", scroll, "chup cuon trang dai scroll scrolling long page screenshot capture shot"),
     ];
     if SNIPPING.load(Ordering::Relaxed) {
         rows.push((
@@ -80,6 +82,7 @@ impl Provider for ShotProvider {
             cx.update(|cx| match id.as_str() {
                 REGION => super::capture_region(cx),
                 WINDOW => super::capture_window(cx),
+                SCROLL => super::capture_scroll(cx),
                 SNIP => super::turn_off_snipping(cx),
                 _ => {}
             });

@@ -1,26 +1,38 @@
 //! `arke.exe --shot-selftest-scroll [report-file]`: the scrolling capture on a real screen.
 //!
-//! A window in a second process (another program's, as for a user) shows a long page under a sticky header: numbered lines, each carrying its
-//! number as a row of black and grey blocks that can be read back from pixels, and a blue band at
-//! the very end. It scrolls with the wheel, the scroll messages and the keys. The scrolling capture
-//! runs on it, and the stitched picture must be the page: the exact height, every line once and in
-//! place (no repeat, no gap), the header only at the top, and no pixel of a colour the page does
-//! not have (the overlay, its frame, its buttons or a dimmed screen would be one).
+//! A window in a second process (another program's, as for a user) shows a long page under a
+//! sticky header: numbered lines, each carrying its number as a row of black and grey blocks that
+//! can be read back from pixels, and a blue band at the very end. It opens scrolled down, and
+//! scrolls with the wheel, the scroll messages and the keys.
+//!
+//! The test goes the user's way: the overlay opens on the real screen with the window selected,
+//! the real mouse clicks "Chụp cuộn" on the bar, and the picture is read from the editor that
+//! opens. It must be the page: the exact height, every line once and in place (no repeat, no
+//! gap), the header only at the top, and no pixel of a colour the page does not have (the overlay,
+//! its frame, its buttons, the indicator or a dimmed screen would be one).
 //!
 //! The page is made here pixel by pixel (no fonts), so the window, the expected picture and the
 //! unit tests all use the same one. With a report file, the stitched picture is saved beside it as
 //! `<report>.png`.
 //!
-//! Moves the real mouse and takes the focus: run it when nobody is using the machine.
+//! Moves the real mouse and takes the focus: run it when nobody is using the machine. Uses its
+//! own settings file; the clipboard is not touched.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use gpui::{App, AsyncApp};
+use gpui_platform::application;
 use image::{Rgba, RgbaImage};
 
-use super::Region;
-use super::scroll::driver::scroll_capture;
+use super::annot::tool::Tool;
+use super::annot::view::AnnotView;
+use super::scroll_ui::indicator::Indicator;
+use super::st_dpi::win as mouse;
+use super::{MonitorInfo, Region, overlay};
+use crate::assets::Assets;
 
 pub(crate) const WIDTH: u32 = 700;
 pub(crate) const VIEW_H: u32 = 600;
@@ -242,70 +254,186 @@ pub(crate) fn check(img: &RgbaImage) -> (bool, Vec<String>) {
 
 const PAGE_ARG: &str = "--shot-selftest-scroll-page";
 
+static PASSED: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn run(report: Option<String>) -> ExitCode {
     let started = Instant::now();
-    let (ok, mut lines) = capture_and_check(report.as_deref());
+    let dir = std::env::temp_dir().join(format!("shot-selftest-scroll-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    // SAFETY: set before any other thread exists, as the bar self-test does.
+    unsafe { std::env::set_var("ARKE_SHOT_INI", dir.join("flameshot.ini")) };
+    let Some(monitor) = super::monitors().into_iter().next() else {
+        write(report, vec!["FAIL: no monitor".into()], false, started);
+        return ExitCode::FAILURE;
+    };
+    crate::crashlog::init();
+    application().with_assets(Assets).with_quit_mode(gpui::QuitMode::Explicit).run(move |cx: &mut App| {
+        cx.spawn(async move |cx| {
+            let mut lines = vec![format!("monitor {:?}, dpi {}", monitor.bounds, monitor.dpi)];
+            let mut ok = through_the_button(&monitor, report.as_deref(), &mut lines, cx).await;
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            crate::crashlog::flush(Duration::from_millis(500));
+            let log = crate::paths::log_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+            let borrowed = log.lines().filter(|l| l.contains("already borrowed")).count();
+            lines.push(format!("log: {borrowed} lines with \"already borrowed\": {}", verdict(borrowed == 0)));
+            ok &= borrowed == 0;
+            cx.update(|cx| {
+                write(report, lines, ok, started);
+                PASSED.store(ok, Ordering::Relaxed);
+                cx.quit();
+            });
+        })
+        .detach();
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    if PASSED.load(Ordering::Relaxed) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+fn write(report: Option<String>, mut lines: Vec<String>, ok: bool, started: Instant) {
     lines.push(format!("total {:?}", started.elapsed()));
     let text = format!("shot selftest (scroll): {}\n{}\n", if ok { "PASS" } else { "FAIL" }, lines.join("\n"));
     println!("{text}");
     if let Some(path) = report {
         let _ = std::fs::write(path, &text);
     }
-    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
-fn capture_and_check(report: Option<&str>) -> (bool, Vec<String>) {
-    let Some(monitor) = super::monitors().into_iter().next() else {
-        return (false, vec!["FAIL: no monitor".into()]);
-    };
-    let mut lines = vec![format!("monitor {:?}, dpi {}", monitor.bounds, monitor.dpi)];
+fn verdict(good: bool) -> &'static str {
+    if good { "ok" } else { "FAIL" }
+}
+
+/// The whole path: window, overlay, the button, the editor, the picture.
+async fn through_the_button(monitor: &MonitorInfo, report: Option<&str>, lines: &mut Vec<String>, cx: &mut AsyncApp) -> bool {
     let frame = Region::new(monitor.work.x + 200, monitor.work.y + 80, WIDTH as i32, VIEW_H as i32);
     if frame.intersect(&monitor.work) != frame {
         lines.push(format!("FAIL: the test window {frame:?} does not fit in {:?}", monitor.work));
-        return (false, lines);
+        return false;
     }
-    let window = match PageProcess::start(frame) {
-        Ok(w) => w,
+    let started = cx
+        .background_executor()
+        .spawn(async move {
+            let window = PageProcess::start(frame)?;
+            if !raise(window.hwnd) {
+                return Err("Windows would not give it the focus".to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(400));
+            Ok((window, super::grab_region(frame)))
+        })
+        .await;
+    // `_window` keeps the test window's process alive until the end.
+    let (_window, shown) = match started {
+        Ok(s) => s,
         Err(err) => {
-            lines.push(format!("FAIL: the test window could not be made: {err}"));
-            return (false, lines);
+            lines.push(format!("FAIL: the test window: {err}"));
+            return false;
         }
     };
-    if !raise(window.hwnd) {
-        lines.push("FAIL: Windows would not give the test window the focus".into());
-        return (false, lines);
-    }
-    std::thread::sleep(Duration::from_millis(400));
     // Before blaming the capture: the screen must show the window as made.
-    let mut ok = true;
-    let shown = super::grab_region(frame);
     let first = view_at(&page(), OPENS_AT);
     let differ = shown.as_ref().map(|s| s.pixels().zip(first.pixels()).filter(|(a, b)| a != b).count());
-    let good = differ == Some(0);
-    lines.push(format!("window: {differ:?} pixels on screen differ from the page's view at {OPENS_AT}: {}", if good { "ok" } else { "FAIL" }));
-    ok &= good;
+    let mut ok = differ == Some(0);
+    lines.push(format!("window: {differ:?} pixels on screen differ from the page's view at {OPENS_AT}: {}", verdict(ok)));
 
-    match scroll_capture(frame) {
-        Ok(img) => {
-            lines.push(format!("captured {}x{}", img.width(), img.height()));
-            if let Some(report) = report {
-                let png = format!("{report}.png");
-                match img.save(&png) {
-                    Ok(()) => lines.push(format!("picture: {png}")),
-                    Err(err) => lines.push(format!("picture not saved: {err}")),
+    // The overlay on the real screen, with the window selected (the window key does the same).
+    let bounds = monitor.bounds;
+    let shot = cx
+        .background_executor()
+        .spawn(async move { overlay::grab_all().into_iter().find(|s| s.monitor.bounds == bounds) })
+        .await;
+    let Some(shot) = shot else {
+        lines.push("FAIL: the screen could not be grabbed".into());
+        return false;
+    };
+    let Some(over) = cx.update(|cx| overlay::open(shot, overlay::Mode::Foreground, cx)) else {
+        lines.push("FAIL: the overlay could not be made".into());
+        return false;
+    };
+    let _ = over.update(cx, |v, _, cx| v.preselect(frame, cx));
+    let t = Instant::now();
+    let mut button = None;
+    while t.elapsed() < Duration::from_secs(8) && button.is_none() {
+        cx.background_executor().timer(Duration::from_millis(100)).await;
+        button = over
+            .update(cx, |v, _, _| {
+                if v.native_rect() != Some(bounds) || !v.has_selection() {
+                    return None;
+                }
+                let k = v.diagnostics().2;
+                v.bar_layout().iter().find(|p| p.tool == Tool::Scroll).map(|p| {
+                    let (x, y) = ((p.rect.x + p.rect.w / 2.0) * k, (p.rect.y + p.rect.h / 2.0) * k);
+                    (bounds.x + x.round() as i32, bounds.y + y.round() as i32)
+                })
+            })
+            .ok()
+            .flatten();
+    }
+    cx.background_executor().timer(Duration::from_millis(400)).await;
+    let selected = over.update(cx, |v, _, _| v.selection()).unwrap_or_default();
+    let local = frame.translate(-bounds.x, -bounds.y);
+    lines.push(format!("overlay: selected {selected:?}, the window is {local:?}: {}", verdict(selected == local)));
+    ok &= selected == local;
+    let Some((x, y)) = button else {
+        lines.push("FAIL: the bar never showed the Chụp cuộn button".into());
+        let _ = over.update(cx, |v, window, cx| v.close(window, cx));
+        return false;
+    };
+
+    // The click.
+    let at = mouse::move_to(x, y);
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    mouse::button(true);
+    cx.background_executor().timer(Duration::from_millis(80)).await;
+    mouse::button(false);
+    cx.background_executor().timer(Duration::from_millis(400)).await;
+    let closed = over.update(cx, |v, _, _| v.is_done()).unwrap_or(true);
+    lines.push(format!("button: clicked at {at:?}, the overlay closed {closed}: {}", verdict(closed)));
+    if !closed {
+        let _ = over.update(cx, |v, window, cx| v.close(window, cx));
+        return false;
+    }
+
+    // The editor opens with the long picture; the indicator is up meanwhile.
+    let t = Instant::now();
+    let mut said = String::new();
+    let mut editor = None;
+    while t.elapsed() < Duration::from_secs(90) && editor.is_none() {
+        cx.background_executor().timer(Duration::from_millis(250)).await;
+        cx.update(|cx| {
+            for w in cx.windows() {
+                if let Some(w) = w.downcast::<AnnotView>() {
+                    editor = Some(w);
+                } else if let Some(w) = w.downcast::<Indicator>()
+                    && let Ok(text) = w.update(cx, |v, _, _| v.text())
+                {
+                    said = text;
                 }
             }
-            let (good, more) = check(&img);
-            ok &= good;
-            lines.extend(more);
-        }
-        Err(err) => {
-            lines.push(format!("FAIL: capture: {err}"));
-            ok = false;
+        });
+    }
+    lines.push(format!("indicator: last said {said:?}: {}", verdict(!said.is_empty())));
+    ok &= !said.is_empty();
+    let Some(editor) = editor else {
+        lines.push("FAIL: no editor opened within 90 s".into());
+        return false;
+    };
+    cx.background_executor().timer(Duration::from_millis(500)).await;
+    let picture = editor.update(cx, |v, _, _| v.screenshot()).ok();
+    let _ = editor.update(cx, |_, window, _| window.remove_window());
+    let Some(img) = picture else {
+        lines.push("FAIL: the editor closed before its picture could be read".into());
+        return false;
+    };
+    lines.push(format!("editor: opened after {:?} with {}x{}", t.elapsed(), img.width(), img.height()));
+    if let Some(report) = report {
+        let png = format!("{report}.png");
+        match img.save(&png) {
+            Ok(()) => lines.push(format!("picture: {png}")),
+            Err(err) => lines.push(format!("picture not saved: {err}")),
         }
     }
-    drop(window);
-    (ok, lines)
+    let (good, more) = check(&img);
+    lines.extend(more);
+    ok && good
 }
 
 /// Brings another process's window to the front.
@@ -559,7 +687,6 @@ mod win {
             let hwnd = rx.recv_timeout(Duration::from_secs(5)).ok().filter(|h| *h != 0)?;
             Some(Self { hwnd, stop, thread: Some(thread) })
         }
-
     }
 
     impl Drop for PageWindow {

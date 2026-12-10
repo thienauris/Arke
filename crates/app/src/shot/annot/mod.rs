@@ -18,6 +18,7 @@ pub(crate) mod text;
 pub(crate) mod tool;
 pub(crate) mod window;
 pub(crate) mod view;
+pub(crate) mod viewport;
 
 pub(crate) use doc::Doc;
 pub(crate) use object::Object;

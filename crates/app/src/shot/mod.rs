@@ -36,6 +36,8 @@ mod st_e2e;
 mod st_daemon;
 mod grab;
 pub(crate) mod overlay;
+pub(crate) mod scroll_ui;
+mod st_scroll_ui;
 pub(crate) mod sel;
 mod st_capture;
 pub(crate) mod scroll;
@@ -266,6 +268,8 @@ pub(crate) enum Mode {
     Screen(Option<usize>),
     /// All monitors at once, no editor (`full`).
     Full,
+    /// Pick a region, then scroll it into one tall picture (`scroll`).
+    Scroll,
 }
 
 /// A region as the command line gives it.
@@ -327,6 +331,17 @@ pub(crate) fn capture_window(cx: &mut App) {
     start(
         Request {
             mode: Mode::ActiveWindow,
+            ..Request::default()
+        },
+        cx,
+    );
+}
+
+/// Scrolling capture: choose a region, then Arke scrolls it (key, tray, palette).
+pub(crate) fn capture_scroll(cx: &mut App) {
+    start(
+        Request {
+            mode: Mode::Scroll,
             ..Request::default()
         },
         cx,

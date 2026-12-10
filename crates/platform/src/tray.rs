@@ -16,4 +16,6 @@ pub enum TrayCommand {
     ShotRegion,
     /// Shot: capture the window in front
     ShotWindow,
+    /// Shot: capture a scrolling page
+    ShotScroll,
 }

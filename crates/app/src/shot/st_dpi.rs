@@ -454,7 +454,7 @@ fn write(report: Option<String>, mut lines: Vec<String>, ok: bool, started: Inst
 }
 
 #[cfg(windows)]
-mod win {
+pub(super) mod win {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
@@ -502,7 +502,7 @@ mod win {
     /// Moves the mouse to physical (`x`, `y`) with `SendInput` (absolute, over the virtual
     /// desktop) and returns where the cursor really is: the position asked for is rounded up in
     /// the 0..65535 range so that it maps back to exactly that pixel.
-    pub(super) fn move_to(x: i32, y: i32) -> (i32, i32) {
+    pub(in crate::shot) fn move_to(x: i32, y: i32) -> (i32, i32) {
         // SAFETY: plain metrics queries.
         let (vx, vy, vw, vh) = unsafe {
             (
@@ -525,7 +525,7 @@ mod win {
         cursor()
     }
 
-    pub(super) fn button(down: bool) {
+    pub(in crate::shot) fn button(down: bool) {
         send(&[mouse(0, 0, if down { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP })]);
     }
 
@@ -623,14 +623,14 @@ mod win {
 }
 
 #[cfg(not(windows))]
-mod win {
+pub(super) mod win {
     use super::Region;
 
-    pub(super) fn move_to(_: i32, _: i32) -> (i32, i32) {
+    pub(in crate::shot) fn move_to(_: i32, _: i32) -> (i32, i32) {
         (0, 0)
     }
 
-    pub(super) fn button(_: bool) {}
+    pub(in crate::shot) fn button(_: bool) {}
 
     pub(super) struct TestWindow {
         pub(super) hwnd: isize,

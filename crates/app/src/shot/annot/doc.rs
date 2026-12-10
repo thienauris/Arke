@@ -211,7 +211,7 @@ impl Doc {
             Tool::Redo => self.do_redo(),
             Tool::SizeUp => self.tool_size_changed(self.size + 1),
             Tool::SizeDown => self.tool_size_changed(self.size - 1),
-            Tool::Copy | Tool::Save | Tool::Pin | Tool::Accept | Tool::Exit => return false,
+            Tool::Copy | Tool::Save | Tool::Pin | Tool::Accept | Tool::Exit | Tool::Scroll => return false,
             _ => {
                 if self.tool == t {
                     self.tool = Tool::None;
