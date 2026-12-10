@@ -193,7 +193,8 @@ fn tile(preview: Option<&PathBuf>, icon: (Icon, Rgba), side: Pixels) -> Div {
         .bg(theme::wash());
     match preview {
         Some(path) => frame.child(img(path.clone()).size_full().object_fit(ObjectFit::Cover)),
-        None => frame.child(glyph(icon.0, theme::icon_lg(), icon.1)),
+        // File type glyphs are drawn for the middle of a page icon, so they get most of the tile.
+        None => frame.child(glyph(icon.0, side * 0.8, icon.1)),
     }
 }
 
@@ -787,7 +788,7 @@ impl PanelView {
         let group = SharedString::from(format!("clip-card-{ix}"));
         let kind = match &e.content {
             Content::Text { is_url: true, .. } => (Icon::Link, theme::text_muted()),
-            Content::Text { .. } => (Icon::FtText, theme::text_muted()),
+            Content::Text { .. } => (Icon::Copy, theme::text_muted()),
             Content::Image(_) | Content::Images(_) => (Icon::Image, theme::text_muted()),
             Content::Files(files) => files
                 .first()
@@ -831,7 +832,7 @@ impl PanelView {
                 images
                     .iter()
                     .map(|p| (p.preview.as_ref(), (Icon::Image, theme::text_muted()))),
-                format!("{} ảnh", images.len()),
+                format!("+{} ảnh nữa", images.len().saturating_sub(1)),
             ),
             Content::Files(files) => match files.as_slice() {
                 [one] => single_file(one),
@@ -846,7 +847,14 @@ impl PanelView {
             .flex()
             .items_center()
             .gap(theme::s_6())
-            .child(glyph(kind.0, theme::icon_sm(), kind.1))
+            // Plain text needs no mark, as in EdgeDrop.
+            .when(!matches!(e.content, Content::Text { is_url: false, .. }), |d| {
+                let side = match e.content {
+                    Content::Files(_) => theme::icon_lg(),
+                    _ => theme::icon_sm(),
+                };
+                d.child(glyph(kind.0, side, kind.1))
+            })
             .child(one_line(text::meta(e, now_ms())))
             .child(div().flex_1())
             .when(e.pinned, |d| {

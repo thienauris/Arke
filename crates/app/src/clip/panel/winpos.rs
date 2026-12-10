@@ -113,15 +113,32 @@ pub(super) fn foreground() -> isize {
 
 #[cfg(windows)]
 mod imp {
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE,
+        GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE,
         SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
         ShowWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     fn handle(hwnd: isize) -> HWND {
         HWND(hwnd as *mut _)
+    }
+
+    /// How far the drawn area starts inside the window: even a frameless window keeps an
+    /// invisible border, which would leave a gap between the panel and the screen edge.
+    fn border(window: HWND) -> (i32, i32) {
+        let mut client = POINT::default();
+        let mut outer = RECT::default();
+        // SAFETY: Arke's own window and an out-parameter on the stack.
+        let mapped = unsafe { ClientToScreen(window, &mut client) }.as_bool();
+        // SAFETY: Arke's own window and an out-parameter on the stack.
+        let found = unsafe { GetWindowRect(window, &mut outer) }.is_ok();
+        if mapped && found {
+            (client.x - outer.left, client.y - outer.top)
+        } else {
+            (0, 0)
+        }
     }
 
     pub(super) fn show(hwnd: isize, rect: (i32, i32, i32, i32), take_focus: bool) {
@@ -132,13 +149,14 @@ mod imp {
         let wanted = style | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
         // SAFETY: sets a style of Arke's own window.
         unsafe { SetWindowLongPtrW(window, GWL_EXSTYLE, wanted) };
+        let (dx, dy) = border(window);
         // SAFETY: moves and shows Arke's own window.
         let _ = unsafe {
             SetWindowPos(
                 window,
                 Some(HWND_TOPMOST),
-                rect.0,
-                rect.1,
+                rect.0 - dx,
+                rect.1 - dy,
                 rect.2,
                 rect.3,
                 SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE,
