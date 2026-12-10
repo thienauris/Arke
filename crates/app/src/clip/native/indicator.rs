@@ -154,7 +154,7 @@ impl Render for Indicator {
 }
 
 /// A sine-like bulge out of the edge: `hot` wide at both ends, `bulge` at the middle.
-fn outline(bounds: Bounds<Pixels>, hot: f32, bulge: f32, right: bool) -> Option<gpui::Path<Pixels>> {
+fn outline(bounds: Bounds<Pixels>, hot: f32, bulge: f32, right: bool) -> Option<gpui::Path> {
     let width = f32::from(bounds.size.width);
     let height = f32::from(bounds.size.height);
     let at = |x: f32, y: f32| {
