@@ -102,6 +102,12 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
+## ShareX (GPL-3.0), scrolling capture
+
+`crates/app/src/shot/scroll/driver.rs` follows the method of ShareX's scrolling capture
+(`ScrollingCaptureManager`, https://github.com/ShareX/ShareX, GPL-3.0, Copyright (c) ShareX Team):
+scroll to the top, scroll by wheel or keys, wait, and stop when the frame no longer changes.
+
 ## Other dependencies
 
 `image`, `zip`, `tar`, `flate2`, `sevenz-rust2`, `notify`, `flume`, `windows`, `russh` and

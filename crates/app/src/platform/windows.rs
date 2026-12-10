@@ -2329,6 +2329,12 @@ pub(crate) fn bring_to_front(window: WindowRef, also: Option<u32>) {
     }
 }
 
+/// Brings any window (a number from Win32) to the foreground and says whether it got there. It
+/// waits for that: not for the UI thread.
+pub(crate) fn raise_window(hwnd: isize) -> bool {
+    raise(hwnd, None)
+}
+
 /// Moves Arke's window `hwnd` so its content is at `bounds`, in the logical pixels gpui gives
 /// windows on the monitor `monitor` (whose bounds in those pixels are `screen`). Neither activates
 /// it nor changes which window is in front.

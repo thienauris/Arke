@@ -37,6 +37,7 @@ mod grab;
 pub(crate) mod overlay;
 pub(crate) mod sel;
 mod st_capture;
+pub(crate) mod scroll;
 pub(crate) mod selftest;
 
 use std::path::PathBuf;
