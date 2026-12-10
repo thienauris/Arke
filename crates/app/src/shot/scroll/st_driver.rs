@@ -14,56 +14,21 @@ use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 
-use super::driver::{self, Handle, Method, Options, Pushed, Stitcher, Stop};
+use super::driver::{self, Handle, Method, Options, Stop};
+use super::stitch::Stitcher;
 use crate::shot::Region;
 
 const WIDTH: i32 = 480;
 const VIEW: i32 = 560;
 const PAGE: i32 = 2400;
 
-/// Joins frames on an exact overlap: enough for a page with no two rows alike.
-#[derive(Default)]
-struct Exact {
-    width: u32,
-    rows: Vec<u8>,
-}
-
-impl Stitcher for Exact {
-    fn push(&mut self, frame: &RgbaImage) -> Pushed {
-        let stride = frame.width() as usize * 4;
-        let raw = frame.as_raw();
-        let h = frame.height() as usize;
-        if self.rows.is_empty() {
-            self.width = frame.width();
-            self.rows.extend_from_slice(raw);
-            return Pushed::Added(frame.height());
-        }
-        let have = self.rows.len() / stride;
-        let overlap = (8..=h.min(have)).rev().find(|&k| self.rows[(have - k) * stride..] == raw[..k * stride]);
-        match overlap {
-            Some(k) if k == h => Pushed::Nothing,
-            Some(k) => {
-                self.rows.extend_from_slice(&raw[k * stride..]);
-                Pushed::Added((h - k) as u32)
-            }
-            None => Pushed::NoOverlap,
-        }
-    }
-
-    fn height(&self) -> u32 {
-        if self.width == 0 { 0 } else { (self.rows.len() / (self.width as usize * 4)) as u32 }
-    }
-}
-
 /// Rows of the stitched picture that are not the page's row of the same number.
-fn wrong_rows(s: &Exact) -> usize {
-    s.rows
-        .chunks_exact(s.width.max(1) as usize * 4)
-        .enumerate()
-        .filter(|(n, row)| {
+fn wrong_rows(picture: &RgbaImage) -> usize {
+    (0..picture.height())
+        .filter(|&n| {
             let want = [(n % 256) as u8, (n / 256 * 20) as u8, 128];
-            let at = 10 * 4;
-            !(0..3).all(|i| row[at + i].abs_diff(want[i]) <= 2)
+            let got = picture.get_pixel(10, n).0;
+            !(0..3).all(|i| got[i].abs_diff(want[i]) <= 2)
         })
         .count()
 }
@@ -101,9 +66,10 @@ fn checks(lines: &mut Vec<String>) -> bool {
         let t = Instant::now();
         // A page key moves more than half the view, an arrow step less: both overlap.
         let opts = Options { method, ..Options::default() };
-        match driver::run_on_screen(frame, Some(page.hwnd), &opts, Exact::default(), &Handle::default()) {
+        match driver::run_on_screen(frame, Some(page.hwnd), &opts, Stitcher::new(), &Handle::default()) {
             Ok(out) => {
-                let (height, wrong) = (out.stitcher.height(), wrong_rows(&out.stitcher));
+                let picture = out.stitcher.finish();
+                let (height, wrong) = (picture.height(), wrong_rows(&picture));
                 let good = out.stop == Stop::EndOfPage && height == PAGE as u32 && wrong == 0;
                 lines.push(format!(
                     "{method:?}: {:?}, {} frames, {height} px (page {PAGE}), {wrong} wrong rows, {:?}: {}",
@@ -124,7 +90,7 @@ fn checks(lines: &mut Vec<String>) -> bool {
     // The height limit, with the window found from the region.
     page.scroll_to(0);
     let opts = Options { max_height: 1000, ..Options::default() };
-    match driver::run_on_screen(frame, None, &opts, Exact::default(), &Handle::default()) {
+    match driver::run_on_screen(frame, None, &opts, Stitcher::new(), &Handle::default()) {
         Ok(out) => {
             let height = out.stitcher.height();
             let good = out.stop == Stop::MaxHeight && (1000..1000 + VIEW as u32).contains(&height);
@@ -145,7 +111,7 @@ fn checks(lines: &mut Vec<String>) -> bool {
     });
     let t = Instant::now();
     let opts = Options { start_at_top: false, ..Options::default() };
-    let out = driver::run_on_screen(frame, Some(page.hwnd), &opts, Exact::default(), &Handle::default());
+    let out = driver::run_on_screen(frame, Some(page.hwnd), &opts, Stitcher::new(), &Handle::default());
     let _ = presser.join();
     match out {
         Ok(out) => {
@@ -168,7 +134,7 @@ fn checks(lines: &mut Vec<String>) -> bool {
     // In the background, cancelled through the handle.
     page.scroll_to(0);
     let (tx, rx) = std::sync::mpsc::channel();
-    let handle = driver::start(frame, Some(page.hwnd), Options::default(), Exact::default(), move |r| {
+    let handle = driver::start(frame, Some(page.hwnd), Options::default(), Stitcher::new(), move |r| {
         let _ = tx.send(r.map(|o| o.stop));
     });
     std::thread::sleep(Duration::from_millis(600));

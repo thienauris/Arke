@@ -1,6 +1,6 @@
 //! Drives a scrolling capture: bring the window under the region to the front, go to the top
 //! (optional), then scroll, wait until the page stops moving, grab, and hand the frame to the
-//! stitcher, until the page ends, the height limit is reached, or Esc.
+//! stitcher (`stitch.rs`), until the page ends, the height limit is reached, or Esc.
 //!
 //! The way of doing it follows ShareX's scrolling capture (`ScrollingCaptureManager`,
 //! <https://github.com/ShareX/ShareX>, GPL-3.0): scroll to the top with Home and `WM_VSCROLL`,
@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use image::RgbaImage;
 
+use super::stitch::{self, Progress};
 use crate::shot::Region;
 
 /// What the stitcher did with a frame.
@@ -27,13 +28,30 @@ pub(crate) enum Pushed {
     Nothing,
     /// The frame does not overlap what is there: it cannot be placed.
     NoOverlap,
+    /// The picture is as tall as it may be.
+    Full,
 }
 
-/// Puts the frames together. They come top to bottom, all the same size.
-pub(crate) trait Stitcher {
+/// Where the frames go: [`stitch::Stitcher`]. They come top to bottom, all the same size.
+pub(crate) trait Sink {
     fn push(&mut self, frame: &RgbaImage) -> Pushed;
     /// Height of the picture so far, in pixels.
     fn height(&self) -> u32;
+}
+
+impl Sink for stitch::Stitcher {
+    fn push(&mut self, frame: &RgbaImage) -> Pushed {
+        match stitch::Stitcher::push(self, frame.clone()) {
+            Progress::Added { rows, .. } => Pushed::Added(rows),
+            Progress::Unchanged => Pushed::Nothing,
+            Progress::NoOverlap => Pushed::NoOverlap,
+            Progress::Full { .. } => Pushed::Full,
+        }
+    }
+
+    fn height(&self) -> u32 {
+        stitch::Stitcher::height(self)
+    }
 }
 
 /// How the page is scrolled.
@@ -80,7 +98,7 @@ impl Default for Options {
             delay: Duration::from_millis(200),
             poll: Duration::from_millis(80),
             settle_timeout: Duration::from_millis(2000),
-            max_height: 20_000,
+            max_height: stitch::MAX_HEIGHT,
             max_steps: 200,
             still_to_stop: 2,
         }
@@ -191,7 +209,7 @@ fn to_top(io: &mut dyn Io, opts: &Options) -> Result<(), Stop> {
 }
 
 /// The loop. Returns why it ended and how many frames were added.
-pub(crate) fn run(io: &mut dyn Io, opts: &Options, stitcher: &mut dyn Stitcher) -> (Stop, u32) {
+pub(crate) fn run(io: &mut dyn Io, opts: &Options, stitcher: &mut dyn Sink) -> (Stop, u32) {
     let mut frames = 0;
     let stop = match capture(io, opts, stitcher, &mut frames) {
         Ok(stop) | Err(stop) => stop,
@@ -199,7 +217,7 @@ pub(crate) fn run(io: &mut dyn Io, opts: &Options, stitcher: &mut dyn Stitcher) 
     (stop, frames)
 }
 
-fn capture(io: &mut dyn Io, opts: &Options, stitcher: &mut dyn Stitcher, frames: &mut u32) -> Result<Stop, Stop> {
+fn capture(io: &mut dyn Io, opts: &Options, stitcher: &mut dyn Sink, frames: &mut u32) -> Result<Stop, Stop> {
     if opts.start_at_top {
         to_top(io, opts)?;
     }
@@ -237,6 +255,7 @@ fn capture(io: &mut dyn Io, opts: &Options, stitcher: &mut dyn Stitcher, frames:
                 }
             }
             Pushed::NoOverlap => return Ok(Stop::NoOverlap),
+            Pushed::Full => return Ok(Stop::MaxHeight),
         }
         last = now;
     }
@@ -256,7 +275,7 @@ impl Handle {
 /// Captures `region` on a thread of its own and calls `done` there with the result. `window` is
 /// the window to scroll, `None` for the one in the middle of the region. The overlay must have
 /// been closed (or be closing).
-pub(crate) fn start<S: Stitcher + Send + 'static>(
+pub(crate) fn start<S: Sink + Send + 'static>(
     region: Region,
     window: Option<isize>,
     options: Options,
@@ -275,7 +294,7 @@ pub(crate) fn start<S: Stitcher + Send + 'static>(
 }
 
 /// [`start`] on the calling thread, which must not be the UI thread.
-pub(crate) fn run_on_screen<S: Stitcher>(
+pub(crate) fn run_on_screen<S: Sink>(
     region: Region,
     window: Option<isize>,
     options: &Options,
@@ -289,6 +308,18 @@ pub(crate) fn run_on_screen<S: Stitcher>(
     let (stop, frames) = run(&mut io, options, &mut stitcher);
     log::info!("shot: scrolling capture ended: {stop:?}, {frames} frames, {} px tall", stitcher.height());
     Ok(Outcome { stitcher, stop, frames })
+}
+
+/// Scrolls what is under `region` (physical pixels on the desktop) from its top to its end and
+/// returns the stitched picture (what was captured so far when Esc stops it). Blocks: not for the
+/// UI thread.
+pub(crate) fn scroll_capture(region: Region) -> Result<RgbaImage, String> {
+    let out = run_on_screen(region, None, &Options::default(), stitch::Stitcher::new(), &Handle::default())
+        .map_err(|err| format!("the scrolling capture could not start: {err:?}"))?;
+    if out.frames == 0 {
+        return Err(format!("the scrolling capture got no picture: {:?}", out.stop));
+    }
+    Ok(out.stitcher.finish())
 }
 
 #[cfg(windows)]
@@ -606,7 +637,7 @@ mod tests {
     #[derive(Default)]
     struct Rows(Vec<u32>);
 
-    impl Stitcher for Rows {
+    impl Sink for Rows {
         fn push(&mut self, frame: &RgbaImage) -> Pushed {
             let row = |y: u32| {
                 let p = frame.get_pixel(0, y).0;

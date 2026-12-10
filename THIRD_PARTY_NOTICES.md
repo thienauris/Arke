@@ -41,6 +41,19 @@ Opus tools (BSD-2-Clause AND BSD-3-Clause) and Pandoc (GPL-2.0-or-later) on requ
 bundled with Arke.
 Atlas is licensed under the AGPL, version 3.0 or later; here under version 3.0 (see `LICENSE`).
 
+## ShareX (ported approach)
+
+- License: GNU General Public License v3.0 (compatible with Arke's AGPL-3.0, section 13)
+- Copyright © 2007-2026 ShareX Team
+- Source: <https://github.com/ShareX/ShareX>
+
+Shot's scrolling capture follows ShareX's `ScrollingCaptureManager`
+(`ShareX.ScreenCaptureLib`): `crates/app/src/shot/scroll/stitch.rs` rewrites its image
+combining (row comparison with the sides left out, fixed-bottom detection, overlap search) in
+Rust, with changes noted in the file header.
+`crates/app/src/shot/scroll/driver.rs` follows its way of driving the page (scroll to the top,
+scroll by wheel or keys, wait, stop when the frame no longer changes).
+
 ## nucleo (0.5) / nucleo-matcher
 
 - License: Mozilla Public License 2.0
@@ -101,12 +114,6 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
-
-## ShareX (GPL-3.0), scrolling capture
-
-`crates/app/src/shot/scroll/driver.rs` follows the method of ShareX's scrolling capture
-(`ScrollingCaptureManager`, https://github.com/ShareX/ShareX, GPL-3.0, Copyright (c) ShareX Team):
-scroll to the top, scroll by wheel or keys, wait, and stop when the frame no longer changes.
 
 ## Other dependencies
 
