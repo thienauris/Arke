@@ -166,7 +166,8 @@ mod imp {
     /// Whether Esc is held (how a drag is given up).
     pub(in super::super) fn escape_down() -> bool {
         // SAFETY: a plain query.
-        unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) } < 0
+        let state = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) };
+        state < 0
     }
 
     /// Types Ctrl+V into the foreground app, releasing held modifiers that would spoil it.
