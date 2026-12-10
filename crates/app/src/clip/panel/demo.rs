@@ -72,7 +72,7 @@ impl Demo {
                 picture(dir, "shot-4.png", 200, 150, 230),
             ])),
             (300, 5, true, text("cargo run --release -p arke-app")),
-            (4000, 2, true, text("wingai@example.com")),
+            (4000, 2, true, text("ten.ban@example.com")),
         ];
         let items = contents
             .into_iter()
