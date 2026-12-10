@@ -66,20 +66,20 @@ pub(crate) struct CustomCommand {
 pub(crate) fn defaults() -> Vec<CustomCommand> {
     vec![
         CustomCommand {
-            name: "Xoá cache DNS".into(),
+            name: "Flush DNS cache".into(),
             command: "ipconfig /flushdns".into(),
             shell: Shell::Cmd,
             show_output: true,
             ..CustomCommand::default()
         },
         CustomCommand {
-            name: "Địa chỉ IP".into(),
+            name: "IP address".into(),
             command: "Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -notlike '127.*' | ForEach-Object { \"$($_.InterfaceAlias): $($_.IPAddress)\" }".into(),
             show_output: true,
             ..CustomCommand::default()
         },
         CustomCommand {
-            name: "Khởi động lại Explorer".into(),
+            name: "Restart Explorer".into(),
             command: "Stop-Process -Name explorer -Force".into(),
             confirm: true,
             ..CustomCommand::default()
@@ -115,13 +115,13 @@ impl CustomCommand {
     /// Pure: how a finished run shows.
     pub(crate) fn describe(&self, code: i32, output: &str, err_out: &str) -> Outcome {
         if code != 0 {
-            let body = [err_out, output, "(lệnh không in ra thông báo nào)"]
+            let body = [err_out, output, "(the command printed nothing)"]
                 .into_iter()
                 .find(|s| !s.is_empty())
                 .unwrap_or_default();
             return Outcome {
                 status: Status::Failed,
-                head: format!("\"{}\" lỗi (mã {code})", self.name),
+                head: format!("\"{}\" failed (code {code})", self.name),
                 body: body.into(),
                 show: true,
             };
@@ -134,7 +134,7 @@ impl CustomCommand {
             };
             return Outcome {
                 status: Status::Warning,
-                head: format!("\"{}\" chạy xong nhưng có cảnh báo", self.name),
+                head: format!("\"{}\" finished with warnings", self.name),
                 body,
                 show: true,
             };
@@ -143,7 +143,7 @@ impl CustomCommand {
             status: Status::Ok,
             head: self.name.clone(),
             body: if output.is_empty() {
-                "(không có output)".into()
+                "(no output)".into()
             } else {
                 output.into()
             },
@@ -244,7 +244,7 @@ pub(crate) fn exec(command: &CustomCommand) -> RunResult {
         Err(err) => RunResult {
             code: -1,
             output: String::new(),
-            err_out: format!("Không chạy được: {err}"),
+            err_out: format!("Couldn't run it: {err}"),
         },
     }
 }
@@ -269,7 +269,7 @@ mod tests {
 
     fn cmd(show: bool) -> CustomCommand {
         CustomCommand {
-            name: "Thử".into(),
+            name: "Test".into(),
             command: "x".into(),
             show_output: show,
             ..CustomCommand::default()
@@ -281,7 +281,7 @@ mod tests {
         let quiet = cmd(false).describe(0, "ok", "");
         assert_eq!((quiet.status, quiet.show), (Status::Ok, false));
         let shown = cmd(true).describe(0, "", "");
-        assert_eq!(shown.body, "(không có output)");
+        assert_eq!(shown.body, "(no output)");
         assert!(shown.show);
     }
 
@@ -289,9 +289,9 @@ mod tests {
     fn failure_shows_stderr_first() {
         let r = cmd(false).describe(2, "out", "boom");
         assert_eq!(r.status, Status::Failed);
-        assert_eq!(r.head, "\"Thử\" lỗi (mã 2)");
+        assert_eq!(r.head, "\"Test\" failed (code 2)");
         assert_eq!(r.body, "boom");
-        assert_eq!(cmd(false).describe(1, "", "").body, "(lệnh không in ra thông báo nào)");
+        assert_eq!(cmd(false).describe(1, "", "").body, "(the command printed nothing)");
     }
 
     #[test]

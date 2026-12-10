@@ -58,16 +58,16 @@ pub(crate) struct Item {
     /// The provider's own key for the row (a path, a command name...); `run` gets it back.
     pub(crate) id: String,
     pub(crate) title: String,
-    /// The dim text at the row's right end ("Ứng dụng", a folder...).
+    /// The dim text at the row's right end ("App", a folder...).
     pub(crate) subtitle: String,
     pub(crate) icon: Icon,
     /// Key chips beside the title (`["Ctrl", "Alt", "←"]`).
     pub(crate) keys: Vec<String>,
     /// The group header the row is listed under; empty uses the provider's name.
     pub(crate) group: String,
-    /// Footer text for Enter ("Mở ứng dụng"); empty says "Chạy".
+    /// Footer text for Enter ("Open app"); empty says "Run".
     pub(crate) action: String,
-    /// Footer text for Ctrl+Enter ("Chỉ copy"); empty: the row has no second action.
+    /// Footer text for Ctrl+Enter ("Copy only"); empty: the row has no second action.
     pub(crate) alt_action: String,
     /// Higher first, within the provider's rows.
     pub(crate) score: i32,
@@ -95,7 +95,7 @@ pub(crate) enum Outcome {
 
 /// A source of results. `Send + Sync`: `search` runs on a background thread.
 pub(crate) trait Provider: Send + Sync {
-    /// The group header for this provider's rows ("Ứng dụng", "Tệp"...).
+    /// The group header for this provider's rows ("App", "Files"...).
     fn name(&self) -> &'static str;
     /// Rows for `query` (as typed, not normalized); an empty query asks for the suggestions
     /// to show on open (usually none, or the most used). Cheap and cancel-friendly: it is
@@ -257,10 +257,10 @@ fn explain(chord: &str, err: &HotkeyError) -> String {
     let shown = chips(&chord.replace('-', "+")).join("+");
     if matches!(err, HotkeyError::Taken) {
         format!(
-            "{shown} đang bị ứng dụng khác dùng (có thể là Tinycast). Tắt ứng dụng đó hoặc đổi phím. Arke thử lại mỗi 30 giây."
+            "Another app is using {shown} (maybe Tinycast). Close that app or choose another key. Arke tries again every 30 seconds."
         )
     } else {
-        format!("Không đăng ký được phím {shown} cho bảng lệnh. Đổi phím khác.")
+        format!("Couldn't register {shown} for the launcher. Choose another key.")
     }
 }
 

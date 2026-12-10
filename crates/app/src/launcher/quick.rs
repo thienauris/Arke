@@ -10,8 +10,8 @@ use super::ask::Answer;
 use super::native;
 
 /// Shown when the front window is a terminal.
-pub(super) const TERMINAL_NOTE: &str = "Không dùng được trong cửa sổ terminal: ở đó Ctrl+C sẽ ngắt lệnh đang chạy thay vì copy.\nHãy copy đoạn chữ, dán vào app soạn thảo khác rồi thử lại.";
-const NO_SELECTION: &str = "Không lấy được chữ đang bôi đen.\nHãy bôi đen đoạn chữ ở app khác trước, rồi mới mở palette và chọn thao tác này.";
+pub(super) const TERMINAL_NOTE: &str = "This doesn't work in a terminal window, where Ctrl+C stops the running command instead of copying.\nPaste the text into an editor and try again there.";
+const NO_SELECTION: &str = "Couldn't get the selected text.\nSelect some text in another app first, then open the launcher and choose this action.";
 
 /// Does action `index` on `target`'s selection, then reopens the palette with the result. The
 /// palette is already closed.

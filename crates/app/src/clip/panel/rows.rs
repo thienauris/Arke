@@ -38,11 +38,11 @@ impl Filter {
 
     pub(super) const fn label(self) -> &'static str {
         match self {
-            Self::All => "Tất cả",
-            Self::Text => "Chữ",
-            Self::Links => "Link",
-            Self::Images => "Ảnh",
-            Self::Files => "File",
+            Self::All => "All",
+            Self::Text => "Text",
+            Self::Links => "Links",
+            Self::Images => "Images",
+            Self::Files => "Files",
         }
     }
 

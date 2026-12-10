@@ -14,19 +14,19 @@ static MENU: parking_lot::Mutex<Option<(ClipMenu, Vec<i64>)>> = parking_lot::Mut
 pub(super) fn publish(s: &Settings, displays: &[DisplayEntry]) {
     let menu = ClipMenu {
         title: "Clip".into(),
-        open: "Mở Clip".into(),
-        settings: "Cài đặt Clip".into(),
-        pause: "Tạm dừng theo dõi".into(),
+        open: "Open Clip".into(),
+        settings: "Clip settings".into(),
+        pause: "Pause recording".into(),
         paused: s.incognito,
-        hover: "Mở khi rê chuột vào mép".into(),
+        hover: "Open on hover".into(),
         hover_on: s.hover_activation,
-        side: "Dính vào mép".into(),
-        left: "Trái".into(),
-        right: "Phải".into(),
+        side: "Edge".into(),
+        left: "Left".into(),
+        right: "Right".into(),
         on_right: s.is_right(),
-        display: "Màn hình".into(),
+        display: "Screen".into(),
         displays: displays.iter().map(|d| (d.label.clone(), d.current)).collect(),
-        clear: "Xoá lịch sử (giữ mục đã ghim)".into(),
+        clear: "Clear history (keep pinned)".into(),
     };
     *MENU.lock() = Some((menu, displays.iter().map(|d| d.id).collect()));
 }

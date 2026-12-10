@@ -119,9 +119,9 @@ pub(super) fn display_list(monitors: &[Monitor], current: i64) -> Vec<DisplayEnt
         .map(|(i, m)| {
             let friendly = m.friendly.trim();
             let name = match (friendly.is_empty(), m.is_primary) {
-                (true, true) => "Màn hình chính".to_owned(),
-                (true, false) => format!("Màn hình {}", i + 1),
-                (false, true) => format!("{friendly} (chính)"),
+                (true, true) => "Main screen".to_owned(),
+                (true, false) => format!("Screen {}", i + 1),
+                (false, true) => format!("{friendly} (main)"),
                 (false, false) => friendly.to_owned(),
             };
             DisplayEntry {

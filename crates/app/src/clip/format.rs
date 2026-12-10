@@ -24,25 +24,25 @@ pub fn format_bytes(b: u64) -> String {
     }
 }
 
-/// "vừa xong", "3m trước", "2h trước", "3d trước", or the date. Times are unix milliseconds.
+/// "just now", "3m ago", "2h ago", "3d ago", or the date. Times are unix milliseconds.
 pub fn relative_time(then: i64, now: i64) -> String {
     let rounded = |v: i64, by: f64| (v as f64 / by).round() as i64;
     // Under a minute stays "just now": a seconds counter only distracts.
     let s = rounded(now - then, 1000.0);
     if s < 60 {
-        return "vừa xong".into();
+        return "just now".into();
     }
     let m = rounded(s, 60.0);
     if m < 60 {
-        return format!("{m}m trước");
+        return format!("{m}m ago");
     }
     let h = rounded(m, 60.0);
     if h < 24 {
-        return format!("{h}h trước");
+        return format!("{h}h ago");
     }
     let d = rounded(h, 24.0);
     if d < 7 {
-        return format!("{d}d trước");
+        return format!("{d}d ago");
     }
     calendar(then, false).map_or_else(String::new, |t| format!("{}/{}/{}", t.day, t.month, t.year))
 }
@@ -114,14 +114,14 @@ pub fn is_internal_hash_path(p: &str) -> bool {
     is_internal_hash_name(basename(p)) || model::is_internal_path(p)
 }
 
-/// The file's name; Clip's own pictures are called "Chụp màn hình 5/9, 15:04".
+/// The file's name; Clip's own pictures are called "Screenshot 5/9, 15:04".
 pub fn image_display_name(path: &str, created: i64) -> String {
     if !is_internal_hash_path(path) {
         return basename(path).to_owned();
     }
     match calendar(created, true) {
-        Some(t) => format!("Chụp màn hình {}/{}, {}:{:02}", t.day, t.month, t.hour, t.minute),
-        None => "Chụp màn hình".into(),
+        Some(t) => format!("Screenshot {}/{}, {}:{:02}", t.day, t.month, t.hour, t.minute),
+        None => "Screenshot".into(),
     }
 }
 
@@ -180,13 +180,13 @@ impl FileKind {
             Self::Word => "Word",
             Self::Excel => "Excel",
             Self::Powerpoint => "Slide",
-            Self::Archive => "Tệp nén",
-            Self::Text => "Văn bản",
-            Self::Code => "Mã",
-            Self::Audio => "Âm thanh",
+            Self::Archive => "Archive",
+            Self::Text => "Text",
+            Self::Code => "Code",
+            Self::Audio => "Audio",
             Self::Video => "Video",
-            Self::Image => "Hình ảnh",
-            Self::File => "Tệp",
+            Self::Image => "Image",
+            Self::File => "File",
         }
     }
 
@@ -326,10 +326,10 @@ mod tests {
     #[test]
     fn times() {
         let now = 1_700_000_000_000;
-        assert_eq!(relative_time(now - 59_000, now), "vừa xong");
-        assert_eq!(relative_time(now - 3 * 60_000, now), "3m trước");
-        assert_eq!(relative_time(now - 2 * 3_600_000, now), "2h trước");
-        assert_eq!(relative_time(now - 3 * 86_400_000, now), "3d trước");
+        assert_eq!(relative_time(now - 59_000, now), "just now");
+        assert_eq!(relative_time(now - 3 * 60_000, now), "3m ago");
+        assert_eq!(relative_time(now - 2 * 3_600_000, now), "2h ago");
+        assert_eq!(relative_time(now - 3 * 86_400_000, now), "3d ago");
         // 2023-11-14 22:13:20 UTC, seen a month later.
         assert_eq!(relative_time(now, now + 30 * 86_400_000), "14/11/2023");
     }
@@ -344,7 +344,7 @@ mod tests {
         assert!(is_internal_hash_path("m1abc23x-k9z8y7w6.png"));
         assert!(!is_internal_hash_path("photo-2024.png"));
         assert_eq!(image_display_name(r"C:\x\photo.png", 0), "photo.png");
-        assert!(image_display_name("m1abc23x-k9z8y7w6.png", 0).starts_with("Chụp màn hình"));
+        assert!(image_display_name("m1abc23x-k9z8y7w6.png", 0).starts_with("Screenshot"));
     }
 
     #[test]

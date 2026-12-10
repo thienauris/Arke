@@ -161,7 +161,7 @@ impl Render for Flyout {
                             .flex_1()
                             .text_size(theme::fs_13())
                             .font_weight(theme::FW_STRONG)
-                            .child("Kiểu báo khi copy"),
+                            .child("Copy indicator style"),
                     )
                     .child(
                         div()

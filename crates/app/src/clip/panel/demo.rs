@@ -56,15 +56,15 @@ impl Demo {
     pub(super) fn sample(dir: &Path, now: i64) -> Self {
         const MIN: i64 = 60_000;
         let contents = [
-            (0, 1, false, text("Anh ơi, bản build mới nằm ở nhánh hd/clip-ui nhé.\nEm gửi ảnh kèm theo, anh xem giúp em khoảng cách giữa các thẻ đã ổn chưa.")),
+            (0, 1, false, text("The new build is on the hd/clip-ui branch.\nI attached a picture, can you check the spacing between the cards?")),
             (3, 1, false, text("https://github.com/thienauris/Arke/actions")),
             (12, 1, false, Content::Image(picture(dir, "shot-1.png", 320, 150, 90))),
             (25, 3, false, text("#C2410C")),
-            (50, 1, false, Content::Files(vec![file(r"D:\Báo cáo\Doanh thu quý 4.xlsx", 48_213)])),
+            (50, 1, false, Content::Files(vec![file(r"D:\Reports\Q4 revenue.xlsx", 48_213)])),
             (120, 1, false, Content::Files(vec![
                 file(r"D:\dev\arke\README.md", 12_400),
                 file(r"D:\dev\arke\Cargo.toml", 6_100),
-                file(r"D:\Ảnh\logo.zip", 2_400_000),
+                file(r"D:\Pictures\logo.zip", 2_400_000),
             ])),
             (180, 1, false, Content::Images(vec![
                 picture(dir, "shot-2.png", 200, 150, 30),
@@ -72,7 +72,7 @@ impl Demo {
                 picture(dir, "shot-4.png", 200, 150, 230),
             ])),
             (300, 5, true, text("cargo run --release -p arke-app")),
-            (4000, 2, true, text("ten.ban@example.com")),
+            (4000, 2, true, text("your.name@example.com")),
         ];
         let items = contents
             .into_iter()

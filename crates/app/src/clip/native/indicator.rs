@@ -23,9 +23,9 @@ const GLYPH: f32 = 26.;
 /// The looks the indicator can have: the stored name and what the picker calls it.
 pub(crate) const STYLES: [(&str, &str); 4] = [
     ("logo", "Logo"),
-    ("check", "Dấu tích"),
-    ("copy", "Sao chép"),
-    ("sparkle", "Lấp lánh"),
+    ("check", "Checkmark"),
+    ("copy", "Copy"),
+    ("sparkle", "Sparkle"),
 ];
 
 /// One slow sine, about 5.75 s a cycle, -1 to 1.

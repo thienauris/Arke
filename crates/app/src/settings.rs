@@ -805,7 +805,8 @@ pub(crate) enum Language {
     Ru,
     Fr,
     Ko,
-    /// Tiếng Việt: only the launcher's texts are translated; the rest falls back to English.
+    /// No longer offered: the app has no Vietnamese. Kept so that a file that chose it still reads,
+    /// as English.
     Vi,
 }
 
@@ -827,7 +828,7 @@ impl Language {
             Self::Ru => "ru".into(),
             Self::Fr => "fr".into(),
             Self::Ko => "ko".into(),
-            Self::Vi => "vi".into(),
+            Self::Vi => "en".into(),
         }
     }
 }

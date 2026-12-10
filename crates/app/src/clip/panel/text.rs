@@ -22,7 +22,7 @@ pub(super) fn file_kind(path: &Path) -> FileKind {
     kind_for_extension(&ext)
 }
 
-/// "PDF", "Word", "Tệp nén"…
+/// "PDF", "Word", "Archive"…
 pub(super) fn kind_name(path: &Path) -> &'static str {
     format::FileKind::of(&path.to_string_lossy()).label()
 }
@@ -31,12 +31,12 @@ pub(super) fn kind_name(path: &Path) -> &'static str {
 pub(super) fn meta(entry: &Entry, now: i64) -> String {
     let what = match &entry.content {
         Content::Text { is_url: true, .. } => "link".to_owned(),
-        Content::Text { .. } => "văn bản".to_owned(),
-        Content::Image(_) => "ảnh".to_owned(),
-        Content::Images(images) => format!("{} ảnh", images.len()),
+        Content::Text { .. } => "text".to_owned(),
+        Content::Image(_) => "image".to_owned(),
+        Content::Images(images) => format!("{} images", images.len()),
         Content::Files(files) => match files.as_slice() {
             [one] => kind_name(&one.path).to_owned(),
-            many => format!("{} file", many.len()),
+            many => format!("{} files", many.len()),
         },
     };
     let mut out = format!("{what} · {}", format::relative_time(entry.created, now));

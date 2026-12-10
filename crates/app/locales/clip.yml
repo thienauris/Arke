@@ -12,7 +12,6 @@ clip.page:
   ru: "Clip"
   fr: "Clip"
   ko: "Clip"
-  vi: "Clip"
 clip.group_history:
   en: "History"
   zh-TW: "History"
@@ -24,7 +23,6 @@ clip.group_history:
   ru: "History"
   fr: "History"
   ko: "History"
-  vi: "Lịch sử"
 clip.group_panel:
   en: "Panel"
   zh-TW: "Panel"
@@ -36,7 +34,6 @@ clip.group_panel:
   ru: "Panel"
   fr: "Panel"
   ko: "Panel"
-  vi: "Bảng Clip"
 clip.group_edge:
   en: "Screen edge"
   zh-TW: "Screen edge"
@@ -48,7 +45,6 @@ clip.group_edge:
   ru: "Screen edge"
   fr: "Screen edge"
   ko: "Screen edge"
-  vi: "Mép màn hình"
 clip.paused:
   en: "Pause recording"
   zh-TW: "Pause recording"
@@ -60,7 +56,6 @@ clip.paused:
   ru: "Pause recording"
   fr: "Pause recording"
   ko: "Pause recording"
-  vi: "Tạm ngừng ghi"
 clip.paused_desc:
   en: "What you copy is not kept."
   zh-TW: "What you copy is not kept."
@@ -72,7 +67,6 @@ clip.paused_desc:
   ru: "What you copy is not kept."
   fr: "What you copy is not kept."
   ko: "What you copy is not kept."
-  vi: "Những gì bạn copy sẽ không được lưu."
 clip.limit:
   en: "History size"
   zh-TW: "History size"
@@ -84,7 +78,6 @@ clip.limit:
   ru: "History size"
   fr: "History size"
   ko: "History size"
-  vi: "Số mục lưu"
 clip.limit_desc:
   en: "The oldest unpinned items go first."
   zh-TW: "The oldest unpinned items go first."
@@ -96,7 +89,6 @@ clip.limit_desc:
   ru: "The oldest unpinned items go first."
   fr: "The oldest unpinned items go first."
   ko: "The oldest unpinned items go first."
-  vi: "Mục cũ nhất chưa ghim bị xoá trước."
 clip.auto_delete:
   en: "Delete old items"
   zh-TW: "Delete old items"
@@ -108,7 +100,6 @@ clip.auto_delete:
   ru: "Delete old items"
   fr: "Delete old items"
   ko: "Delete old items"
-  vi: "Tự xoá mục cũ"
 clip.auto_delete_desc:
   en: "Pinned items stay."
   zh-TW: "Pinned items stay."
@@ -120,7 +111,6 @@ clip.auto_delete_desc:
   ru: "Pinned items stay."
   fr: "Pinned items stay."
   ko: "Pinned items stay."
-  vi: "Mục đã ghim được giữ lại."
 clip.never:
   en: "Never"
   zh-TW: "Never"
@@ -132,7 +122,6 @@ clip.never:
   ru: "Never"
   fr: "Never"
   ko: "Never"
-  vi: "Không bao giờ"
 clip.clear_restart:
   en: "Clear on restart"
   zh-TW: "Clear on restart"
@@ -144,7 +133,6 @@ clip.clear_restart:
   ru: "Clear on restart"
   fr: "Clear on restart"
   ko: "Clear on restart"
-  vi: "Xoá khi khởi động lại"
 clip.clear_restart_desc:
   en: "Only pinned items survive a restart."
   zh-TW: "Only pinned items survive a restart."
@@ -156,7 +144,6 @@ clip.clear_restart_desc:
   ru: "Only pinned items survive a restart."
   fr: "Only pinned items survive a restart."
   ko: "Only pinned items survive a restart."
-  vi: "Chỉ mục đã ghim còn lại sau khi khởi động lại."
 clip.sounds:
   en: "Sounds"
   zh-TW: "Sounds"
@@ -168,7 +155,6 @@ clip.sounds:
   ru: "Sounds"
   fr: "Sounds"
   ko: "Sounds"
-  vi: "Âm thanh"
 clip.sounds_desc:
   en: "A short sound on copy, pin and delete."
   zh-TW: "A short sound on copy, pin and delete."
@@ -180,7 +166,6 @@ clip.sounds_desc:
   ru: "A short sound on copy, pin and delete."
   fr: "A short sound on copy, pin and delete."
   ko: "A short sound on copy, pin and delete."
-  vi: "Tiếng ngắn khi copy, ghim và xoá."
 clip.side:
   en: "Edge"
   zh-TW: "Edge"
@@ -192,7 +177,6 @@ clip.side:
   ru: "Edge"
   fr: "Edge"
   ko: "Edge"
-  vi: "Mép"
 clip.side_desc:
   en: "The side of the screen Clip slides out of."
   zh-TW: "The side of the screen Clip slides out of."
@@ -204,7 +188,6 @@ clip.side_desc:
   ru: "The side of the screen Clip slides out of."
   fr: "The side of the screen Clip slides out of."
   ko: "The side of the screen Clip slides out of."
-  vi: "Clip trượt ra từ cạnh nào của màn hình."
 clip.left:
   en: "Left"
   zh-TW: "Left"
@@ -216,7 +199,6 @@ clip.left:
   ru: "Left"
   fr: "Left"
   ko: "Left"
-  vi: "Trái"
 clip.right:
   en: "Right"
   zh-TW: "Right"
@@ -228,7 +210,6 @@ clip.right:
   ru: "Right"
   fr: "Right"
   ko: "Right"
-  vi: "Phải"
 clip.monitor:
   en: "Screen"
   zh-TW: "Screen"
@@ -240,7 +221,6 @@ clip.monitor:
   ru: "Screen"
   fr: "Screen"
   ko: "Screen"
-  vi: "Màn hình"
 clip.monitor_desc:
   en: "Which screen Clip lives on."
   zh-TW: "Which screen Clip lives on."
@@ -252,7 +232,6 @@ clip.monitor_desc:
   ru: "Which screen Clip lives on."
   fr: "Which screen Clip lives on."
   ko: "Which screen Clip lives on."
-  vi: "Clip nằm trên màn hình nào."
 clip.height:
   en: "Panel height"
   zh-TW: "Panel height"
@@ -264,7 +243,6 @@ clip.height:
   ru: "Panel height"
   fr: "Panel height"
   ko: "Panel height"
-  vi: "Chiều cao bảng"
 clip.height_desc:
   en: "How much of the screen's height it takes."
   zh-TW: "How much of the screen's height it takes."
@@ -276,7 +254,6 @@ clip.height_desc:
   ru: "How much of the screen's height it takes."
   fr: "How much of the screen's height it takes."
   ko: "How much of the screen's height it takes."
-  vi: "Bảng chiếm bao nhiêu chiều cao màn hình."
 clip.small:
   en: "Small"
   zh-TW: "Small"
@@ -288,7 +265,6 @@ clip.small:
   ru: "Small"
   fr: "Small"
   ko: "Small"
-  vi: "Nhỏ"
 clip.medium:
   en: "Medium"
   zh-TW: "Medium"
@@ -300,7 +276,6 @@ clip.medium:
   ru: "Medium"
   fr: "Medium"
   ko: "Medium"
-  vi: "Vừa"
 clip.large:
   en: "Large"
   zh-TW: "Large"
@@ -312,7 +287,6 @@ clip.large:
   ru: "Large"
   fr: "Large"
   ko: "Large"
-  vi: "Lớn"
 clip.position:
   en: "Vertical position"
   zh-TW: "Vertical position"
@@ -324,7 +298,6 @@ clip.position:
   ru: "Vertical position"
   fr: "Vertical position"
   ko: "Vertical position"
-  vi: "Vị trí dọc"
 clip.position_desc:
   en: "Where the panel sits along the edge."
   zh-TW: "Where the panel sits along the edge."
@@ -336,7 +309,6 @@ clip.position_desc:
   ru: "Where the panel sits along the edge."
   fr: "Where the panel sits along the edge."
   ko: "Where the panel sits along the edge."
-  vi: "Bảng nằm ở đâu dọc theo mép."
 clip.top:
   en: "Top"
   zh-TW: "Top"
@@ -348,7 +320,6 @@ clip.top:
   ru: "Top"
   fr: "Top"
   ko: "Top"
-  vi: "Trên"
 clip.center:
   en: "Middle"
   zh-TW: "Middle"
@@ -360,7 +331,6 @@ clip.center:
   ru: "Middle"
   fr: "Middle"
   ko: "Middle"
-  vi: "Giữa"
 clip.bottom:
   en: "Bottom"
   zh-TW: "Bottom"
@@ -372,7 +342,6 @@ clip.bottom:
   ru: "Bottom"
   fr: "Bottom"
   ko: "Bottom"
-  vi: "Dưới"
 clip.hover:
   en: "Open on hover"
   zh-TW: "Open on hover"
@@ -384,7 +353,6 @@ clip.hover:
   ru: "Open on hover"
   fr: "Open on hover"
   ko: "Open on hover"
-  vi: "Rê chuột để mở"
 clip.hover_desc:
   en: "Resting the pointer on the edge opens Clip."
   zh-TW: "Resting the pointer on the edge opens Clip."
@@ -396,7 +364,6 @@ clip.hover_desc:
   ru: "Resting the pointer on the edge opens Clip."
   fr: "Resting the pointer on the edge opens Clip."
   ko: "Resting the pointer on the edge opens Clip."
-  vi: "Để chuột ở mép màn hình thì Clip mở ra."
 clip.trigger_height:
   en: "Hover area length"
   zh-TW: "Hover area length"
@@ -408,7 +375,6 @@ clip.trigger_height:
   ru: "Hover area length"
   fr: "Hover area length"
   ko: "Hover area length"
-  vi: "Chiều dài vùng rê"
 clip.trigger_height_desc:
   en: "How much of the edge opens Clip."
   zh-TW: "How much of the edge opens Clip."
@@ -420,7 +386,6 @@ clip.trigger_height_desc:
   ru: "How much of the edge opens Clip."
   fr: "How much of the edge opens Clip."
   ko: "How much of the edge opens Clip."
-  vi: "Đoạn mép bao dài thì mở được Clip."
 clip.trigger_width:
   en: "Hover area thickness"
   zh-TW: "Hover area thickness"
@@ -432,7 +397,6 @@ clip.trigger_width:
   ru: "Hover area thickness"
   fr: "Hover area thickness"
   ko: "Hover area thickness"
-  vi: "Độ dày vùng rê"
 clip.trigger_width_desc:
   en: "Thicker is easier to hit."
   zh-TW: "Thicker is easier to hit."
@@ -444,7 +408,6 @@ clip.trigger_width_desc:
   ru: "Thicker is easier to hit."
   fr: "Thicker is easier to hit."
   ko: "Thicker is easier to hit."
-  vi: "Dày hơn thì dễ chạm hơn."
 clip.trigger_align:
   en: "Hover area position"
   zh-TW: "Hover area position"
@@ -456,7 +419,6 @@ clip.trigger_align:
   ru: "Hover area position"
   fr: "Hover area position"
   ko: "Hover area position"
-  vi: "Vị trí vùng rê"
 clip.trigger_align_desc:
   en: "Where that part sits, next to the panel."
   zh-TW: "Where that part sits, next to the panel."
@@ -468,7 +430,6 @@ clip.trigger_align_desc:
   ru: "Where that part sits, next to the panel."
   fr: "Where that part sits, next to the panel."
   ko: "Where that part sits, next to the panel."
-  vi: "Đoạn mép đó nằm ở đâu so với bảng."
 clip.hint:
   en: "Show where the edge is"
   zh-TW: "Show where the edge is"
@@ -480,7 +441,6 @@ clip.hint:
   ru: "Show where the edge is"
   fr: "Show where the edge is"
   ko: "Show where the edge is"
-  vi: "Gợi ý vị trí mép"
 clip.hint_desc:
   en: "A faint line appears when the pointer is near but off the area."
   zh-TW: "A faint line appears when the pointer is near but off the area."
@@ -492,7 +452,6 @@ clip.hint_desc:
   ru: "A faint line appears when the pointer is near but off the area."
   fr: "A faint line appears when the pointer is near but off the area."
   ko: "A faint line appears when the pointer is near but off the area."
-  vi: "Hiện một vạch mờ khi chuột ở gần nhưng chưa đúng chỗ."
 clip.fullscreen:
   en: "Hide in full screen"
   zh-TW: "Hide in full screen"
@@ -504,7 +463,6 @@ clip.fullscreen:
   ru: "Hide in full screen"
   fr: "Hide in full screen"
   ko: "Hide in full screen"
-  vi: "Ẩn khi toàn màn hình"
 clip.fullscreen_desc:
   en: "Nothing sits on the edge while a game or video fills the screen."
   zh-TW: "Nothing sits on the edge while a game or video fills the screen."
@@ -516,7 +474,6 @@ clip.fullscreen_desc:
   ru: "Nothing sits on the edge while a game or video fills the screen."
   fr: "Nothing sits on the edge while a game or video fills the screen."
   ko: "Nothing sits on the edge while a game or video fills the screen."
-  vi: "Không có gì ở mép khi game hoặc video đang toàn màn hình."
 clip.indicator:
   en: "Copy indicator"
   zh-TW: "Copy indicator"
@@ -528,7 +485,6 @@ clip.indicator:
   ru: "Copy indicator"
   fr: "Copy indicator"
   ko: "Copy indicator"
-  vi: "Báo khi copy"
 clip.indicator_desc:
   en: "A small mark at the edge each time something is saved."
   zh-TW: "A small mark at the edge each time something is saved."
@@ -540,7 +496,6 @@ clip.indicator_desc:
   ru: "A small mark at the edge each time something is saved."
   fr: "A small mark at the edge each time something is saved."
   ko: "A small mark at the edge each time something is saved."
-  vi: "Một dấu nhỏ ở mép mỗi lần lưu được mục mới."
 clip.hotkey:
   en: "Shortcut"
   zh-TW: "Shortcut"
@@ -552,7 +507,6 @@ clip.hotkey:
   ru: "Shortcut"
   fr: "Shortcut"
   ko: "Shortcut"
-  vi: "Phím tắt"
 clip.hotkey_desc:
   en: "Opens Clip from any program. Type it like alt-c and press Enter; empty turns it off."
   zh-TW: "Opens Clip from any program. Type it like alt-c and press Enter; empty turns it off."
@@ -564,7 +518,6 @@ clip.hotkey_desc:
   ru: "Opens Clip from any program. Type it like alt-c and press Enter; empty turns it off."
   fr: "Opens Clip from any program. Type it like alt-c and press Enter; empty turns it off."
   ko: "Opens Clip from any program. Type it like alt-c and press Enter; empty turns it off."
-  vi: "Mở Clip từ bất kỳ chương trình nào. Gõ dạng alt-c rồi nhấn Enter; để trống là tắt."
 clip.style:
   en: "Indicator style"
   zh-TW: "Indicator style"
@@ -576,7 +529,6 @@ clip.style:
   ru: "Indicator style"
   fr: "Indicator style"
   ko: "Indicator style"
-  vi: "Kiểu chỉ báo"
 clip.style_desc:
   en: "What the mark at the edge looks like."
   zh-TW: "What the mark at the edge looks like."
@@ -588,7 +540,6 @@ clip.style_desc:
   ru: "What the mark at the edge looks like."
   fr: "What the mark at the edge looks like."
   ko: "What the mark at the edge looks like."
-  vi: "Hình dạng của dấu hiện ở mép khi copy."
 clip.style_change:
   en: "%{name} — change…"
   zh-TW: "%{name} — change…"
@@ -600,7 +551,6 @@ clip.style_change:
   ru: "%{name} — change…"
   fr: "%{name} — change…"
   ko: "%{name} — change…"
-  vi: "%{name} — đổi…"
 clip.enabled:
   en: "Clip"
   zh-TW: "Clip"
@@ -612,7 +562,6 @@ clip.enabled:
   ru: "Clip"
   fr: "Clip"
   ko: "Clip"
-  vi: "Bật Clip"
 clip.enabled_desc:
   en: "Keeps what you copy and slides it out of the screen edge. Off: nothing is recorded and the key is free; the history stays."
   zh-TW: "Keeps what you copy and slides it out of the screen edge. Off: nothing is recorded and the key is free; the history stays."
@@ -624,7 +573,6 @@ clip.enabled_desc:
   ru: "Keeps what you copy and slides it out of the screen edge. Off: nothing is recorded and the key is free; the history stays."
   fr: "Keeps what you copy and slides it out of the screen edge. Off: nothing is recorded and the key is free; the history stays."
   ko: "Keeps what you copy and slides it out of the screen edge. Off: nothing is recorded and the key is free; the history stays."
-  vi: "Lưu những gì bạn copy và trượt ra từ mép màn hình. Tắt: không ghi gì, nhả phím tắt; lịch sử vẫn còn."
 clip.clear:
   en: "Clear history"
   zh-TW: "Clear history"
@@ -636,7 +584,6 @@ clip.clear:
   ru: "Clear history"
   fr: "Clear history"
   ko: "Clear history"
-  vi: "Xoá lịch sử"
 clip.clear_desc:
   en: "Deletes every unpinned item and empties the clipboard."
   zh-TW: "Deletes every unpinned item and empties the clipboard."
@@ -648,7 +595,6 @@ clip.clear_desc:
   ru: "Deletes every unpinned item and empties the clipboard."
   fr: "Deletes every unpinned item and empties the clipboard."
   ko: "Deletes every unpinned item and empties the clipboard."
-  vi: "Xoá mọi mục chưa ghim và làm trống clipboard."
 clip.clear_button:
   en: "Clear"
   zh-TW: "Clear"
@@ -660,7 +606,6 @@ clip.clear_button:
   ru: "Clear"
   fr: "Clear"
   ko: "Clear"
-  vi: "Xoá"
 clip.clear_confirm:
   en: "Press again to delete"
   zh-TW: "Press again to delete"
@@ -672,4 +617,3 @@ clip.clear_confirm:
   ru: "Press again to delete"
   fr: "Press again to delete"
   ko: "Press again to delete"
-  vi: "Bấm lần nữa để xoá"

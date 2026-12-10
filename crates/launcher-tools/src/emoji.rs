@@ -1,5 +1,5 @@
 //! Ported from Tinycast (owner's own project): emoji.go. Type ":name" to find an emoji
-//! (Vietnamese without diacritics, or English). Data: assets/emoji.tsv.
+//! (English; Vietnamese without diacritics also finds it, unseen). Data: assets/emoji.tsv.
 
 use std::sync::{Arc, OnceLock};
 
@@ -13,43 +13,45 @@ pub const EMOJI_PREFIX: char = ':';
 const TSV: &str = include_str!("../assets/emoji.tsv");
 const MAX_ROWS: usize = 50;
 
-// Parsed the first time ":" is typed, not at startup.
-fn all() -> &'static [Item] {
-    static ALL: OnceLock<Vec<Item>> = OnceLock::new();
+// Parsed the first time ":" is typed, not at startup. The second list is each emoji's
+// Vietnamese name, normalized: searched, never shown.
+fn all() -> &'static (Vec<Item>, Vec<String>) {
+    static ALL: OnceLock<(Vec<Item>, Vec<String>)> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut list = Vec::new();
+        let mut aliases = Vec::new();
         for line in TSV.split('\n') {
             let f: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
             if f.len() < 4 {
                 continue;
             }
             let (emoji, en, vi, vi_keys) = (f[0], f[1], f[2], f[3]);
-            let title = if vi.is_empty() { en } else { vi };
-            let mut it = Item::new(title, en, Action::Paste(emoji.to_owned()), &format!("{en} {vi_keys}"));
+            let mut it = Item::new(en, "", Action::Paste(emoji.to_owned()), &format!("{en} {vi_keys}"));
             it.glyph = emoji.to_owned();
             it.run_alt = Some(Action::Copy(emoji.to_owned()));
             it.group = "Emoji".into();
-            it.action_label = "Dán".into();
-            it.alt_label = "Chỉ copy".into();
+            it.action_label = "Paste".into();
+            it.alt_label = "Copy only".into();
             list.push(it);
+            aliases.push(norm(vi));
         }
-        list
+        (list, aliases)
     })
 }
 
-// Matches by words, not necessarily adjacent: "trai tim do" matches "trái tim màu đỏ". No scattered
-// character matching: with ~1900 emoji it only finds junk.
-fn emoji_score(q: &str, words: &[&str], i: &Item) -> i32 {
-    if i.key == q {
+// Matches by words, not necessarily adjacent: "heart red" matches "red heart". No scattered
+// character matching: with ~1900 emoji it only finds junk. `name` is one of the emoji's names.
+fn emoji_score(q: &str, words: &[&str], name: &str, i: &Item) -> i32 {
+    if name == q {
         return 1000;
     }
-    if i.key.starts_with(q) {
+    if name.starts_with(q) {
         return 900;
     }
     let any_prefix = |text: &str, w: &str| text.split(' ').any(|n| n.starts_with(w));
     let (mut in_name, mut in_all) = (true, true);
     for w in words {
-        if !any_prefix(&i.key, w) {
+        if !any_prefix(name, w) {
             in_name = false;
             if !any_prefix(&i.keywords, w) {
                 in_all = false;
@@ -93,24 +95,28 @@ impl Provider for EmojiProvider {
             return Vec::new();
         };
         let q = norm(query.trim());
-        let all = all();
+        let (all, aliases) = all();
         if q.is_empty() {
             let recent = self.usage.top(all, 16);
             return if recent.is_empty() { all[..all.len().min(40)].to_vec() } else { recent };
         }
         let words: Vec<&str> = q.split_whitespace().collect();
-        let mut res: Vec<Item> = all
+        // Each hit with the length of the name that matched: the shorter name is the closer one.
+        let mut res: Vec<(usize, Item)> = all
             .iter()
-            .filter_map(|i| {
-                let s = emoji_score(&q, &words, i);
-                (s > 0).then(|| Item { score: s + self.usage.bonus(&i.title), ..i.clone() })
+            .zip(aliases)
+            .filter_map(|(i, alias)| {
+                let (s, len) = [i.key.as_str(), alias.as_str()]
+                    .into_iter()
+                    .filter(|name| !name.is_empty())
+                    .map(|name| (emoji_score(&q, &words, name, i), name.chars().count()))
+                    .max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)))?;
+                (s > 0).then(|| (len, Item { score: s + self.usage.bonus(&i.title), ..i.clone() }))
             })
             .collect();
-        res.sort_by(|a, b| {
-            b.score.cmp(&a.score).then_with(|| a.title.chars().count().cmp(&b.title.chars().count()))
-        });
+        res.sort_by(|a, b| b.1.score.cmp(&a.1.score).then(a.0.cmp(&b.0)));
         res.truncate(MAX_ROWS);
-        res
+        res.into_iter().map(|(_, i)| i).collect()
     }
 }
 
@@ -148,7 +154,7 @@ mod tests {
         let r = provider().search(":trai tim do");
         let first = &r[0];
         assert_eq!(first.group, "Emoji");
-        assert_eq!(first.alt_label, "Chỉ copy");
+        assert_eq!(first.alt_label, "Copy only");
         assert_eq!(first.run, Action::Paste(first.glyph.clone()));
         assert_eq!(first.run_alt, Some(Action::Copy(first.glyph.clone())));
         assert!(r.len() <= MAX_ROWS);

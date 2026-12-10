@@ -98,18 +98,18 @@ impl AiProvider for Gemini {
                     return Ok(());
                 }
                 Err(NetError::Connect(why)) => {
-                    return Err(AiError(format!("Không kết nối được Gemini: {why}")));
+                    return Err(AiError(format!("Couldn't connect to Gemini: {why}")));
                 }
                 Err(NetError::Status(429, raw)) => {
                     return Err(AiError(match retry_after(&raw) {
-                        Some(s) => format!("Hết lượt dùng miễn phí của Gemini, thử lại sau {s} giây."),
-                        None => format!("Hết lượt dùng miễn phí của Gemini: {}", error_message(&raw)),
+                        Some(s) => format!("Gemini's free quota is used up. Try again in {s} seconds."),
+                        None => format!("Gemini's free quota is used up: {}", error_message(&raw)),
                     }));
                 }
                 Err(NetError::Status(status, raw)) => {
                     if status != 503 || attempt >= RETRY_DELAYS.len() {
                         return Err(AiError(format!(
-                            "Gemini báo lỗi {status}: {}",
+                            "Gemini returned error {status}: {}",
                             error_message(&raw)
                         )));
                     }
@@ -139,7 +139,7 @@ fn wait(total: Duration, cancel: &AtomicBool) -> bool {
 }
 
 /// The message when no key is set.
-pub(crate) const NO_KEY: &str = "Chưa có API key Gemini.\nLấy key miễn phí ở aistudio.google.com/apikey, rồi gõ \"api key\" trong bảng lệnh để dán vào.";
+pub(crate) const NO_KEY: &str = "No Gemini API key yet.\nGet a free key at aistudio.google.com/apikey, then type \"api key\" in the launcher to paste it.";
 
 /// The request body: system instruction plus the one user turn.
 #[must_use]
@@ -180,12 +180,12 @@ pub(crate) fn chunk_text(js: &str) -> String {
 pub(crate) fn stop_note(finish: &str) -> Option<String> {
     let note = match finish {
         "STOP" => return None,
-        "" => "Kết nối bị ngắt giữa chừng, câu trả lời có thể chưa đủ".to_owned(),
-        "MAX_TOKENS" => "Gemini dừng vì câu trả lời quá dài".to_owned(),
+        "" => "The connection dropped, so the answer may be incomplete".to_owned(),
+        "MAX_TOKENS" => "Gemini stopped because the answer was too long".to_owned(),
         "SAFETY" | "PROHIBITED_CONTENT" | "BLOCKLIST" | "SPII" => {
-            "Gemini dừng vì bộ lọc an toàn".to_owned()
+            "Gemini stopped because of its safety filter".to_owned()
         }
-        other => format!("Gemini dừng giữa chừng: {other}"),
+        other => format!("Gemini stopped early: {other}"),
     };
     Some(format!("\n\n[{note}]"))
 }
@@ -245,9 +245,9 @@ mod tests {
     #[test]
     fn a_cut_off_answer_says_why() {
         assert_eq!(stop_note("STOP"), None);
-        assert!(stop_note("").is_some_and(|n| n.contains("ngắt giữa chừng")));
-        assert!(stop_note("MAX_TOKENS").is_some_and(|n| n.contains("quá dài")));
-        assert!(stop_note("SAFETY").is_some_and(|n| n.contains("an toàn")));
+        assert!(stop_note("").is_some_and(|n| n.contains("connection dropped")));
+        assert!(stop_note("MAX_TOKENS").is_some_and(|n| n.contains("too long")));
+        assert!(stop_note("SAFETY").is_some_and(|n| n.contains("safety filter")));
         assert!(stop_note("OTHER").is_some_and(|n| n.contains("OTHER")));
     }
 
