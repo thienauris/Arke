@@ -24,6 +24,8 @@ pub(crate) mod config;
 pub(crate) mod keys;
 pub(crate) mod pin;
 mod st_pin;
+mod st_scroll;
+mod st_scroll_stub;
 pub(crate) mod buttons;
 mod st_bar;
 mod st_dpi;

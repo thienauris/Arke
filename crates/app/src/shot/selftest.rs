@@ -45,6 +45,8 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
         "buttons" => super::st_buttons::run(args_from(report)),
         "bar" => super::st_bar::run(report),
         "dpi" => super::st_dpi::run(report),
+        // Not in PARTS yet: the capture it tests is still a stub.
+        "scroll" => super::st_scroll::run(report),
         other => {
             eprintln!("unknown Shot selftest part: {other}");
             ExitCode::FAILURE
