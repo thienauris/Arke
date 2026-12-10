@@ -59,6 +59,17 @@ pub(crate) fn leave() {
     }
 }
 
+/// A panel that never takes the focus (Clip) is on screen, or has gone: while it shows, the
+/// process runs at full speed, or its slide stutters on the efficiency cores. Afterwards the
+/// priority is what it was. Any thread.
+pub(crate) fn panel_on_screen(shown: bool) {
+    if shown {
+        crate::platform::sys::set_full_speed();
+    } else {
+        crate::platform::sys::set_background_priority(RESIDENT.load(Ordering::Acquire));
+    }
+}
+
 /// Whether Arke is in background mode (tests).
 #[cfg(test)]
 pub(crate) fn is_resident() -> bool {

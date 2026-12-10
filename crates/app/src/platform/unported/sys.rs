@@ -446,6 +446,9 @@ pub(crate) fn process_running(_pid: u32) -> bool {
 /// Lowers or restores the whole process's priority in the background: left as it is here.
 pub(crate) fn set_background_priority(_background: bool) {}
 
+/// Refuses power throttling: not supported here.
+pub(crate) fn set_full_speed() {}
+
 /// This thread at background priority: not supported here.
 pub(crate) fn set_thread_background_priority() -> Result<(), impl std::fmt::Display> {
     Err::<(), _>(PlatformError::Unsupported)
