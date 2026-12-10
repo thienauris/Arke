@@ -92,7 +92,7 @@ pub(super) fn run(dir: PathBuf) -> ExitCode {
             crate::commands::init(&store, cx);
             if !app::start(cx) {
                 report.check(false, "Clip started");
-                finish(&out, report);
+                let _ = finish(&out, report);
                 cx.quit();
                 return;
             }
@@ -117,7 +117,7 @@ pub(super) fn run(dir: PathBuf) -> ExitCode {
                     borrowed == 0,
                     format!("log: {borrowed} lines with \"already borrowed\""),
                 );
-                finish(&out, report);
+                let _ = finish(&out, report);
                 cx.update(|cx| cx.quit());
             })
             .detach();
