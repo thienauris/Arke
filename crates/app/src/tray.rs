@@ -72,6 +72,9 @@ pub(crate) fn install_tray(
                 platform::tray::TrayCommand::ShotWindow => crate::shot::capture_window(cx),
                 platform::tray::TrayCommand::ShotScroll => crate::shot::capture_scroll(cx),
                 platform::tray::TrayCommand::ShotScrollWindow => crate::shot::capture_scroll_window(cx),
+                platform::tray::TrayCommand::Clip(choice) => {
+                    crate::clip::native::tray_command(choice, cx);
+                }
                 platform::tray::TrayCommand::Quit => {
                     platform::tray::remove();
                     update_quiet::quit(update_quiet::QuitReason::User, cx);

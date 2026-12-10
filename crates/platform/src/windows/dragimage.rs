@@ -70,7 +70,7 @@ pub fn compose(
 
 /// Attaches the image to the drag data. Call on the UI thread before the drag starts.
 /// On failure the drag still works, just without an image.
-pub(crate) fn attach(data: &IDataObject, image: &DragImage) {
+pub fn attach(data: &IDataObject, image: &DragImage) {
     let (Ok(width), Ok(height)) = (i32::try_from(image.width), i32::try_from(image.height)) else {
         return;
     };
