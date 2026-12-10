@@ -59,24 +59,38 @@ impl Strips {
 }
 
 /// The distances the content may have moved up between `a` and `b`, the likeliest first: those
-/// that explain the most of what changed.
+/// by which the most strips moved as a whole.
+///
+/// Counting rows would not do: in a list of like rows every shift by a row's height fits all the
+/// parts the rows share, and a short shift has more rows to fit. Only the right one also fits the
+/// parts that differ, so it is the one that explains the most of the width.
 pub(super) fn shifts(a: &Strips, b: &Strips) -> Vec<usize> {
     if a.n != b.n {
         return Vec::new();
     }
     let background = b.backgrounds();
-    let strip_step = (a.n / 64).max(1);
+    let strip_step = (a.n / 96).max(1);
     let row_step = (b.h / 400).max(1);
-    let mut scored: Vec<(f32, usize)> = Vec::new();
+    // Rows at the bottom of each strip that are the same in both: a fixed footer, which the
+    // content scrolls under.
+    let still: Vec<usize> = (0..a.n)
+        .map(|s| {
+            let pairs = a.strip(s).iter().rev().zip(b.strip(s).iter().rev());
+            pairs.take_while(|(x, y)| x == y).count()
+        })
+        .collect();
+    // (strips explained, rows explained, shift)
+    let mut scored: Vec<(u32, u32, usize)> = Vec::new();
     for d in 1..a.h {
         // The new frame must reach below the previous one.
         if b.h + d <= a.h {
             continue;
         }
-        let (mut fit, mut miss) = (0u32, 0u32);
+        let (mut strips, mut rows) = (0u32, 0u32);
         for s in (0..a.n).step_by(strip_step) {
             let (pa, pb) = (a.strip(s), b.strip(s));
-            for y in (0..b.h.min(a.h - d)).step_by(row_step) {
+            let (mut fit, mut miss) = (0u32, 0u32);
+            for y in (0..b.h.min((a.h - still[s]).saturating_sub(d))).step_by(row_step) {
                 let now = pb[y];
                 let moved = pa[y + d];
                 if (y < a.h && now == pa[y]) || (now == background[s] && moved == background[s]) {
@@ -88,16 +102,17 @@ pub(super) fn shifts(a: &Strips, b: &Strips) -> Vec<usize> {
                     miss += 1;
                 }
             }
+            if fit >= 3 && fit >= (fit + miss) * 3 / 4 {
+                strips += 1;
+                rows += fit.min(40);
+            }
         }
-        if fit >= MIN_FIT {
-            // The share counts for much more than the number: in a list of like rows many
-            // wrong shifts fit half of a lot.
-            let share = fit as f32 / (fit + miss) as f32;
-            scored.push((fit as f32 * share * share * share, d));
+        if rows >= MIN_FIT {
+            scored.push((strips, rows, d));
         }
     }
-    scored.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
-    scored.into_iter().take(CANDIDATES).map(|s| s.1).collect()
+    scored.sort_by(|x, y| (y.1, y.0).cmp(&(x.1, x.0)).then(x.2.cmp(&y.2)));
+    scored.into_iter().take(CANDIDATES).map(|s| s.2).collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -225,13 +240,9 @@ fn widest(strips: &[(Kind, u32)]) -> Option<Range<usize>> {
 /// page and half sidebar was left out as a whole.
 fn refine(prev: &RgbaImage, cur: &RgbaImage, px: Range<usize>, d: usize, rows: Range<usize>) -> Range<usize> {
     let w = cur.width() as usize;
-    let allowed = rows.len() / 100;
     let moved = |x: usize| {
         rows.clone()
-            .filter(|&y| cur.get_pixel(x as u32, y as u32) != prev.get_pixel(x as u32, (y + d) as u32))
-            .take(allowed + 1)
-            .count()
-            <= allowed
+            .all(|y| cur.get_pixel(x as u32, y as u32) == prev.get_pixel(x as u32, (y + d) as u32))
     };
     let (mut x0, mut x1) = (px.start, px.end);
     while x0 > 0 && px.start - x0 < STRIP && moved(x0 - 1) {
