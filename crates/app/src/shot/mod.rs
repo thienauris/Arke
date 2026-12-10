@@ -39,6 +39,7 @@ pub(crate) mod scroll_ui;
 mod st_scroll_ui;
 pub(crate) mod sel;
 mod st_capture;
+pub(crate) mod scroll;
 pub(crate) mod selftest;
 
 use std::path::PathBuf;

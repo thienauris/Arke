@@ -20,6 +20,8 @@ const PARTS: &[&str] = &[
     "buttons",
     "bar",
     "dpi",
+    "stitch",
+    "scroll-driver",
     "scroll-ui",
 ];
 
@@ -46,6 +48,8 @@ fn run_part(part: &str, report: Option<String>) -> ExitCode {
         "buttons" => super::st_buttons::run(args_from(report)),
         "bar" => super::st_bar::run(report),
         "dpi" => super::st_dpi::run(report),
+        "stitch" => super::scroll::stitch_selftest::run(report),
+        "scroll-driver" => super::scroll::st_driver::run(report),
         "scroll-ui" => super::st_scroll_ui::run(report),
         other => {
             eprintln!("unknown Shot selftest part: {other}");
