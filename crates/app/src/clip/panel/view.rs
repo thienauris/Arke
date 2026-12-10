@@ -23,6 +23,7 @@ use super::{prefs, text, winpos};
 use crate::assets::Icon;
 use crate::clip::format::{format_bytes, preview_text};
 use crate::clip::model::Settings;
+use crate::clip::native::{Sfx, play};
 use crate::components::{
     Button, ButtonVariant, IconButton, IconButtonSize, Keycap, Segmented, search_frame, segment,
 };
@@ -433,6 +434,7 @@ impl PanelView {
             return;
         };
         if bundle && !self.expanded.contains(id) {
+            play(Sfx::CardOpen);
             self.unfold(id, cx);
             return;
         }
@@ -451,12 +453,14 @@ impl PanelView {
     }
 
     fn copy(&mut self, id: &str, part: Option<&Part>, cx: &mut Context<Self>) {
+        play(Sfx::ButtonClick);
         self.backend.copy(id, part, cx);
         self.say("Đã copy", cx);
         self.reload(cx);
     }
 
     fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
+        play(Sfx::Delete);
         // The selection moves to the neighbour, so Ctrl+Delete can be pressed again.
         if self.selected.as_deref() == Some(id) {
             let next = rows::step(&self.rows, &self.items, Some(id), 1)
@@ -474,6 +478,7 @@ impl PanelView {
         let Some(pinned) = self.entry(id).map(|e| e.pinned) else {
             return;
         };
+        play(if pinned { Sfx::ToggleOff } else { Sfx::ToggleOn });
         self.backend.set_pinned(id, !pinned, cx);
         self.say(if pinned { "Đã bỏ ghim" } else { "Đã ghim" }, cx);
         self.items = self.backend.items();
@@ -483,6 +488,7 @@ impl PanelView {
     /// Everything unpinned; with a filter or a search, only what is listed (pinned ones too, as
     /// EdgeDrop does for a filter).
     fn clear(&mut self, cx: &mut Context<Self>) {
+        play(Sfx::Delete);
         let needle = !self.query.trim().is_empty();
         if self.filter == Filter::All && !needle {
             self.backend.clear_unpinned(cx);
@@ -631,6 +637,7 @@ impl PanelView {
             .child(
                 IconButton::new("clip-settings", Icon::Settings, "Cài đặt Clip").on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        play(Sfx::ButtonClick);
                         this.close_now(cx);
                         let backend = Rc::clone(&backend);
                         cx.defer(move |cx| backend.open_settings(cx));
@@ -655,6 +662,7 @@ impl PanelView {
                     .text_size(theme::fs_12())
                     .child(filter.label())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        play(Sfx::ButtonClick);
                         this.set_filter(filter, cx);
                     }))
             })
@@ -771,6 +779,7 @@ impl PanelView {
                     .with_transformation(gpui::Transformation::rotate(gpui::radians(turn))),
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                play(if open { Sfx::ExpandClose } else { Sfx::ExpandOpen });
                 prefs::set_pinned_open(this.filter.key(), !open);
                 this.rebuild(false, cx);
             }))
@@ -950,6 +959,7 @@ impl PanelView {
                             } else {
                                 url.clone()
                             };
+                            play(Sfx::ButtonClick);
                             this.close_now(cx);
                             cx.open_url(&url);
                         })),
@@ -987,6 +997,7 @@ impl PanelView {
                     .turn(-std::f32::consts::FRAC_PI_2)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
+                        play(Sfx::CardClose);
                         this.expanded.remove(&fold);
                         this.rebuild(false, cx);
                     })),
