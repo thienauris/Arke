@@ -139,24 +139,31 @@ pub fn has_visible_window() -> bool {
 
 /// Memory priority low (or normal) and EcoQoS on (or left to Windows) for the whole process.
 pub fn set_background_priority(background: bool) {
-    use windows::Win32::System::Threading::{
-        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
-    };
+    use windows::Win32::System::Threading::PROCESS_POWER_THROTTLING_EXECUTION_SPEED as SPEED;
     set_memory_priority_low(background);
     // Control 0 with state 0 hands the decision back to Windows (its default).
+    let mask = if background { SPEED } else { 0 };
+    set_power_throttling(mask, mask);
+}
+
+/// Normal memory priority and EcoQoS refused, not just left to Windows, which would still
+/// throttle a process that has no window in front: for something animating in a window that
+/// never takes the focus. [`set_background_priority`] ends it.
+pub fn set_full_speed() {
+    use windows::Win32::System::Threading::PROCESS_POWER_THROTTLING_EXECUTION_SPEED as SPEED;
+    set_memory_priority_low(false);
+    set_power_throttling(SPEED, 0);
+}
+
+fn set_power_throttling(control: u32, state: u32) {
+    use windows::Win32::System::Threading::{
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_STATE,
+        ProcessPowerThrottling, SetProcessInformation,
+    };
     let throttle = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        ControlMask: if background {
-            PROCESS_POWER_THROTTLING_EXECUTION_SPEED
-        } else {
-            0
-        },
-        StateMask: if background {
-            PROCESS_POWER_THROTTLING_EXECUTION_SPEED
-        } else {
-            0
-        },
+        ControlMask: control,
+        StateMask: state,
     };
     // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing.
     let process = unsafe { GetCurrentProcess() };

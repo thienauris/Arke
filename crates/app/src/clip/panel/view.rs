@@ -338,6 +338,8 @@ impl PanelView {
             cx.notify();
             return;
         }
+        // Before the work of opening: Arke with no window runs throttled.
+        crate::resident::panel_on_screen(true);
         let s = prefs::get(cx);
         let place = winpos::place(f32::from(theme::scaled_px(WIDTH)), &s);
         self.previous = winpos::foreground();
@@ -419,6 +421,7 @@ impl PanelView {
 
     fn put_away(&mut self, cx: &mut Context<Self>) {
         winpos::hide(cx, self.hwnd, self.previous);
+        crate::resident::panel_on_screen(false);
         self.query.clear();
         self.input.update(cx, |input, cx| input.set_text("", cx));
         self.expanded.clear();
