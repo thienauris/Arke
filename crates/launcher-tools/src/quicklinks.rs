@@ -92,7 +92,7 @@ pub fn default_quicklinks() -> Vec<Quicklink> {
         Quicklink::new("gh", "GitHub", "https://github.com/search?q={query}"),
         Quicklink::new("w", "Wikipedia", "https://en.wikipedia.org/w/index.php?search={query}"),
         Quicklink::new("map", "Google Maps", "https://www.google.com/maps/search/{query}"),
-        Quicklink::new("tr", "Google Translate", "https://translate.google.com/?sl=auto&tl=vi&text={query}"),
+        Quicklink::new("dich", "Google Translate", "https://translate.google.com/?sl=auto&tl=vi&text={query}"),
         Quicklink::new("dl", "Downloads folder", r"%USERPROFILE%\Downloads"),
     ]
 }
@@ -137,7 +137,7 @@ impl Provider for QuicklinkProvider {
         let q = norm(raw.trim());
         let links = self.links.read();
         if q.is_empty() {
-            // Nothing typed: the most used (most used).
+            // Nothing typed: the most used ("Frequent").
             let all: Vec<Item> = links.iter().map(Self::catalog_item).collect();
             return self.usage.ranked(&all, 8);
         }

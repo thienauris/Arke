@@ -156,7 +156,7 @@ impl Provider for CalcProvider {
         }
         if let Some(c) = &conv {
             let kind = if c.is_currency {
-                format!("Rates as of {}", crate::rates::day_month(updated_at))
+                format!("Rates from {}", crate::rates::day_month(updated_at))
             } else {
                 "Unit conversion".into()
             };
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!(r[0].kind, "Unit conversion");
         let r = p.search("100 usd sang vnd");
         assert_eq!(r[0].title, "= 2,500,000 VND");
-        assert_eq!(r[0].kind, "Rates as of 01/01");
+        assert_eq!(r[0].kind, "Rates from 01/01");
 
         let p = CalcProvider::new(Arc::new(Rates::offline()));
         let r = p.search("100 usd to vnd");

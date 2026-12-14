@@ -126,7 +126,7 @@ impl Provider for SnippetProvider {
         let now = (self.now)();
         let snippets = self.snippets.read();
         if q.is_empty() {
-            // Nothing typed: the most used (most used).
+            // Nothing typed: the most used ("Frequent").
             let all: Vec<Item> = snippets.iter().map(|s| s.to_item(now)).collect();
             return self.usage.ranked(&all, 8);
         }
@@ -167,7 +167,7 @@ mod tests {
         assert!(r[0].score >= 950);
         assert_eq!(r[0].run, Action::Paste("Best regards,\r\n<Your name>".into()));
         assert_eq!(r[0].run_alt, Some(Action::Copy("Best regards,\r\n<Your name>".into())));
-        let r = p.search("date");
+        let r = p.search("today");
         assert_eq!(r[0].run, Action::Paste("05/09/2026".into()));
         assert!(p.search("").is_empty());
         assert!(p.search("zzqqxx").is_empty());

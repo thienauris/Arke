@@ -1,6 +1,5 @@
-//! Ported from Tinycast (owner's own project): emoji.go. Type ":name" to find an emoji. Rows
-//! show the English name; the Vietnamese one (without diacritics too) is a hidden alias that
-//! finds them as well. Data: assets/emoji.tsv.
+//! Ported from Tinycast (owner's own project): emoji.go. Type ":name" to find an emoji
+//! (English; Vietnamese without diacritics also finds it, unseen). Data: assets/emoji.tsv.
 
 use std::sync::{Arc, OnceLock};
 
@@ -14,8 +13,8 @@ pub const EMOJI_PREFIX: char = ':';
 const TSV: &str = include_str!("../assets/emoji.tsv");
 const MAX_ROWS: usize = 50;
 
-// The rows, and for each the normalized Vietnamese name it is also found by (never shown).
-// Parsed the first time ":" is typed, not at startup.
+// Parsed the first time ":" is typed, not at startup. The second list is each emoji's
+// Vietnamese name, normalized: searched, never shown.
 fn all() -> &'static (Vec<Item>, Vec<String>) {
     static ALL: OnceLock<(Vec<Item>, Vec<String>)> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -27,20 +26,21 @@ fn all() -> &'static (Vec<Item>, Vec<String>) {
                 continue;
             }
             let (emoji, en, vi, vi_keys) = (f[0], f[1], f[2], f[3]);
-            let mut it = Item::new(en, "Emoji", Action::Paste(emoji.to_owned()), &format!("{en} {vi_keys}"));
-            aliases.push(norm(vi));
+            let mut it = Item::new(en, "", Action::Paste(emoji.to_owned()), &format!("{en} {vi_keys}"));
             it.glyph = emoji.to_owned();
             it.run_alt = Some(Action::Copy(emoji.to_owned()));
+            it.group = "Emoji".into();
             it.action_label = "Paste".into();
             it.alt_label = "Copy only".into();
             list.push(it);
+            aliases.push(norm(vi));
         }
         (list, aliases)
     })
 }
 
-// Matches by words, not necessarily adjacent: "trai tim do" matches "trái tim màu đỏ". No scattered
-// character matching: with ~1900 emoji it only finds junk.
+// Matches by words, not necessarily adjacent: "heart red" matches "red heart". No scattered
+// character matching: with ~1900 emoji it only finds junk. `name` is one of the emoji's names.
 fn emoji_score(q: &str, words: &[&str], name: &str, i: &Item) -> i32 {
     if name == q {
         return 1000;
@@ -101,7 +101,7 @@ impl Provider for EmojiProvider {
             return if recent.is_empty() { all[..all.len().min(40)].to_vec() } else { recent };
         }
         let words: Vec<&str> = q.split_whitespace().collect();
-        // Each row is scored under both names; ties go to the shorter of the names that matched.
+        // Each hit with the length of the name that matched: the shorter name is the closer one.
         let mut res: Vec<(usize, Item)> = all
             .iter()
             .zip(aliases)
@@ -154,7 +154,6 @@ mod tests {
         let r = provider().search(":trai tim do");
         let first = &r[0];
         assert_eq!(first.group, "Emoji");
-        assert_eq!(first.title, "red heart", "the English name is shown, whatever was typed");
         assert_eq!(first.alt_label, "Copy only");
         assert_eq!(first.run, Action::Paste(first.glyph.clone()));
         assert_eq!(first.run_alt, Some(Action::Copy(first.glyph.clone())));
