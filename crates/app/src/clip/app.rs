@@ -46,18 +46,22 @@ pub(super) fn start(cx: &mut App) -> bool {
         return false;
     };
     let pictures = store.images_dir();
-    cx.background_executor()
-        .spawn(async move {
-            images::backfill_thumbs(&pictures);
-        })
-        .detach();
+    if !native::diag("no-backfill") {
+        cx.background_executor()
+            .spawn(async move {
+                images::backfill_thumbs(&pictures);
+            })
+            .detach();
+    }
     let history = Rc::new(RefCell::new(store));
     let hooks = Hooks {
         paste: native::paste_into_previous,
         begin_drag: native::begin_drag,
         open_settings: Box::new(open_settings),
     };
-    if !panel::init(Rc::new(StoreBackend::new(Rc::clone(&history), hooks)), cx) {
+    if !native::diag("no-panel")
+        && !panel::init(Rc::new(StoreBackend::new(Rc::clone(&history), hooks)), cx)
+    {
         return false;
     }
     cx.set_global(Clip {
@@ -78,6 +82,9 @@ pub(super) fn start(cx: &mut App) -> bool {
         drag_moved: panel::drag_moved,
         drag_ended: panel::drag_ended,
     };
+    if native::diag("no-native") {
+        return true;
+    }
     native::start(host, Some(history), cx);
     panel::prefs::observe(cx, native::settings_changed).detach();
     log::info!("clip: started");
