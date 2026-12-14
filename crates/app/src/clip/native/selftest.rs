@@ -75,7 +75,12 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
             let screens = win::monitors();
             check(!screens.is_empty(), format!("screens: {screens:?}"));
             let idle = cx.update(|cx| facts(edge.read(cx)));
-            check(idle.is_some_and(|(f, _)| !f.visible), format!("idle: hidden {idle:?}"));
+            check(idle.is_none(), format!("idle: no indicator window {idle:?}"));
+            // A window left hidden once kept the UI thread at 90% of a core.
+            let before = cpu_seconds();
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let busy = (cpu_seconds() - before) / 2.;
+            check(busy < 0.25, format!("idle: {:.0}% of one core", busy * 100.));
 
             cx.update(|cx| edge.update(cx, |e, cx| e.captured(cx)));
             cx.background_executor().timer(wait).await;
@@ -93,7 +98,11 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
 
             cx.background_executor().timer(Duration::from_millis(2000)).await;
             let after = cx.update(|cx| facts(edge.read(cx)));
-            check(after.is_some_and(|(f, _)| !f.visible), "then hides again".into());
+            check(after.is_none(), "then the window is gone again".into());
+            let before = cpu_seconds();
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let busy = (cpu_seconds() - before) / 2.;
+            check(busy < 0.25, format!("after it: {:.0}% of one core", busy * 100.));
 
             cx.update(|cx| edge.update(cx, |e, cx| e.set_style_picker(true, cx)));
             cx.background_executor().timer(wait).await;
@@ -135,6 +144,23 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// CPU time this process has used, user and kernel, in seconds.
+#[cfg(windows)]
+fn cpu_seconds() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let (mut created, mut exited, mut kernel, mut user) = Default::default();
+    // SAFETY: the pseudo handle of this process and four out-parameters on the stack.
+    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) };
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)) as f64;
+    if ok.is_ok() { (ticks(kernel) + ticks(user)) / 1e7 } else { 0. }
+}
+
+#[cfg(not(windows))]
+fn cpu_seconds() -> f64 {
+    0.
 }
 
 fn finish(cx: &mut App, report: Option<&std::path::Path>, lines: Vec<String>, ok: bool) {
