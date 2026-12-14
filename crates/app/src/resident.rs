@@ -63,10 +63,6 @@ pub(crate) fn leave() {
 /// process runs at full speed, or its slide stutters on the efficiency cores. Afterwards the
 /// priority is what it was. Any thread.
 pub(crate) fn panel_on_screen(shown: bool) {
-    // TEMPORARY, to measure whether it is needed.
-    if std::env::var_os("ARKE_CLIP_NOFULLSPEED").is_some() {
-        return;
-    }
     if shown {
         crate::platform::sys::set_full_speed();
     } else {
