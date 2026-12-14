@@ -1178,14 +1178,14 @@ impl PanelView {
             .flex_col()
             .gap(theme::s_8())
             .rounded(theme::r_12())
+            // No outline of its own: the card is told apart by its fill. The border stays, clear,
+            // so the selected card's line does not move the content.
             .border_1()
+            .border_color(theme::clear())
             .cursor_pointer()
             .bg(theme::surface())
             .when(selected && !target, |d| d.border_color(theme::signal_line()))
-            .when(!selected && !target, |d| {
-                d.border_color(theme::line())
-                    .hover(|s| s.border_color(theme::line_strong()))
-            })
+            .when(!selected && !target, |d| d.hover(|s| s.bg(theme::overlay())))
             .when(target, |d| d.border_color(theme::signal()).bg(theme::signal_wash()))
             .child(measure(move |bounds| {
                 layout.cards.borrow_mut().insert(measured, bounds);
@@ -1663,8 +1663,6 @@ impl Render for PanelView {
             .overflow_hidden()
             .rounded(theme::r_12())
             .bg(theme::frame_solid())
-            .border_1()
-            .border_color(theme::line_strong())
             .child(self.header(window, cx))
             .child(self.chips(cx))
             .child(self.list_area(cx))
