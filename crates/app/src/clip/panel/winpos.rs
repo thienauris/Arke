@@ -166,6 +166,9 @@ pub(super) fn to_screen(hwnd: isize, client: (i32, i32)) -> Option<(i32, i32)> {
 #[cfg(windows)]
 mod imp {
     use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
+    };
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE,
@@ -218,6 +221,24 @@ mod imp {
             .then_some((origin.x, origin.y))
     }
 
+    /// Windows 11 draws a 1 px line and rounds the corners of every top-level window, a
+    /// frameless one too. The panel draws its own corners and wants no line.
+    fn no_dwm_border(window: HWND) {
+        let no_border = 0xFFFF_FFFE_u32; // DWMWA_COLOR_NONE
+        let no_rounding = 1_u32; // DWMWCP_DONOTROUND
+        // SAFETY: Arke's own window; each attribute is a 4-byte value that outlives its call.
+        // They fail harmlessly before Windows 11.
+        unsafe {
+            let _ = DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, (&raw const no_border).cast(), 4);
+            let _ = DwmSetWindowAttribute(
+                window,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&raw const no_rounding).cast(),
+                4,
+            );
+        }
+    }
+
     pub(super) fn show(hwnd: isize, rect: (i32, i32, i32, i32), take_focus: bool) {
         let window = handle(hwnd);
         // A click on the panel must not take the focus from the program being pasted into.
@@ -226,6 +247,7 @@ mod imp {
         let wanted = style | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
         // SAFETY: sets a style of Arke's own window.
         unsafe { SetWindowLongPtrW(window, GWL_EXSTYLE, wanted) };
+        no_dwm_border(window);
         let (dx, dy) = border(window);
         // SAFETY: moves and shows Arke's own window.
         let _ = unsafe {

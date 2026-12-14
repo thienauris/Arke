@@ -895,6 +895,8 @@ impl PanelView {
             .gap(theme::s_8())
             .child(
                 search_frame(focused, typed)
+                    // The box's grey line (typed, not focused) goes too; the orange one stays.
+                    .when(!focused, |d| d.border_color(theme::clear()))
                     .flex_1()
                     .min_w_0()
                     .child(glyph(Icon::Search, theme::icon(), theme::text_subtle()))
@@ -1111,8 +1113,6 @@ impl PanelView {
                                 .flex_none()
                                 .size(theme::h_ctl_sm())
                                 .rounded(theme::r_4())
-                                .border_1()
-                                .border_color(theme::line_strong())
                                 .bg(gpui::rgb(color)),
                         )
                     })
@@ -1224,8 +1224,6 @@ impl PanelView {
             .p(theme::s_2())
             .rounded(theme::r_8())
             .bg(theme::overlay())
-            .border_1()
-            .border_color(theme::line())
             .shadow(theme::elev_float())
             .child(
                 IconButton::new(
@@ -1499,8 +1497,6 @@ impl PanelView {
                         .bottom(theme::s_8())
                         .rounded(theme::r_8())
                         .bg(theme::overlay())
-                        .border_1()
-                        .border_color(theme::line())
                         .shadow(theme::elev_float())
                         .child(
                             IconButton::new("clip-top", Icon::ArrowUp, "Back to top").on_click(
@@ -1524,8 +1520,6 @@ impl PanelView {
             .flex()
             .items_center()
             .gap(theme::s_6())
-            .border_t_1()
-            .border_color(theme::line())
             .child(theme::type_detail(div()).child(item_count(self.total)))
             .child(div().flex_1())
             .child(Keycap::new("Enter"))
@@ -1612,8 +1606,6 @@ fn stack<'a>(
                         .top_0()
                         .left(step * n as f32)
                         .bg(theme::overlay())
-                        .border_1()
-                        .border_color(theme::line_strong())
                         .shadow(theme::elev_float())
                 },
             )),
@@ -1733,8 +1725,6 @@ impl Render for PanelView {
                                 .py(theme::s_6())
                                 .rounded(theme::R_FULL)
                                 .bg(theme::overlay())
-                                .border_1()
-                                .border_color(theme::line_strong())
                                 .shadow(theme::elev_float())
                                 .text_size(theme::fs_13())
                                 .child(toast),

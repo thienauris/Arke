@@ -159,8 +159,17 @@ async fn shoot(scene: &Scene, dir: &Path, cx: &mut AsyncApp) -> (String, bool) {
             .unwrap_or_default()
     });
     let rect = cx.update(super::screen_rect);
+    // The real screen, a margin around the panel: whatever Windows draws round the window (its
+    // 1 px line) is in the picture too.
     let picture = rect.and_then(|(x, y, w, h)| {
-        crate::shot::grab_region(crate::shot::Region::new(x, y, w, h))
+        const MARGIN: i32 = 16;
+        let screen = crate::shot::monitors().into_iter().next()?.bounds;
+        let (x0, y0) = ((x - MARGIN).max(screen.x), (y - MARGIN).max(screen.y));
+        let (x1, y1) = (
+            (x + w + MARGIN).min(screen.right()),
+            (y + h + MARGIN).min(screen.bottom()),
+        );
+        crate::shot::grab_region(crate::shot::Region::new(x0, y0, x1 - x0, y1 - y0))
     });
     let mut colors = 0;
     if let Some(picture) = &picture {
