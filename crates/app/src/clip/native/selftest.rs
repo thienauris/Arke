@@ -41,7 +41,10 @@ pub(crate) fn run(report: Option<String>) -> ExitCode {
     crate::platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
     let report = report.map(std::path::PathBuf::from);
-    application().with_assets(Assets).run(move |cx: &mut App| {
+    application()
+        .with_assets(Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx: &mut App| {
         crate::platform::sys::sync_ui_settings(cx);
         let front = win::foreground();
         let host = Host {
