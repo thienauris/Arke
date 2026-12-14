@@ -93,7 +93,8 @@ pub(crate) struct Edge {
     started: Instant,
     monitors: Vec<Monitor>,
     spot: Spot,
-    indicator: Option<Target>,
+    /// The indicator's window, there only while it is shown (see [`Edge::sync_indicator`]).
+    indicator: Option<(WindowHandle<Indicator>, Target)>,
     indicator_shown: bool,
     flyout: Option<WindowHandle<flyout::Flyout>>,
     flyout_wanted: bool,
@@ -160,12 +161,12 @@ pub(crate) fn start(host: Host, history: Option<History>, cx: &mut App) {
         dragging: false,
     });
     cx.set_global(Running(edge.clone()));
-    let indicator = open_indicator(&edge, cx);
-    edge.update(cx, |edge, cx| edge.begin(indicator, cx));
+    edge.update(cx, |edge, cx| edge.begin(cx));
 }
 
-/// The indicator's window, made once and kept hidden until there is something to show.
-fn open_indicator(edge: &Entity<Edge>, cx: &mut App) -> Option<Target> {
+/// The indicator's window, shown at once. Made when there is something to show and closed
+/// after: a hidden layered window that stays keeps the UI thread busy (about 90% of a core, idle).
+fn open_indicator(edge: &Entity<Edge>, cx: &mut App) -> Option<(WindowHandle<Indicator>, Target)> {
     let spot = edge.read(cx).spot.clone();
     let at = spot.indicator();
     let scale = spot.scale as f32;
@@ -189,21 +190,25 @@ fn open_indicator(edge: &Entity<Edge>, cx: &mut App) -> Option<Target> {
         .open_window(options, move |_, cx| cx.new(|cx| Indicator::new(view, cx)))
         .inspect_err(|err| log::warn!("clip: cannot make the indicator's window: {err:#}"))
         .ok()?;
-    handle
+    let target = handle
         .update(cx, |_, window, cx| {
             let target = overlay::target(window);
             if let Some(target) = target {
                 target.prepare(at, true, cx);
+                target.set_visible(true, cx);
             }
             target
         })
         .ok()
-        .flatten()
+        .flatten();
+    if target.is_none() {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+    target.map(|target| (handle, target))
 }
 
 impl Edge {
-    fn begin(&mut self, indicator: Option<Target>, cx: &mut Context<Self>) {
-        self.indicator = indicator;
+    fn begin(&mut self, cx: &mut Context<Self>) {
         self.track_foreground();
 
         let (tx, requests) = flume::bounded::<Request>(8);
@@ -372,11 +377,18 @@ impl Edge {
             return;
         }
         self.indicator_shown = wanted;
-        if let Some(target) = self.indicator {
-            if wanted {
-                target.place(self.spot.indicator(), cx);
-            }
-            target.set_visible(wanted, cx);
+        if wanted {
+            let edge = cx.entity();
+            cx.defer(move |cx| {
+                let still = edge.read(cx).indicator_shown && edge.read(cx).indicator.is_none();
+                if still && let Some(made) = open_indicator(&edge, cx) {
+                    edge.update(cx, |edge, _| edge.indicator = Some(made));
+                }
+            });
+        } else if let Some((handle, _)) = self.indicator.take() {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
         }
     }
 
@@ -530,9 +542,7 @@ impl Edge {
     fn reposition(&mut self, cx: &mut Context<Self>) {
         self.monitors = win::monitors();
         self.spot = Spot::new(&self.monitors, &self.settings);
-        if let Some(target) = self.indicator
-            && self.indicator_shown
-        {
+        if let Some((_, target)) = self.indicator {
             target.place(self.spot.indicator(), cx);
         }
         if let Some(handle) = self.flyout {
@@ -669,6 +679,6 @@ impl Edge {
 
     /// The indicator's window as Windows has it and where it should be, for the self-test.
     pub(super) fn indicator_facts(&self) -> Option<(overlay::Facts, RectI)> {
-        self.indicator.map(|t| (overlay::facts(t), self.spot.indicator()))
+        self.indicator.map(|(_, t)| (overlay::facts(t), self.spot.indicator()))
     }
 }
