@@ -160,11 +160,7 @@ pub(crate) fn start(host: Host, history: Option<History>, cx: &mut App) {
         dragging: false,
     });
     cx.set_global(Running(edge.clone()));
-    let indicator = if super::diag("no-indicator") {
-        None
-    } else {
-        open_indicator(&edge, cx)
-    };
+    let indicator = open_indicator(&edge, cx);
     edge.update(cx, |edge, cx| edge.begin(indicator, cx));
 }
 
@@ -250,9 +246,7 @@ impl Edge {
         .detach();
 
         let (tx, events) = flume::unbounded::<system::Event>();
-        if !super::diag("no-system") {
-            system::listen(tx);
-        }
+        system::listen(tx);
         cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv_async().await {
                 if this.update(cx, |edge, cx| edge.system(event, cx)).is_err() {
@@ -264,8 +258,7 @@ impl Edge {
 
         // Both questions can take a while (one asks Explorer, one lists every process), so
         // neither is asked on the UI thread.
-        if !super::diag("no-fs") {
-            cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let mut game = false;
             let mut turn = 0_u32;
             loop {
@@ -288,9 +281,7 @@ impl Edge {
             }
         })
         .detach();
-        }
 
-        if !super::diag("no-tick") {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(wait) = this.update(cx, |edge, cx| {
@@ -307,9 +298,8 @@ impl Edge {
             }
         })
         .detach();
-        }
 
-        if let Some(history) = self.history.clone().filter(|_| !super::diag("no-watch")) {
+        if let Some(history) = self.history.clone() {
             self.watcher = capture::start(&history, cx);
             self.sync_pause();
         }

@@ -34,12 +34,6 @@ pub(crate) use win::monitors;
 
 use gpui::App;
 
-/// TEMPORARY: `ARKE_CLIP_DIAG=no-tick,no-indicator,...` leaves parts of Clip's start-up out, to
-/// find what keeps the UI thread busy.
-pub(crate) fn diag(name: &str) -> bool {
-    std::env::var("ARKE_CLIP_DIAG").is_ok_and(|v| v.split(',').any(|part| part == name))
-}
-
 use super::clipboard;
 use super::model::{self, ClipItem};
 
