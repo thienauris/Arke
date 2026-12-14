@@ -123,6 +123,8 @@ pub(crate) struct WindowsWindowInner {
     system_settings: WindowsSystemSettings,
     pub(crate) handle: AnyWindowHandle,
     pub(crate) hide_title_bar: bool,
+    /// Arke: made by [`frameless_next_window`]: a bare `WS_POPUP`, no non-client area at all.
+    pub(crate) frameless: bool,
     pub(crate) is_movable: bool,
     pub(crate) is_resizable: bool,
     pub(crate) is_minimizable: bool,
@@ -335,6 +337,7 @@ impl WindowsWindowInner {
             state,
             handle: context.handle,
             hide_title_bar: context.hide_title_bar,
+            frameless: context.frameless,
             is_movable: context.is_movable,
             is_resizable: context.is_resizable,
             is_minimizable: context.is_minimizable,
@@ -482,6 +485,7 @@ struct WindowCreateContext {
     inner: Option<Result<Rc<WindowsWindowInner>>>,
     handle: AnyWindowHandle,
     hide_title_bar: bool,
+    frameless: bool,
     display: WindowsDisplay,
     is_movable: bool,
     is_resizable: bool,
@@ -576,10 +580,15 @@ impl WindowsWindow {
                 .unwrap_or(""),
         );
 
+        // Arke: asked for by the caller just before `open_window` (see `frameless_next_window`).
+        let frameless = FRAMELESS_NEXT.with(|flag| flag.replace(false)) && params.kind == WindowKind::PopUp;
         let (mut dwexstyle, dwstyle) = if popup.is_some() {
             // Owned by its parent, so it stays above it without being topmost over other
             // programs; no taskbar button or Alt+Tab entry; never activated.
             (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_POPUP)
+        } else if params.kind == WindowKind::PopUp && frameless {
+            // No caption, no thick frame, no border: nothing for the system to draw or reserve.
+            (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_POPUP)
         } else if params.kind == WindowKind::PopUp {
             (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WINDOW_STYLE(0x0))
         } else {
@@ -626,6 +635,7 @@ impl WindowsWindow {
             inner: None,
             handle,
             hide_title_bar,
+            frameless,
             display,
             is_movable: params.is_movable && popup.is_none(),
             is_resizable: params.is_resizable && popup.is_none(),
@@ -2135,6 +2145,19 @@ fn register_drag_drop(window: &Rc<WindowsWindowInner>) -> Result<()> {
             .context("unable to register drag-drop event")?;
     }
     Ok(())
+}
+
+thread_local! {
+    /// The next popup made on this thread has no frame (see [`frameless_next_window`]).
+    static FRAMELESS_NEXT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Arke: the next `WindowKind::PopUp` window opened on this thread is a bare `WS_POPUP` with no
+/// non-client area. An ordinary popup keeps the frame `DefWindowProc` gives style 0, which
+/// leaves an invisible border (and, on Windows 11, a one pixel line along the top edge that
+/// DWM draws over a window with no caption). Call it right before `open_window`.
+pub fn frameless_next_window() {
+    FRAMELESS_NEXT.with(|flag| flag.set(true));
 }
 
 fn calculate_window_rect(bounds: Bounds<DevicePixels>, border_offset: &WindowBorderOffset) -> RECT {

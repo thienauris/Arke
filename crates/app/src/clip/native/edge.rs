@@ -186,6 +186,8 @@ fn open_indicator(edge: &Entity<Edge>, cx: &mut App) -> Option<(WindowHandle<Ind
         ..Default::default()
     };
     let view = edge.clone();
+    #[cfg(windows)]
+    gpui_windows::frameless_next_window();
     let handle = cx
         .open_window(options, move |_, cx| cx.new(|cx| Indicator::new(view, cx)))
         .inspect_err(|err| log::warn!("clip: cannot make the indicator's window: {err:#}"))

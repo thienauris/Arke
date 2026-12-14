@@ -173,6 +173,7 @@ pub(super) fn create(
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
+    winpos::frameless_next();
     cx.open_window(options, move |window, cx| {
         cx.new(|cx| PanelView::new(backend, window, cx))
     })

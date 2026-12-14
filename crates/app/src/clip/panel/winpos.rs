@@ -87,6 +87,14 @@ pub(super) fn hwnd(window: &Window) -> Option<isize> {
     }
 }
 
+/// The next window opened is a bare `WS_POPUP`: no frame for the system to reserve or draw, so
+/// its drawn area is the window, down to the very first row (an ordinary popup keeps the
+/// frame style 0 gets, and Windows 11 draws a line along its top edge).
+pub(crate) fn frameless_next() {
+    #[cfg(windows)]
+    gpui_windows::frameless_next_window();
+}
+
 /// Puts the window up at `rect`; `focus` also gives it the keyboard.
 pub(super) fn show(cx: &App, hwnd: isize, rect: (i32, i32, i32, i32), focus: bool) {
     cx.foreground_executor()
@@ -165,14 +173,16 @@ pub(super) fn to_screen(hwnd: isize, client: (i32, i32)) -> Option<(i32, i32)> {
 
 #[cfg(windows)]
 mod imp {
-    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Foundation::{HANDLE, HWND, POINT, RECT};
+    use windows::core::w;
     use windows::Win32::Graphics::Dwm::{
         DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE,
-        SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+        SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
+        SetPropW, SetWindowLongPtrW, SetWindowPos,
         ShowWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
@@ -239,6 +249,27 @@ mod imp {
         }
     }
 
+    /// What EdgeDrop's `styleOverlay` does: the full-screen programs' topmost strip is not taken
+    /// for this window, and the (now empty) frame is worked out again.
+    fn no_frame(window: HWND) {
+        // SAFETY: Arke's own window; the property is a plain flag.
+        let _ = unsafe {
+            SetPropW(window, w!("NonRudeHWND"), Some(HANDLE(std::ptr::without_provenance_mut(1))))
+        };
+        // SAFETY: Arke's own window.
+        let _ = unsafe {
+            SetWindowPos(
+                window,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOOWNERZORDER,
+            )
+        };
+    }
+
     pub(super) fn show(hwnd: isize, rect: (i32, i32, i32, i32), take_focus: bool) {
         let window = handle(hwnd);
         // A click on the panel must not take the focus from the program being pasted into.
@@ -248,6 +279,7 @@ mod imp {
         // SAFETY: sets a style of Arke's own window.
         unsafe { SetWindowLongPtrW(window, GWL_EXSTYLE, wanted) };
         no_dwm_border(window);
+        no_frame(window);
         let (dx, dy) = border(window);
         // SAFETY: moves and shows Arke's own window.
         let _ = unsafe {

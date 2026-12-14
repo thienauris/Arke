@@ -1043,6 +1043,10 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        // Arke: a frameless window is all client area, down to the last row at the top.
+        if self.frameless && wparam.0 != 0 {
+            return Some(0);
+        }
         if !self.hide_title_bar || self.state.is_fullscreen() || wparam.0 == 0 {
             return None;
         }
@@ -1106,7 +1110,7 @@ impl WindowsWindowInner {
     /// frame, so there is no border to restore, and it is never activated, so it
     /// would carry the inactive border at all times.
     pub(crate) fn needs_win10_top_border(&self) -> bool {
-        self.hide_title_bar && !self.popup && is_windows_10()
+        self.hide_title_bar && !self.popup && !self.frameless && is_windows_10()
     }
 
     /// Show the inactive top border, or hide it and let DWM draw the active one.

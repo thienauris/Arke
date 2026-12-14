@@ -94,6 +94,10 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                     lines.push(line);
                     ok &= good;
                 }
+                // The panel against a white window, grabbed from the real screen.
+                let (more, good) = super::topline::run(&dir, cx).await;
+                lines.extend(more);
+                ok &= good;
                 crate::crashlog::flush(Duration::from_millis(500));
                 let log = crate::paths::log_file()
                     .and_then(|p| std::fs::read_to_string(p).ok())

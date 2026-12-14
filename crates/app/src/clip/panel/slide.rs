@@ -6,10 +6,18 @@
 //! window is on screen and has drawn one frame: that first frame lays out the whole list, and
 //! would otherwise eat the start of the motion.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 const IN: Duration = Duration::from_millis(200);
 const OUT: Duration = Duration::from_millis(180);
+
+/// How many times slower the slide is made: the self-test slows it to catch more frames.
+static SLOWER: AtomicU32 = AtomicU32::new(1);
+
+pub(super) fn slow_down(by: u32) {
+    SLOWER.store(by.max(1), Ordering::Relaxed);
+}
 
 #[derive(Debug, Default)]
 pub(super) struct Slide {
@@ -63,7 +71,7 @@ impl Slide {
     }
 
     fn time(&self) -> Duration {
-        if self.to > self.from { IN } else { OUT }
+        (if self.to > self.from { IN } else { OUT }) * SLOWER.load(Ordering::Relaxed)
     }
 
     fn progress(&self, now: Instant) -> f32 {

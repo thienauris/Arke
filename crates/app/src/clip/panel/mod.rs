@@ -15,6 +15,7 @@ pub(crate) mod prefs;
 mod rows;
 mod slide;
 pub(super) mod selftest;
+mod topline;
 mod text;
 mod view;
 mod winpos;

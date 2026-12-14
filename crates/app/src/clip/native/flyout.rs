@@ -43,6 +43,8 @@ pub(super) fn open(
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
+    #[cfg(windows)]
+    gpui_windows::frameless_next_window();
     let handle = cx
         .open_window(options, move |_, cx| {
             cx.new(|cx| {
