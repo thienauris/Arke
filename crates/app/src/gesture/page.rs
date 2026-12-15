@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use self::stand_in as gest;
-use self::gest::{ActionEditor, EditEvent, EditInit};
+use super::edit::{ActionEditor, EditEvent, EditInit};
 use super::app;
 use super::commands::{COMMAND_KINDS, kind_of};
 use super::config;
@@ -1811,34 +1811,4 @@ mod stand_in {
         out
     }
 
-    pub struct EditInit {
-        pub config: Config,
-        pub rule: usize,
-        pub index: Option<usize>,
-        pub stroke: Option<Vec<[f32; 2]>>,
-        pub stroke_exe: String,
-    }
-
-    pub enum EditEvent {
-        Saved(Config),
-        Closed,
-    }
-
-    pub struct ActionEditor;
-
-    impl ActionEditor {
-        pub fn new(_: EditInit, _: &mut Window, _: &mut Context<Self>) -> Self {
-            Self
-        }
-
-        pub fn set_drawn(&mut self, _: Vec<[f32; 2]>, _: &mut Context<Self>) {}
-    }
-
-    impl EventEmitter<EditEvent> for ActionEditor {}
-
-    impl Render for ActionEditor {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-        }
-    }
 }
