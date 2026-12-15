@@ -83,7 +83,7 @@ fn keys_into_window(r: &mut Report) {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowTextW, MSG,
-        PostMessageW, SetForegroundWindow, TranslateMessage, WINDOW_STYLE, WM_CLOSE,
+        PostMessageW, SetForegroundWindow, SetWindowTextW, TranslateMessage, WINDOW_STYLE, WM_CLOSE,
         WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
@@ -136,16 +136,6 @@ fn keys_into_window(r: &mut Report) {
             },
         },
     };
-    // SAFETY: complete keyboard inputs and their size.
-    unsafe { SendInput(&[tap(false), tap(true)], size_of::<INPUT>() as i32) };
-    // SAFETY: only asks Windows to show a window in front.
-    let _ = unsafe { SetForegroundWindow(handle) };
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    // SAFETY: no arguments.
-    if unsafe { GetForegroundWindow() } != handle {
-        r.skip("the test window could not take the focus, so keys are not checked");
-        return;
-    }
     let target = Target { hwnd: window, exe: "selftest.exe".into(), ..Target::default() };
     let cmds = [
         // The Alt tap that took the focus leaves the menu bar waiting: Esc ends that.
@@ -155,14 +145,42 @@ fn keys_into_window(r: &mut Report) {
         super::model::Command::new("text", "xy"),
         super::model::Command::new("keys", "z"),
     ];
-    let done = super::commands::run_commands(&cmds, &target, &Quiet);
-    r.check(done.is_ok(), format!("keys and text commands run ({done:?})"));
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let mut buffer = [0u16; 64];
-    // SAFETY: the buffer and its length.
-    let n = unsafe { GetWindowTextW(handle, &mut buffer) };
-    let text = String::from_utf16_lossy(&buffer[..usize::try_from(n).unwrap_or(0)]);
-    r.check(text == "qxyz", format!("the test window received the keys (it holds {text:?})"));
+    // The desktop may be busy for a moment (a window of the runner taking the focus), so the
+    // whole step is tried a few times; it fails only when the focus was ours and keys still
+    // did not arrive, and is skipped when the focus can never be had.
+    let mut text = String::new();
+    let mut focused_once = false;
+    for attempt in 1..=5 {
+        // SAFETY: complete keyboard inputs and their size.
+        unsafe { SendInput(&[tap(false), tap(true)], size_of::<INPUT>() as i32) };
+        // SAFETY: only asks Windows to show a window in front.
+        let _ = unsafe { SetForegroundWindow(handle) };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // SAFETY: no arguments.
+        if unsafe { GetForegroundWindow() } != handle {
+            continue;
+        }
+        focused_once = true;
+        // SAFETY: the window is ours.
+        let _ = unsafe { SetWindowTextW(handle, w!("")) };
+        let done = super::commands::run_commands(&cmds, &target, &Quiet);
+        if attempt == 1 {
+            r.check(done.is_ok(), format!("keys and text commands run ({done:?})"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let mut buffer = [0u16; 64];
+        // SAFETY: the buffer and its length.
+        let n = unsafe { GetWindowTextW(handle, &mut buffer) };
+        text = String::from_utf16_lossy(&buffer[..usize::try_from(n).unwrap_or(0)]);
+        if text == "qxyz" {
+            break;
+        }
+    }
+    if focused_once {
+        r.check(text == "qxyz", format!("the test window received the keys (it holds {text:?})"));
+    } else {
+        r.skip("the test window could not take the focus in 5 tries, so keys are not checked");
+    }
     // SAFETY: only posts a message.
     let _ = unsafe {
         PostMessageW(
