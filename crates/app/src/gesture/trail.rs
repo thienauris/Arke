@@ -379,8 +379,8 @@ mod win {
             let info = UPDATELAYEREDWINDOWINFO {
                 cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
                 hdcDst: HDC::default(),
-                pptDst: if first { &raw const at } else { std::ptr::null() },
-                psize: if first { &raw const size } else { std::ptr::null() },
+                pptDst: &raw const at,
+                psize: &raw const size,
                 hdcSrc: self.dc,
                 pptSrc: &raw const from,
                 crKey: COLORREF(0),
