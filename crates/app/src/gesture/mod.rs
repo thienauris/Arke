@@ -14,6 +14,7 @@ pub mod import;
 pub mod page;
 pub mod edit;
 pub mod app;
+pub mod selftest;
 
 /// Name shown to the user.
 pub(crate) const NAME: &str = "Gestures";
