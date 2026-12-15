@@ -134,6 +134,16 @@ mod win {
 
     static CLASS: Once = Once::new();
 
+    unsafe extern "system" fn proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: windows::Win32::Foundation::WPARAM,
+        lparam: windows::Win32::Foundation::LPARAM,
+    ) -> windows::Win32::Foundation::LRESULT {
+        // SAFETY: the system's own default handling of the message it just gave us.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
     /// The trail window. Make it and use it on one thread (the hook's).
     pub struct Trail {
         hwnd: HWND,
@@ -165,7 +175,7 @@ mod win {
                 CLASS.call_once(|| {
                     let class = WNDCLASSEXW {
                         cbSize: size_of::<WNDCLASSEXW>() as u32,
-                        lpfnWndProc: Some(DefWindowProcW),
+                        lpfnWndProc: Some(proc),
                         hInstance: instance,
                         lpszClassName: w!("ArkeGestureTrail"),
                         ..Default::default()
