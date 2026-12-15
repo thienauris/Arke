@@ -386,7 +386,7 @@ mod win {
                 crKey: COLORREF(0),
                 pblend: &raw const blend,
                 dwFlags: ULW_ALPHA,
-                prcDirty: &raw const area,
+                prcDirty: if first { std::ptr::null() } else { &raw const area },
             };
             // SAFETY: every pointer is to a local that outlives the call; the DC is ours.
             let done = unsafe { UpdateLayeredWindowIndirect(self.hwnd, &raw const info) };
@@ -539,6 +539,9 @@ mod tests {
         assert_eq!(trail.last_error, None, "UpdateLayeredWindow");
         eprintln!("virtual screen {ox},{oy} {w}x{h}");
         let during = grab(ox + 200, y);
+        let whole = crate::shot::grab_region(crate::shot::Region { x: ox, y: oy, w, h }).expect("grab all");
+        let count = whole.pixels().filter(|p| p.0[0] > 200 && p.0[1] < 60 && p.0[2] > 200).count();
+        eprintln!("magenta pixels on the whole screen: {count}; shown {}", trail.is_shown());
         assert!(magenta(&during, 4, 14), "line centre: {:?}", during.get_pixel(4, 14));
         assert!(!magenta(&during, 4, 0), "well off the line: {:?}", during.get_pixel(4, 0));
         let _ = x1;
