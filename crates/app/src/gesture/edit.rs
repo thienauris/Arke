@@ -335,6 +335,11 @@ impl ActionEditor {
         self.take(normalize(&raw), cx);
     }
 
+    /// As [`Self::set_drawn`], for points the hook's owner already normalized.
+    pub(crate) fn set_drawn_normalized(&mut self, pts: Vec<[f32; 2]>, cx: &mut Context<Self>) {
+        self.take(Some(pts), cx);
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(points) = self.points.clone() else {
             self.error = Some("Draw a gesture first".to_owned());

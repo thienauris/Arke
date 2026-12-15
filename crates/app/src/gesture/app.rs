@@ -189,21 +189,26 @@ fn on_stroke(stroke: Vec<[f32; 2]>, target: Target) {
     let next = with(|s| {
         match s.recording.take() {
             Some(rec) if rec == EDIT_REC => {
-                sync(s);
                 return match normalize(&stroke) {
-                    Some(p) => Next::Edit(p),
+                    Some(p) => {
+                        sync(s);
+                        Next::Edit(p)
+                    }
                     None => {
+                        // Too short: still waiting for a real one.
+                        s.recording = Some(rec);
                         s.last = "Stroke too short, draw a longer one".into();
                         Next::Nothing
                     }
                 };
             }
             Some(id) => {
-                sync(s);
                 let Some(p) = normalize(&stroke) else {
+                    s.recording = Some(id);
                     s.last = "Stroke too short, draw a longer one".into();
                     return Next::Nothing;
                 };
+                sync(s);
                 if let Some(g) = s.cfg.gestures.iter_mut().find(|g| g.id == id) {
                     g.points = p;
                     s.last = format!("Recorded the shape for \"{}\"", g.name);
@@ -255,5 +260,42 @@ fn on_stroke(stroke: Vec<[f32; 2]>, target: Target) {
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(n: usize) -> Vec<[f32; 2]> {
+        (0..n).map(|i| [i as f32 * 3.0, 0.0]).collect()
+    }
+
+    /// One test: the state is process-wide.
+    #[test]
+    fn edit_recording_gets_the_next_real_stroke() {
+        *STATE.lock() = Some(State {
+            cfg: Config::default_config(),
+            recording: Some(EDIT_REC.to_owned()),
+            paused_until: None,
+            unknown: None,
+            last: String::new(),
+            err: String::new(),
+            edit_sink: None,
+        });
+        let got = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let sink = got.clone();
+        set_edit_sink(Some(std::sync::Arc::new(move |p| sink.lock().push(p))));
+        // Too short: nothing delivered, still recording.
+        on_stroke(line(3), Target::default());
+        assert_eq!(recording().as_deref(), Some(EDIT_REC));
+        assert!(got.lock().is_empty());
+        // A real one: delivered normalized, and the recording is over.
+        on_stroke(line(40), Target::default());
+        assert_eq!(recording(), None);
+        let got = got.lock();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].len(), 32);
+        *STATE.lock() = None;
     }
 }
