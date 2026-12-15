@@ -83,6 +83,7 @@ jobs:
           exit $p.ExitCode
       # Pictures of the Settings Gestures page (every tab, dark and light), to judge the look.
       - name: gesture shots
+        if: always()
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'gesture-shots'
