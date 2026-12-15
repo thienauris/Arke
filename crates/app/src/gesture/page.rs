@@ -517,16 +517,7 @@ impl CommandEditor {
                     .truncate()
                     .when(!chosen, |d| d.text_color(theme::text_muted()))
                     .child(SharedString::from(label)),
-            )
-            .when(chosen, |d| {
-                d.child(
-                    div()
-                        .ml(theme::s_8())
-                        .text_size(theme::fs_12())
-                        .text_color(theme::text_subtle())
-                        .child("Change…"),
-                )
-            });
+            );
         let list = open.then(|| {
             let rows: Vec<AnyElement> = self
                 .results
