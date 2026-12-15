@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Hsla, KeyBinding,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable as _, Hsla, KeyBinding,
     PathBuilder, Pixels, Render, SharedString, Subscription, Window, actions, canvas, deferred,
     div, point, prelude::*, px, svg,
 };
