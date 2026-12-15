@@ -61,6 +61,8 @@ jobs:
           retention-days: 7
       - name: test launcher
         run: 'cargo test --release -p arke-app --lib launcher:: -- --test-threads=1'
+      - name: test gesture edit
+        run: 'cargo test --release -p arke-app --lib gesture::edit -- --test-threads=1'
       - name: test shot
         run: 'cargo test --release -p arke-app --lib shot:: -- --test-threads=1'
       - name: test clip
