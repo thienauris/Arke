@@ -745,7 +745,8 @@ mod tests {
     #[test]
     fn empty_names_fall_back() {
         let mut c = base();
-        let (ri, name) = apply(&mut c, save(&c, normalize(&shape("RDRU")).unwrap()));
+        let s = save(&c, normalize(&shape("RDRU")).unwrap());
+        let (ri, name) = apply(&mut c, s);
         assert_eq!(name, "Gesture 3");
         assert_eq!(c.apps[ri].actions.last().unwrap().name, "Gesture 3");
     }
@@ -753,7 +754,8 @@ mod tests {
     #[test]
     fn known_shape_is_reused() {
         let mut c = base();
-        let (ri, _) = apply(&mut c, save(&c, normalize(&shape("DR")).unwrap()));
+        let s = save(&c, normalize(&shape("DR")).unwrap());
+        let (ri, _) = apply(&mut c, s);
         assert_eq!(c.apps[ri].actions.last().unwrap().gesture, "down-right");
         assert_eq!(c.gestures.len(), 2);
     }
