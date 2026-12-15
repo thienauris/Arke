@@ -79,6 +79,10 @@ jobs:
         run: 'cargo test --release -p arke-app --lib launcher:: -- --test-threads=1'
       - name: test shot
         run: 'cargo test --release -p arke-app --lib shot:: -- --test-threads=1'
+      - name: test gesture trail
+        env:
+          ARKE_DESKTOP_TESTS: "1"
+        run: 'cargo test --release -p arke-app --lib gesture::trail:: -- --test-threads=1'
       - name: test clip
         run: 'cargo test --release -p arke-app --lib clip:: -- --test-threads=1'
       # Clip's self-checks on the runner's desktop: the overlay window, the panel's pictures, and
