@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(key_name(0x7), "vk7");
         // every name comes back through parse_keys
         for vk in [115, 87, 9, 36, 179, 0x60, 0x2C] {
-            let got = super::super::config::parse_keys(&key_name(vk)).unwrap();
+            let got = super::super::model::parse_keys(&key_name(vk)).unwrap();
             assert_eq!(got, vec![vk as u16], "vk {vk}");
         }
     }
