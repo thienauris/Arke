@@ -30,7 +30,7 @@ pub fn read_ges_from<R: Read + Seek>(r: R) -> Res<GesContents> {
     let mut read = |name: &str| -> Res<Value> {
         let idx = (0..z.len()).find(|&i| {
             z.by_index_raw(i)
-                .map(|f| f.name().eq_ignore_ascii_case(name))
+                .map(|f| f.name().map(|n| n.eq_ignore_ascii_case(name)).unwrap_or(false))
                 .unwrap_or(false)
         });
         let Some(i) = idx else {
