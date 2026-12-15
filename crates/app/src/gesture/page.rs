@@ -522,6 +522,19 @@ impl GesturesPage {
         }
     }
 
+    /// A line of the page's own (an export done, an import read).
+    fn set_last(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.last = Some(text.into());
+        self.err = None;
+        self.unknown = None;
+        cx.notify();
+    }
+
+    fn set_error(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.err = Some(text.into());
+        cx.notify();
+    }
+
     fn dismiss_status(&mut self, cx: &mut Context<Self>) {
         app::clear_error();
         app::clear_unknown();
