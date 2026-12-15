@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
     KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
-    Subscription, Window, actions, canvas, div, point, prelude::*, px,
+    Subscription, Window, actions, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
 use super::model::{Action, AppRule, Command, Config, Gesture};
@@ -749,7 +749,8 @@ impl Render for ActionEditor {
             })
             .collect();
 
-        Dialog::new("gesture-edit", title)
+        let viewport = window.viewport_size();
+        let dialog = Dialog::new("gesture-edit", title)
             .width(DialogWidth::Form)
             .key_context(CONTEXT)
             .focus_scope(&self.focus)
@@ -801,6 +802,10 @@ impl Render for ActionEditor {
                     .disabled(self.points.is_none())
                     .on_click(cx.listener(|t, _: &ClickEvent, _, cx| t.save(cx))),
             ))
+            .viewport(viewport);
+        // The veil is the window's size and the dialog is centered in it, not in the page (which
+        // may be taller than the window): the footer is always on screen.
+        deferred(anchored().position(point(px(0.), px(0.))).child(dialog)).with_priority(2)
     }
 }
 
