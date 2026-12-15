@@ -59,12 +59,6 @@ jobs:
           path: target/release/arke.exe
           if-no-files-found: error
           retention-days: 7
-      - name: test launcher
-        run: 'cargo test --release -p arke-app --lib launcher:: -- --test-threads=1'
-      - name: test shot
-        run: 'cargo test --release -p arke-app --lib shot:: -- --test-threads=1'
-      - name: test clip
-        run: 'cargo test --release -p arke-app --lib clip:: -- --test-threads=1'
       - name: test gesture
         run: 'cargo test --release -p arke-app --lib gesture:: -- --test-threads=1'
       # Gestures: the default config, the recognizer on made-up strokes, keys into a test window, the hook.
@@ -81,6 +75,12 @@ jobs:
             }
           }
           exit $p.ExitCode
+      - name: test launcher
+        run: 'cargo test --release -p arke-app --lib launcher:: -- --test-threads=1'
+      - name: test shot
+        run: 'cargo test --release -p arke-app --lib shot:: -- --test-threads=1'
+      - name: test clip
+        run: 'cargo test --release -p arke-app --lib clip:: -- --test-threads=1'
       # Clip's self-checks on the runner's desktop: the overlay window, the panel's pictures, and
       # end to end (copy, history, EdgeDrop import, Alt+C, paste into Notepad).
       - name: clip selftest
