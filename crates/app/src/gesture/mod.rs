@@ -13,6 +13,7 @@ pub mod commands;
 pub mod import;
 pub mod page;
 pub mod edit;
+pub mod app;
 
 /// Name shown to the user.
 pub(crate) const NAME: &str = "Gestures";

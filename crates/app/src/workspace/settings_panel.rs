@@ -196,6 +196,8 @@ pub(crate) struct SettingsPanel {
     launcher_inputs: Vec<Entity<TextInput>>,
     /// Clip: the box of its key (`clip_page.rs`).
     clip_hotkey: Entity<TextInput>,
+    /// Gestures: its own page view (`gesture/page.rs`).
+    gestures: Entity<crate::gesture::page::GesturesPage>,
     /// Clip: "clear history" was pressed once and waits for the second press.
     clip_clear_armed: bool,
     /// Shot: its text boxes and the shortcut being recorded (`shot_page.rs`).
@@ -751,6 +753,7 @@ impl SettingsPanel {
             launcher_page::new_inputs(&settings, &mut subscriptions, window, cx);
         let shot = shot_page::State::new(&mut subscriptions, window, cx);
         let clip_hotkey = clip_page::new_input(&mut subscriptions, window, cx);
+        let gestures = cx.new(|cx| crate::gesture::page::GesturesPage::new(window, cx));
         // The settings change from anywhere (the swatches, an image's context menu, another
         // window): the boxes follow and the page redraws.
         let store = SettingsStore::global(cx);
@@ -830,6 +833,7 @@ impl SettingsPanel {
             launcher_inputs,
             shot,
             clip_hotkey,
+            gestures,
             clip_clear_armed: false,
             shortcuts,
             backup: None,

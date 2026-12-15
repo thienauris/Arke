@@ -53,6 +53,7 @@ icons![
     Cut => "cut",
     Copy => "copy",
     Paste => "paste",
+    Gesture => "gesture",
     Rename => "rename",
     Trash => "trash",
     More => "more",

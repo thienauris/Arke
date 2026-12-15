@@ -40,6 +40,7 @@ pub(super) enum PageId {
     Launcher,
     Shot,
     Clip,
+    Gestures,
     About,
 }
 
@@ -124,6 +125,11 @@ pub(super) const PAGES: [PageDef; 14] = [
         id: PageId::Clip,
         title: "clip.page",
         icon: Icon::Paste,
+    },
+    PageDef {
+        id: PageId::Gestures,
+        title: "gesture.page",
+        icon: Icon::Gesture,
     },
     PageDef {
         id: PageId::About,
@@ -2076,6 +2082,10 @@ pub(super) fn draw_page(
     p: &Page<'_>,
     cx: &mut Context<SettingsPanel>,
 ) -> Vec<AnyElement> {
+    // Gestures draws its own view (Actions / Gestures / Options), not rows from the table.
+    if page == PageId::Gestures {
+        return vec![p.panel.gestures.clone().into_any_element()];
+    }
     let mut out = Vec::new();
     for group in GROUPS.iter().filter(|g| g.page == page) {
         let mut members: Vec<&'static Row> = ROWS.iter().filter(|r| r.group == group.id).collect();
