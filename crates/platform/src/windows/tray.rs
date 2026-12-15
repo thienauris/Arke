@@ -41,6 +41,7 @@ const MENU_SHOT_REGION: usize = 5;
 const MENU_SHOT_WINDOW: usize = 6;
 const MENU_SHOT_SCROLL: usize = 7;
 const MENU_SHOT_SCROLL_WINDOW: usize = 8;
+const MENU_GESTURES: usize = 9;
 const MENU_CLIP_OPEN: usize = 20;
 const MENU_CLIP_SETTINGS: usize = 21;
 const MENU_CLIP_PAUSE: usize = 22;
@@ -71,6 +72,8 @@ pub struct Labels {
     pub update: Option<String>,
     /// Clip's submenu; `None` while Clip is not running.
     pub clip: Option<ClipMenu>,
+    /// Gestures: the line's text and whether it is on; `None` while Gestures is not running.
+    pub gestures: Option<(String, bool)>,
 }
 
 static COMMANDS: OnceLock<flume::Sender<TrayCommand>> = OnceLock::new();
@@ -311,6 +314,10 @@ fn show_menu(hwnd: HWND) {
         // SAFETY: the menu is ours.
         let _ = unsafe { AppendMenuW(*menu, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
+    if let Some((text, on)) = &labels.gestures {
+        item(*menu, MENU_GESTURES, text, *on);
+        separator(*menu);
+    }
     // SAFETY: the menu is ours; the string outlives the call.
     let _ = unsafe { AppendMenuW(*menu, MF_STRING, MENU_QUIT, PCWSTR(quit.as_ptr())) };
     let mut at = POINT::default();
@@ -344,6 +351,7 @@ fn show_menu(hwnd: HWND) {
         MENU_SHOT_WINDOW => send(TrayCommand::ShotWindow),
         MENU_SHOT_SCROLL => send(TrayCommand::ShotScroll),
         MENU_SHOT_SCROLL_WINDOW => send(TrayCommand::ShotScrollWindow),
+        MENU_GESTURES => send(TrayCommand::ToggleGestures),
         MENU_CLIP_OPEN => send(TrayCommand::Clip(ClipTray::Open)),
         MENU_CLIP_SETTINGS => send(TrayCommand::Clip(ClipTray::Settings)),
         MENU_CLIP_PAUSE => send(TrayCommand::Clip(ClipTray::TogglePause)),

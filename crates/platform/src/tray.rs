@@ -8,6 +8,8 @@ pub enum TrayCommand {
     Open,
     /// Switch "Open folders in Arke" (the setting) on or off
     ToggleTakeover,
+    /// Gestures: switch them on or off
+    ToggleGestures,
     /// Quit Arke
     Quit,
     /// Show the update that was found (its notes and Download)
