@@ -233,7 +233,7 @@ impl Config {
             enabled: true,
             button: "right".into(),
             show_trail: true,
-            trail_color: "#828fff".into(),
+            trail_color: "#c2410c".into(),
             trail_width: 9,
             trail_opacity: 80,
             initial_timeout: 0,

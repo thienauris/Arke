@@ -152,6 +152,12 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                             );
                         });
                     });
+                    cx.update(|cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            crate::workspace::apply_theme(window, cx);
+                        });
+                    });
+                    pause(300, cx).await;
                     let mode = if dark { "dark" } else { "light" };
                     let scenes: [(&str, u8, usize, bool); 5] = [
                         ("actions", 0, 0, false),

@@ -237,7 +237,7 @@ fn on_stroke(stroke: Vec<[f32; 2]>, target: Target) {
                 Next::Nothing
             }
             Some(a) => {
-                s.last = format!("{} ({:.0}% match){where_} -> {}", g.name, score * 100.0, a.name);
+                s.last = format!("{} ({:.0}% match){where_} → {}", g.name, score * 100.0, a.name);
                 Next::Run(a.name.clone(), a.commands.clone())
             }
         }

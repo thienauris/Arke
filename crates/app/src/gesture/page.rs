@@ -127,6 +127,36 @@ pub(crate) fn shape_tile(points: &[[f32; 2]], size: f32, active: bool) -> AnyEle
         .into_any_element()
 }
 
+/// A stroke that goes out and comes straight back (Up then down) would draw over itself and
+/// look like a plain Up. The way back is moved sideways by `gap` (of the tile) so it reads as a
+/// hairpin.
+fn hairpin(pts: &[[f32; 2]], gap: f32) -> Vec<[f32; 2]> {
+    let (first, last) = (pts[0], pts[pts.len() - 1]);
+    let dist = |p: [f32; 2]| (p[0] - first[0]).hypot(p[1] - first[1]);
+    let Some((k, far)) = pts
+        .iter()
+        .map(|p| dist(*p))
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+    else {
+        return pts.to_vec();
+    };
+    let length: f32 = pts
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum();
+    let back = (last[0] - first[0]).hypot(last[1] - first[1]);
+    if far <= 0. || k == 0 || k + 1 >= pts.len() || back > far * 0.5 || length < far * 1.7 || length > far * 2.4 {
+        return pts.to_vec();
+    }
+    let (dx, dy) = ((pts[k][0] - first[0]) / far, (pts[k][1] - first[1]) / far);
+    let side = [-dy * gap, dx * gap];
+    let mut out = pts[..=k].to_vec();
+    out.push([pts[k][0] + side[0], pts[k][1] + side[1]]);
+    out.extend(pts[k + 1..].iter().map(|p| [p[0] + side[0], p[1] + side[1]]));
+    out
+}
+
 fn paint_shape(window: &mut Window, bounds: Bounds<Pixels>, pts: &[[f32; 2]], w: f32) {
     if pts.len() < 2 {
         return;
@@ -134,6 +164,7 @@ fn paint_shape(window: &mut Window, bounds: Bounds<Pixels>, pts: &[[f32; 2]], w:
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let scale = bw * 0.62;
+    let pts = &hairpin(pts, 0.14);
     let line: Vec<[f32; 2]> = pts
         .iter()
         .map(|q| [ox + bw / 2. + q[0] * scale, oy + bh / 2. + q[1] * scale])
@@ -412,8 +443,8 @@ const BUTTONS: [(&str, &str); 4] = [
     ("x2", "X2"),
 ];
 
-const TRAIL_COLORS: [&str; 8] = [
-    "#828fff", "#ef4444", "#f59e0b", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#ec4899",
+const TRAIL_COLORS: [&str; 9] = [
+    "#c2410c", "#828fff", "#ef4444", "#f59e0b", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#ec4899",
 ];
 
 pub(crate) struct GesturesPage {
@@ -458,7 +489,7 @@ impl GesturesPage {
             input
         });
         let color = cx.new(|cx| {
-            let mut input = TextInput::new("#828fff", cx).key_stop();
+            let mut input = TextInput::new("#c2410c", cx).key_stop();
             input.set_text(cfg.trail_color.clone(), cx);
             input
         });
@@ -563,7 +594,7 @@ impl GesturesPage {
         self.running = ["chrome.exe", "Code.exe", "explorer.exe", "Notepad.exe", "Spotify.exe"]
             .map(str::to_owned)
             .to_vec();
-        self.last = Some("Right (97% match) in chrome.exe -> Next tab".to_owned());
+        self.last = Some("Right (97% match) in chrome.exe → Next tab".to_owned());
         cx.notify();
     }
 
