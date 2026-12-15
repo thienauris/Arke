@@ -440,6 +440,9 @@ pub(crate) struct GesturesPage {
     editor: Option<Entity<ActionEditor>>,
     subs: Vec<Subscription>,
     editor_sub: Option<Subscription>,
+    /// Strokes drawn with the gesture button while the editor is open (the stroke thread fills
+    /// it, `poll` hands them to the editor).
+    edit_strokes: std::sync::Arc<parking_lot::Mutex<Vec<Vec<[f32; 2]>>>>,
     seen_last: String,
     seen_err: String,
 }
@@ -479,6 +482,7 @@ impl GesturesPage {
             editor: None,
             subs: Vec::new(),
             editor_sub: None,
+            edit_strokes: std::sync::Arc::default(),
             seen_last: String::new(),
             seen_err: String::new(),
         };
@@ -574,6 +578,16 @@ impl GesturesPage {
             self.sync_names(window, cx);
             changed = true;
         }
+        if let Some(editor) = self.editor.clone() {
+            let drawn: Vec<_> = self.edit_strokes.lock().drain(..).collect();
+            for p in drawn {
+                editor.update(cx, |e, cx| e.set_drawn_normalized(p, cx));
+            }
+            // A stroke ends the recording; the editor keeps listening for the next one.
+            if app::recording().is_none() {
+                app::set_recording(Some(app::EDIT_REC.to_owned()));
+            }
+        }
         let (last, err) = app::status();
         if last != self.seen_last {
             self.seen_last.clone_from(&last);
@@ -616,6 +630,15 @@ impl GesturesPage {
         self.unknown = None;
         self.seen_err.clear();
         cx.notify();
+    }
+
+    /// The editor closed: the gesture button stops drawing into it.
+    fn stop_edit_recording(&mut self) {
+        app::set_edit_sink(None);
+        self.edit_strokes.lock().clear();
+        if app::recording().as_deref() == Some(app::EDIT_REC) {
+            app::set_recording(None);
+        }
     }
 
     fn set_recording(&mut self, id: Option<String>) {
@@ -767,6 +790,7 @@ impl GesturesPage {
                 app::set_recording(None);
                 this.editor = None;
                 this.editor_sub = None;
+                this.stop_edit_recording();
                 cx.notify();
             },
         ));
@@ -778,6 +802,11 @@ impl GesturesPage {
         })));
         app::set_recording(Some(app::EDIT_REC.into()));
         self.editor = Some(editor);
+        // The gesture button draws into the editor while it is open.
+        let strokes = self.edit_strokes.clone();
+        strokes.lock().clear();
+        app::set_edit_sink(Some(std::sync::Arc::new(move |p| strokes.lock().push(p))));
+        app::set_recording(Some(app::EDIT_REC.to_owned()));
         self.unknown = None;
         cx.spawn(async move |this, cx| {
             while let Ok(points) = rx.recv_async().await {
@@ -1805,6 +1834,14 @@ impl GesturesPage {
 /// A text box in the frame the other fields use. It needs no window state of its own.
 fn field_for(input: &Entity<TextInput>) -> AnyElement {
     crate::components::field_frame(false).child(input.clone()).into_any_element()
+}
+
+impl Drop for GesturesPage {
+    fn drop(&mut self) {
+        if self.editor.is_some() {
+            self.stop_edit_recording();
+        }
+    }
 }
 
 impl Render for GesturesPage {
