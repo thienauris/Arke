@@ -17,8 +17,8 @@ pub struct TrailStyle {
     pub alpha: u8,
 }
 
-/// Arke's accent (`ui::theme::ARKE_ACCENT` is the same colour, as BGR).
-pub const DEFAULT_RGB: u32 = 0x0c41c2;
+/// Arke's accent, #c2410c (`ui::theme::ARKE_ACCENT`). Colours here are 0xRRGGBB, not COLORREF.
+pub const DEFAULT_RGB: u32 = 0xc2410c;
 
 impl Default for TrailStyle {
     fn default() -> Self {
@@ -505,7 +505,7 @@ mod tests {
         };
         assert!(w >= 400 && h >= 300, "screen {w}x{h}");
         let mut trail = Trail::create().expect("create the trail window");
-        let style = TrailStyle { rgb: 0xFF00FF, width: 10, alpha: 255 };
+        let style = TrailStyle { rgb: 0xFF00FF, width: 9, alpha: 255 };
         let (x0, x1, y) = (ox + 100, ox + 300, oy + 150);
         let grab = |x: i32, y: i32| {
             // DWM needs a few frames, and the window's thread (the hook's, in use) pumps messages.
