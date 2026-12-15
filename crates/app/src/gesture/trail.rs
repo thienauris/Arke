@@ -531,10 +531,14 @@ mod tests {
         let before = grab(ox + 200, y);
         assert!(!magenta(&before, 4, 14), "nothing before the stroke");
 
+        let whole_before = crate::shot::grab_region(crate::shot::Region { x: ox, y: oy, w, h }).expect("grab all");
         trail.begin(x0, y, &style);
         for i in 1..=20 {
             trail.to(x0 + i * 10, y);
         }
+        // A slanted tail: its edges cut pixels diagonally, so they are blends whatever the width
+        // (a flat line of even width has edges exactly on pixel boundaries and no blend at all).
+        trail.to(x0 + 260, y + 40);
         assert!(trail.is_shown());
         assert_eq!(trail.last_error, None, "UpdateLayeredWindow");
         eprintln!("virtual screen {ox},{oy} {w}x{h}");
@@ -546,11 +550,8 @@ mod tests {
         assert!(!magenta(&during, 4, 0), "well off the line: {:?}", during.get_pixel(4, 0));
         let _ = x1;
         // A pixel on the edge is a blend, not a hard step: some in the column differ from both.
-        let soft = (0..28).any(|j| {
-            let p = during.get_pixel(4, j).0;
-            let pb = before.get_pixel(4, j).0;
-            p != pb && !magenta(&during, 4, j)
-        });
+        let is_magenta = |p: &image::Rgba<u8>| p.0[0] > 200 && p.0[1] < 60 && p.0[2] > 200;
+        let soft = whole.pixels().zip(whole_before.pixels()).any(|(p, pb)| p != pb && !is_magenta(p));
         assert!(soft, "an anti-aliased edge");
 
         trail.end();
