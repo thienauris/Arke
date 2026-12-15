@@ -486,7 +486,8 @@ mod tests {
         use std::time::Duration;
 
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            DispatchMessageW, GetSystemMetrics, MSG, PM_REMOVE, PeekMessageW, SM_CXVIRTUALSCREEN,
+            SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, TranslateMessage,
         };
 
         if std::env::var_os("ARKE_DESKTOP_TESTS").is_none() {
@@ -507,7 +508,19 @@ mod tests {
         let style = TrailStyle { rgb: 0xFF00FF, width: 10, alpha: 255 };
         let (x0, x1, y) = (ox + 100, ox + 300, oy + 150);
         let grab = |x: i32, y: i32| {
-            std::thread::sleep(Duration::from_millis(250)); // DWM needs a frame
+            // DWM needs a few frames, and the window's thread (the hook's, in use) pumps messages.
+            let until = std::time::Instant::now() + Duration::from_millis(300);
+            while std::time::Instant::now() < until {
+                let mut msg = MSG::default();
+                // SAFETY: the usual message pump of this thread.
+                unsafe {
+                    while PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&raw const msg);
+                        DispatchMessageW(&raw const msg);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
             let r = crate::shot::Region { x: x - 4, y: y - 14, w: 8, h: 28 };
             crate::shot::grab_region(r).expect("grab the screen")
         };
