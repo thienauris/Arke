@@ -148,6 +148,8 @@ fn keys_into_window(r: &mut Report) {
     }
     let target = Target { hwnd: window, exe: "selftest.exe".into(), ..Target::default() };
     let cmds = [
+        // The Alt tap that took the focus leaves the menu bar waiting: Esc ends that.
+        super::model::Command::new("keys", "esc"),
         super::model::Command::new("delay", "400"),
         super::model::Command::new("keys", "q"),
         super::model::Command::new("text", "xy"),
