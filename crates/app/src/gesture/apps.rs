@@ -32,7 +32,7 @@ pub(crate) fn count() -> usize {
 /// The command that opens a chosen app: `run` for a shortcut or program path, `storeapp` for an
 /// AppUserModelID (what the Go version saved).
 pub(crate) fn command_for(app: &AppChoice) -> Command {
-    let is_path = app.id.contains('\') || app.id.contains('/');
+    let is_path = app.id.contains('\\') || app.id.contains('/');
     Command::new(if is_path { "run" } else { "storeapp" }, &app.id)
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn app_of(cmd: &Command) -> Option<AppChoice> {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default()
         } else {
-            id.rsplit(['!', '.']).next().unwrap_or(id).to_owned()
+            id.rsplit(|c: char| c == '!' || c == '.').next().unwrap_or(id).to_owned()
         };
         return Some(AppChoice { title, id: id.to_owned(), icon: None });
     }
