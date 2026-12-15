@@ -14,6 +14,8 @@ use std::sync::{Arc, OnceLock};
 use parking_lot::RwLock;
 
 use super::model::{AppRule, Config, Target};
+#[cfg(windows)]
+use super::trail::{Trail, TrailStyle};
 
 /// Settings the hook thread reads, swapped whole on every save.
 #[derive(Debug, Clone)]
@@ -33,6 +35,9 @@ pub struct HookOpts {
     pub color: u32,
     pub width: u32,
     pub alpha: u32,
+    /// The same look for the trail window (0xRRGGBB, built once here, not in the hook procedure).
+    #[cfg(windows)]
+    pub style: TrailStyle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +91,13 @@ impl From<&Config> for HookOpts {
             color,
             width: c.trail_width.max(1) as u32,
             alpha: (c.trail_opacity.clamp(10, 100) * 255 / 100) as u32,
+            #[cfg(windows)]
+            style: TrailStyle {
+                // COLORREF is 0x00bbggrr, the trail wants 0xRRGGBB.
+                rgb: ((color & 0xFF) << 16) | (color & 0xFF00) | ((color >> 16) & 0xFF),
+                width: c.trail_width.max(1) as u32,
+                alpha: (c.trail_opacity.clamp(10, 100) * 255 / 100) as u8,
+            },
         }
     }
 }
@@ -125,18 +137,6 @@ struct State {
     down_time: u32,
     down_at: Target,
     opts: Option<Arc<HookOpts>>,
-}
-
-/// Stand-in for trail::Trail until gest-trail lands; the integrator swaps this for `super::trail::Trail`
-/// (same methods, run on the hook thread).
-pub struct Trail;
-impl Trail {
-    pub fn create() -> Trail {
-        Trail
-    }
-    pub fn begin(&mut self, _x: i32, _y: i32, _o: &HookOpts) {}
-    pub fn to(&mut self, _x: i32, _y: i32) {}
-    pub fn end(&mut self) {}
 }
 
 #[cfg(windows)]
@@ -212,7 +212,7 @@ mod win {
 
     fn hook_thread(tx: mpsc::Sender<(Vec<[f32; 2]>, Target)>) {
         ON_STROKE.with(|c| *c.borrow_mut() = Some(tx));
-        TRAIL.with(|c| *c.borrow_mut() = Some(Trail::create()));
+        TRAIL.with(|c| *c.borrow_mut() = Trail::create());
         let mut hook: Option<HHOOK> = install();
         if hook.is_none() {
             eprintln!("gesture: could not install the mouse hook");
@@ -292,7 +292,9 @@ mod win {
             st.stroke.push([m.x as f32, m.y as f32]);
             TRAIL.with(|t| {
                 if let Some(t) = t.borrow_mut().as_mut() {
-                    t.begin(m.x, m.y, &o);
+                    if o.trail {
+                        t.begin(m.x, m.y, &o.style);
+                    }
                 }
             });
             st.opts = Some(o);

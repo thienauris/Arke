@@ -148,6 +148,7 @@ fn keys_into_window(r: &mut Report) {
     }
     let target = Target { hwnd: window, exe: "selftest.exe".into(), ..Target::default() };
     let cmds = [
+        super::model::Command::new("delay", "400"),
         super::model::Command::new("keys", "q"),
         super::model::Command::new("text", "xy"),
         super::model::Command::new("keys", "z"),
@@ -180,6 +181,21 @@ fn hook_and_trail(r: &mut Report) {
     hook::start(|_, _| {});
     std::thread::sleep(std::time::Duration::from_millis(500));
     r.check(true, "the mouse hook starts on its own thread and the process lives");
+    // The trail window: made, drawn on and hidden again on one thread.
+    let shown = std::thread::spawn(|| {
+        let mut trail = super::trail::Trail::create()?;
+        let style = super::trail::TrailStyle::default();
+        trail.begin(200, 200, &style);
+        trail.to(260, 240);
+        trail.to(320, 220);
+        let shown = trail.is_shown();
+        trail.end();
+        Some((shown, trail.is_shown()))
+    })
+    .join()
+    .ok()
+    .flatten();
+    r.check(shown == Some((true, false)), format!("the trail window shows while drawing and hides after (got {shown:?})"));
     hook::set_enabled(false);
     std::thread::sleep(std::time::Duration::from_millis(200));
     r.check(true, "the hook goes quiet when gestures are off");

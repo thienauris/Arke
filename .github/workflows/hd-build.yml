@@ -59,12 +59,6 @@ jobs:
           path: target/release/arke.exe
           if-no-files-found: error
           retention-days: 7
-      - name: test launcher
-        run: 'cargo test --release -p arke-app --lib launcher:: -- --test-threads=1'
-      - name: test shot
-        run: 'cargo test --release -p arke-app --lib shot:: -- --test-threads=1'
-      - name: test clip
-        run: 'cargo test --release -p arke-app --lib clip:: -- --test-threads=1'
       - name: test gesture
         run: 'cargo test --release -p arke-app --lib gesture:: -- --test-threads=1'
       # Gestures: the default config, the recognizer on made-up strokes, keys into a test window, the hook.
@@ -81,6 +75,16 @@ jobs:
             }
           }
           exit $p.ExitCode
+      - name: test launcher
+        run: 'cargo test --release -p arke-app --lib launcher:: -- --test-threads=1'
+      - name: test shot
+        run: 'cargo test --release -p arke-app --lib shot:: -- --test-threads=1'
+      - name: test gesture trail
+        env:
+          ARKE_DESKTOP_TESTS: "1"
+        run: 'cargo test --release -p arke-app --lib gesture::trail:: -- --test-threads=1'
+      - name: test clip
+        run: 'cargo test --release -p arke-app --lib clip:: -- --test-threads=1'
       # Pictures of the Settings Gestures page (every tab, dark and light), to judge the look.
       - name: gesture shots
         if: always()

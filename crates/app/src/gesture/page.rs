@@ -756,23 +756,48 @@ impl GesturesPage {
             &editor,
             window,
             |this, _, event: &EditEvent, window, cx| {
-                match event {
-                    EditEvent::Saved { config, rule, message } => {
-                        this.cfg = config.clone();
-                        this.app_sel = (*rule).min(this.cfg.apps.len().saturating_sub(1));
-                        this.sync_names(window, cx);
-                        this.commit(cx);
-                        this.set_last(message.clone(), cx);
-                    }
-                    EditEvent::Closed => {}
+                if let EditEvent::Saved(config) = event {
+                    this.cfg = config.clone();
+                    this.app_sel = this.app_sel.min(this.cfg.apps.len().saturating_sub(1));
+                    this.sync_names(window, cx);
+                    this.commit(cx);
+                    this.set_last("Saved", cx);
                 }
+                app::set_edit_sink(None);
+                app::set_recording(None);
                 this.editor = None;
                 this.editor_sub = None;
                 cx.notify();
             },
         ));
+        // Strokes drawn while the dialog is open go to its drawing pad. The hook calls the sink
+        // on its own thread, so they cross to this one through a channel.
+        let (tx, rx) = flume::unbounded::<Vec<[f32; 2]>>();
+        app::set_edit_sink(Some(std::sync::Arc::new(move |points| {
+            let _ = tx.send(points);
+        })));
+        app::set_recording(Some(app::EDIT_REC.into()));
         self.editor = Some(editor);
         self.unknown = None;
+        cx.spawn(async move |this, cx| {
+            while let Ok(points) = rx.recv_async().await {
+                let open = this
+                    .update(cx, |this, cx| {
+                        let Some(editor) = this.editor.clone() else {
+                            return false;
+                        };
+                        editor.update(cx, |editor, cx| editor.set_drawn(points, cx));
+                        // Ready for the next one.
+                        app::set_recording(Some(app::EDIT_REC.into()));
+                        true
+                    })
+                    .unwrap_or(false);
+                if !open {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.notify();
     }
 
