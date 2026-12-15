@@ -15,6 +15,7 @@ pub mod page;
 pub mod edit;
 pub mod app;
 pub mod selftest;
+pub mod apps;
 pub mod shots;
 
 /// Name shown to the user.

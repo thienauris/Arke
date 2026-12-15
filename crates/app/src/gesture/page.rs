@@ -14,8 +14,10 @@ use gpui::{
 };
 
 use super::app;
+use super::apps;
 use super::edit::{ActionEditor, EditEvent, EditInit};
 use super::import;
+use crate::launcher::apps::AppChoice;
 use super::commands::{COMMAND_KINDS, kind_of};
 use super::model::{Action, AppRule, Command, Config, Gesture};
 use crate::assets::Icon;
@@ -216,6 +218,9 @@ fn summary(cmds: &[Command]) -> String {
     let parts: Vec<String> = cmds
         .iter()
         .map(|c| {
+            if let Some(app) = apps::app_of(c) {
+                return format!("Open {}", app.title);
+            }
             let kind = kind_of(&c.kind);
             let arg = kind
                 .options
@@ -232,23 +237,36 @@ fn summary(cmds: &[Command]) -> String {
     }
 }
 
+/// The app the first "open app" command of an action opens, for its icon in the list.
+fn summary_app(cmds: &[Command]) -> Option<AppChoice> {
+    cmds.iter().find_map(apps::app_of)
+}
+
 // ---------------------------------------------------------------------------------------------
 // The command editor: one command, a kind and what it needs.
 // ---------------------------------------------------------------------------------------------
 
-/// One command of an action: a kind drop-down and, by the kind, a text box or a drop-down of
-/// options. The action editor holds one per command.
+/// One command of an action: a kind drop-down and, by the kind, a text box, a drop-down of
+/// options or, for "Open app", the app picked from the installed ones. The action editor holds
+/// one per command.
 pub(crate) struct CommandEditor {
     cmd: Command,
+    /// "Open app": the command is a `run` (shortcut or program path) or `storeapp` (AppID) that
+    /// the app picker made.
+    open_app: bool,
     kind_open: bool,
     option_open: bool,
+    chooser_open: bool,
     /// When a press outside shut a list: the press on its own button comes right after and must
     /// not open it again.
     kind_shut: Option<std::time::Instant>,
     option_shut: Option<std::time::Instant>,
+    chooser_shut: Option<std::time::Instant>,
     focus: FocusHandle,
     arg: Entity<TextInput>,
-    _sub: Subscription,
+    search: Entity<TextInput>,
+    results: Vec<AppChoice>,
+    _subs: [Subscription; 2],
 }
 
 actions!(gesture_command, [CloseLists]);
@@ -258,6 +276,27 @@ const OPEN_CONTEXT: &str = "GestureCommandOpen";
 
 fn just_shut(at: Option<std::time::Instant>) -> bool {
     at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(300))
+}
+
+/// Whether a command is one the app picker makes (so the editor starts in "Open app").
+fn is_app_command(cmd: &Command) -> bool {
+    cmd.kind == "storeapp"
+        || (cmd.kind == "run"
+            && cmd.arg.trim().trim_matches('"').to_ascii_lowercase().ends_with(".lnk"))
+}
+
+/// An app's icon (a placeholder until the Launcher's scan has made it) and name, in a row.
+fn app_face(app: Option<&AppChoice>, size: f32) -> AnyElement {
+    let icon = match app.and_then(|a| a.icon.clone()) {
+        Some(path) => gpui::img(path).size(theme::scaled_px(size)).flex_none().into_any_element(),
+        None => svg()
+            .path(Icon::Window.path())
+            .flex_none()
+            .size(theme::scaled_px(size))
+            .text_color(theme::text_subtle())
+            .into_any_element(),
+    };
+    icon
 }
 
 impl CommandEditor {
@@ -272,21 +311,41 @@ impl CommandEditor {
             input.set_text(cmd.arg.clone(), cx);
             input
         });
-        let sub = cx.subscribe_in(&arg, window, |this, input, event, _, cx| {
-            if matches!(event, InputEvent::Changed) {
-                this.cmd.arg = input.read(cx).text().to_owned();
-                cx.notify();
-            }
-        });
+        let search = cx.new(|cx| TextInput::new("Search apps", cx).key_stop());
+        let subs = [
+            cx.subscribe_in(&arg, window, |this, input, event, _, cx| {
+                if matches!(event, InputEvent::Changed) {
+                    this.cmd.arg = input.read(cx).text().to_owned();
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&search, window, |this, _, event, _, cx| match event {
+                InputEvent::Changed => this.refresh_results(cx),
+                InputEvent::Confirm => {
+                    if !this.results.is_empty() {
+                        this.choose_app(0, cx);
+                    }
+                }
+                InputEvent::Cancel => {
+                    this.chooser_open = false;
+                    cx.notify();
+                }
+            }),
+        ];
         Self {
+            open_app: is_app_command(&cmd),
             cmd,
             kind_open: false,
             option_open: false,
+            chooser_open: false,
             kind_shut: None,
             option_shut: None,
+            chooser_shut: None,
             focus: cx.focus_handle(),
             arg,
-            _sub: sub,
+            search,
+            results: Vec::new(),
+            _subs: subs,
         }
     }
 
@@ -305,14 +364,242 @@ impl CommandEditor {
             input.set_placeholder(kind.hint, cx);
         });
     }
+
+    /// "Open app" was picked in the kind list: the command stays empty until an app is chosen.
+    fn enter_open_app(&mut self, cx: &mut Context<Self>) {
+        if self.open_app {
+            return;
+        }
+        self.open_app = true;
+        self.cmd = Command::new("run", "");
+        self.arg.update(cx, |input, cx| input.set_text("", cx));
+    }
+
+    fn refresh_results(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).text().to_owned();
+        let mut found = apps::choices(&query);
+        found.truncate(150);
+        self.results = found;
+        cx.notify();
+    }
+
+    fn open_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        apps::warm();
+        self.chooser_open = true;
+        self.kind_open = false;
+        self.option_open = false;
+        self.search.update(cx, |input, cx| input.set_text("", cx));
+        self.refresh_results(cx);
+        window.focus(&self.search.focus_handle(cx), cx);
+        // The Launcher's scan may still be running: look again while the list is open.
+        cx.spawn(async move |this, cx| {
+            for _ in 0..24 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                let open = this
+                    .update(cx, |this, cx| {
+                        if this.chooser_open {
+                            this.refresh_results(cx);
+                        }
+                        this.chooser_open
+                    })
+                    .unwrap_or(false);
+                if !open {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn choose_app(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(app) = self.results.get(ix).cloned() else {
+            return;
+        };
+        self.cmd = apps::command_for(&app);
+        let text = self.cmd.arg.clone();
+        self.arg.update(cx, |input, cx| input.set_text(text, cx));
+        self.chooser_open = false;
+        cx.notify();
+    }
+
+    /// For the pictures of `--gesture-shots`: "Open app" with its picker open.
+    pub(crate) fn preview_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter_open_app(cx);
+        self.open_chooser(window, cx);
+    }
+
+    /// "Browse…": the system's file picker, for a program or shortcut to run.
+    fn browse(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let owner = crate::shell::window_ref(window);
+        let task = cx.background_executor().spawn(async move { browse_job(owner) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some(path)) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    let text = format!("\"{}\"", path.display());
+                    this.cmd.arg.clone_from(&text);
+                    this.arg.update(cx, |input, cx| input.set_text(text, cx));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The button that shows the chosen app (icon and name), or asks for one, and the list it opens.
+    fn app_picker(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let app = apps::app_of(&self.cmd);
+        let open = self.chooser_open;
+        let face = app_face(app.as_ref(), 18.);
+        let label = app.as_ref().map_or("Choose app…".to_owned(), |a| a.title.clone());
+        let chosen = app.is_some();
+        let button = div()
+            .id("cmd-app-button")
+            .h(theme::h_ctl())
+            .px(theme::s_12())
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .rounded(theme::r_8())
+            .border_1()
+            .border_color(theme::line_strong())
+            .cursor_pointer()
+            .when(open, |d| d.bg(theme::wash_strong()))
+            .when(!open, |d| d.bg(theme::wash()).hover(|s| s.bg(theme::wash_strong())))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                if just_shut(this.chooser_shut) {
+                    return;
+                }
+                if this.chooser_open {
+                    this.chooser_open = false;
+                    cx.notify();
+                } else {
+                    this.open_chooser(window, cx);
+                }
+            }))
+            .when(chosen, |d| d.child(face))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .when(!chosen, |d| d.text_color(theme::text_muted()))
+                    .child(SharedString::from(label)),
+            )
+            .when(chosen, |d| {
+                d.child(
+                    div()
+                        .ml(theme::s_8())
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_subtle())
+                        .child("Change…"),
+                )
+            });
+        let list = open.then(|| {
+            let rows: Vec<AnyElement> = self
+                .results
+                .iter()
+                .enumerate()
+                .map(|(ix, a)| {
+                    div()
+                        .id(("cmd-app", ix))
+                        .flex_none()
+                        .h(theme::h_ctl_md())
+                        .mx(theme::menu_inset())
+                        .px(theme::s_8())
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_8())
+                        .rounded(theme::r_8())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::wash()))
+                        .active(|s| s.bg(theme::wash_strong()))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.choose_app(ix, cx);
+                        }))
+                        .child(app_face(Some(a), 20.))
+                        .child(div().min_w_0().truncate().child(SharedString::from(a.title.clone())))
+                        .into_any_element()
+                })
+                .collect();
+            let empty = rows.is_empty();
+            let view = cx.entity();
+            deferred(
+                div().absolute().top(theme::h_ctl() + theme::s_4()).left_0().child(
+                    Dropdown::new("cmd-app-list", self.results.len())
+                        .w(theme::scaled_px(380.))
+                        .into_div()
+                        .on_mouse_down_out(move |_, _, cx| {
+                            view.update(cx, |this, cx| {
+                                if this.chooser_open {
+                                    this.chooser_open = false;
+                                    this.chooser_shut = Some(std::time::Instant::now());
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .child(
+                            div()
+                                .px(theme::s_8())
+                                .pb(theme::s_8())
+                                .child(field(&self.search, window, cx)),
+                        )
+                        .child(
+                            div()
+                                .id("cmd-app-scroll")
+                                .max_h(theme::scaled_px(280.))
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .children(rows)
+                                .when(empty, |d| {
+                                    d.child(
+                                        div()
+                                            .px(theme::s_16())
+                                            .py(theme::s_8())
+                                            .text_size(theme::fs_12())
+                                            .text_color(theme::text_subtle())
+                                            .child("No app found"),
+                                    )
+                                }),
+                        ),
+                ),
+            )
+            .with_priority(10)
+        });
+        div().relative().flex_1().min_w_0().child(button).children(list).into_any_element()
+    }
+}
+
+#[cfg(windows)]
+fn browse_job(owner: Option<arke_platform::types::WindowRef>) -> Result<Option<PathBuf>, String> {
+    let req = arke_platform::types::PickRequest {
+        title: "Choose a program or file".into(),
+        filter_name: "Programs and shortcuts".into(),
+        patterns: "*.exe;*.lnk;*.bat;*.cmd".into(),
+        folder: None,
+    };
+    arke_platform::windows::picker::pick(&req, owner).map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn browse_job(_: Option<arke_platform::types::WindowRef>) -> Result<Option<PathBuf>, String> {
+    Ok(None)
 }
 
 impl Render for CommandEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = kind_of(&self.cmd.kind);
         let view = cx.entity();
-        let kinds: Vec<String> = COMMAND_KINDS.iter().map(|k| k.label.to_owned()).collect();
-        let at = COMMAND_KINDS.iter().position(|k| k.id == kind.id).unwrap_or(0);
+        // "Open app" first, then the kinds the commands have.
+        let mut kinds: Vec<String> = vec!["Open app".to_owned()];
+        kinds.extend(COMMAND_KINDS.iter().map(|k| k.label.to_owned()));
+        let at = if self.open_app {
+            0
+        } else {
+            1 + COMMAND_KINDS.iter().position(|k| k.id == kind.id).unwrap_or(0)
+        };
         let kind_select = {
             let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
             select(
@@ -325,6 +612,7 @@ impl Render for CommandEditor {
                         if !just_shut(this.kind_shut) {
                             this.kind_open = !this.kind_open;
                             this.option_open = false;
+                            this.chooser_open = false;
                         }
                         cx.notify();
                         this.focus.clone()
@@ -343,13 +631,20 @@ impl Render for CommandEditor {
                 Rc::new(move |ix: usize, _: &mut Window, cx: &mut App| {
                     v2.update(cx, |this, cx| {
                         this.kind_open = false;
-                        this.set_kind(COMMAND_KINDS[ix].id, cx);
+                        if ix == 0 {
+                            this.enter_open_app(cx);
+                        } else {
+                            this.open_app = false;
+                            this.set_kind(COMMAND_KINDS[ix - 1].id, cx);
+                        }
                         cx.notify();
                     });
                 }),
             )
         };
-        let argument: Option<AnyElement> = if !kind.options.is_empty() {
+        let argument: Option<AnyElement> = if self.open_app {
+            Some(self.app_picker(window, cx))
+        } else if !kind.options.is_empty() {
             let labels: Vec<String> = kind.options.iter().map(|o| o.label.to_owned()).collect();
             let chosen = kind
                 .options
@@ -393,21 +688,31 @@ impl Render for CommandEditor {
         } else if kind.id == "touchkb" {
             None
         } else {
+            let browse = (kind.id == "run").then(|| {
+                Button::new("cmd-browse", "Browse…").on_click(cx.listener(
+                    |this, _: &ClickEvent, window, cx| this.browse(window, cx),
+                ))
+            });
             Some(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(field(&self.arg, window, cx))
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .child(div().flex_1().min_w_0().child(field(&self.arg, window, cx)))
+                    .children(browse)
                     .into_any_element(),
             )
         };
-        let open = self.kind_open || self.option_open;
+        let open = self.kind_open || self.option_open || self.chooser_open;
         div()
             .track_focus(&self.focus)
             .when(open, |d| d.key_context(OPEN_CONTEXT))
             .on_action(cx.listener(|this, _: &CloseLists, _, cx| {
                 this.kind_open = false;
                 this.option_open = false;
+                this.chooser_open = false;
                 cx.notify();
             }))
             .flex()
@@ -476,10 +781,12 @@ pub(crate) struct GesturesPage {
     edit_strokes: std::sync::Arc<parking_lot::Mutex<Vec<Vec<[f32; 2]>>>>,
     seen_last: String,
     seen_err: String,
+    seen_apps: usize,
 }
 
 impl GesturesPage {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        apps::warm();
         let cfg = app::config();
         let problem = Some(app::status().1).filter(|e| !e.is_empty());
         let exe_input = cx.new(|cx| TextInput::new("chrome.exe", cx).key_stop());
@@ -516,6 +823,7 @@ impl GesturesPage {
             edit_strokes: std::sync::Arc::default(),
             seen_last: String::new(),
             seen_err: String::new(),
+            seen_apps: 0,
         };
         page.subs.push(cx.subscribe_in(
             &page.exe_input.clone(),
@@ -598,6 +906,23 @@ impl GesturesPage {
         cx.notify();
     }
 
+    /// For the pictures of `--gesture-shots`: the "New action" dialog with a V drawn and the
+    /// app picker of its first command open.
+    pub(crate) fn preview_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let stroke = super::recognize::normalize(&[[0., 0.], [40., 100.], [80., 0.]]).unwrap_or_default();
+        self.open_editor(0, None, Some((stroke, String::new())), window, cx);
+        if let Some(editor) = self.editor.clone() {
+            editor.update(cx, |editor, cx| editor.preview_app_chooser(window, cx));
+        }
+    }
+
+    /// Closes the dialog `preview_dialog` opened.
+    pub(crate) fn close_preview(&mut self, cx: &mut Context<Self>) {
+        self.editor = None;
+        self.editor_sub = None;
+        cx.notify();
+    }
+
     /// Looks at what the stroke thread left behind (a recorded shape, the status line, a stroke
     /// nothing matched). Called by a timer on the UI thread.
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -628,6 +953,11 @@ impl GesturesPage {
         if err != self.seen_err {
             self.seen_err.clone_from(&err);
             self.err = Some(err).filter(|e| !e.is_empty());
+            changed = true;
+        }
+        let known = apps::count();
+        if known != self.seen_apps {
+            self.seen_apps = known;
             changed = true;
         }
         let unknown = app::unknown_stroke().map(|u| (u.points, u.exe));
@@ -1493,10 +1823,20 @@ impl GesturesPage {
                     )
                     .child(
                         div()
-                            .truncate()
+                            .flex()
+                            .items_center()
+                            .gap(theme::s_6())
                             .text_size(theme::fs_12())
                             .text_color(theme::signal())
-                            .child(SharedString::from(summary(&action.commands))),
+                            .children(
+                                summary_app(&action.commands).map(|a| app_face(Some(&a), 16.)),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(SharedString::from(summary(&action.commands))),
+                            ),
                     ),
             )
             .child(

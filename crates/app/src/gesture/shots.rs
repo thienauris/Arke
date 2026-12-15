@@ -159,17 +159,34 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                     });
                     pause(300, cx).await;
                     let mode = if dark { "dark" } else { "light" };
-                    let scenes: [(&str, u8, usize, bool); 5] = [
+                    let scenes: [(&str, u8, usize, bool); 6] = [
                         ("actions", 0, 0, false),
                         ("actions-program", 0, 1, false),
                         ("actions-add-program", 0, 0, true),
                         ("gestures", 1, 0, false),
                         ("options", 2, 0, false),
+                        ("new-action-app-chooser", 255, 0, false),
                     ];
                     for (name, tab, app, add) in scenes {
-                        cx.update(|cx| page.update(cx, |page, cx| page.preview(tab, app, add, cx)));
-                        pause(700, cx).await;
+                        if tab == 255 {
+                            // The dialog with the app picker open; the Launcher's scan needs a moment.
+                            cx.update(|cx| {
+                                let _ = handle.update(cx, |_, window, cx| {
+                                    page.update(cx, |page, cx| {
+                                        page.preview(0, 0, false, cx);
+                                        page.preview_dialog(window, cx);
+                                    });
+                                });
+                            });
+                            pause(4000, cx).await;
+                        } else {
+                            cx.update(|cx| page.update(cx, |page, cx| page.preview(tab, app, add, cx)));
+                            pause(700, cx).await;
+                        }
                         let (line, good) = shoot(&format!("{name}-{mode}"), origin, &dir);
+                        if tab == 255 {
+                            cx.update(|cx| page.update(cx, |page, cx| page.close_preview(cx)));
+                        }
                         lines.push(line);
                         ok &= good;
                     }

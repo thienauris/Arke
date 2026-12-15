@@ -226,11 +226,15 @@ pub(crate) struct ActionEditor {
     name: Entity<TextInput>,
     gesture_name: Entity<TextInput>,
     cmds: Vec<Entity<CommandEditor>>,
+    /// The "Add app" panel under "Applies to": a program typed, or picked from the running ones.
+    add_app_open: bool,
+    add_input: Entity<TextInput>,
+    running: Vec<String>,
     /// The stroke on the pad, in px from its corner.
     pad: Vec<[f32; 2]>,
     drawing: bool,
     pad_bounds: Rc<Cell<Bounds<Pixels>>>,
-    _inputs: [Subscription; 2],
+    _inputs: [Subscription; 3],
 }
 
 impl Focusable for ActionEditor {
@@ -268,9 +272,18 @@ impl ActionEditor {
             i
         });
         let gesture_name = cx.new(|cx| TextInput::new("New gesture name, e.g. Letter Z", cx));
+        let add_input = cx.new(|cx| TextInput::new("chrome.exe", cx));
         let inputs = [
             cx.subscribe_in(&name, window, Self::on_input),
             cx.subscribe_in(&gesture_name, window, Self::on_input),
+            cx.subscribe_in(&add_input, window, |t, _, e, _, cx| match e {
+                InputEvent::Confirm => t.add_typed_app(cx),
+                InputEvent::Cancel => {
+                    t.add_app_open = false;
+                    cx.notify();
+                }
+                InputEvent::Changed => {}
+            }),
         ];
         let first = act
             .as_ref()
@@ -299,6 +312,9 @@ impl ActionEditor {
             name,
             gesture_name,
             cmds,
+            add_app_open: false,
+            add_input,
+            running: Vec::new(),
             pad: Vec::new(),
             drawing: false,
             pad_bounds: Rc::default(),
@@ -371,6 +387,42 @@ impl ActionEditor {
             r.actions.remove(i);
         }
         cx.emit(EditEvent::Saved(cfg));
+    }
+
+    /// A program for the action to apply to: it becomes a rule of its own when saved.
+    fn pick_app(&mut self, exe: &str, cx: &mut Context<Self>) {
+        let exe = exe.trim();
+        if !exe.is_empty() {
+            self.app = exe.to_owned();
+        }
+        self.add_app_open = false;
+        cx.notify();
+    }
+
+    fn add_typed_app(&mut self, cx: &mut Context<Self>) {
+        let exe = self.add_input.read(cx).text().to_owned();
+        self.add_input.update(cx, |i, cx| i.set_text("", cx));
+        self.pick_app(&exe, cx);
+    }
+
+    /// Looks up the programs that have a window now (off the UI thread).
+    fn load_running(&mut self, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async move { super::commands::running_apps() });
+        cx.spawn(async move |this, cx| {
+            let apps = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.running = apps;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// For the pictures of `--gesture-shots`: the first command's app picker open.
+    pub(crate) fn preview_app_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(c) = self.cmds.first() {
+            c.update(cx, |c, cx| c.preview_chooser(window, cx));
+        }
     }
 
     fn add_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -565,6 +617,58 @@ impl Render for ActionEditor {
 
         // Which app (new actions only).
         let apps = app_options(&self.cfg, &[&self.app, &self.stroke_exe]);
+        let add_panel = (self.index.is_none() && self.add_app_open).then(|| {
+            let running: Vec<_> = self
+                .running
+                .iter()
+                .take(40)
+                .enumerate()
+                .map(|(i, exe)| {
+                    let v = exe.clone();
+                    div()
+                        .id(("gesture-running", i))
+                        .h(theme::h_ctl_sm())
+                        .px(theme::s_8())
+                        .flex()
+                        .items_center()
+                        .rounded(theme::r_4())
+                        .cursor_pointer()
+                        .text_size(theme::fs_12())
+                        .hover(|s| s.bg(theme::wash()))
+                        .on_click(cx.listener(move |t, _: &ClickEvent, _, cx| t.pick_app(&v, cx)))
+                        .child(exe.clone())
+                })
+                .collect();
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme::s_8())
+                .p(theme::s_8())
+                .rounded(theme::r_8())
+                .border_1()
+                .border_color(theme::line())
+                .child(
+                    div()
+                        .flex()
+                        .gap(theme::s_8())
+                        .child(div().flex_1().min_w_0().child(field(&self.add_input, window, cx)))
+                        .child(Button::new("gesture-add-app-ok", "Add").variant(ButtonVariant::Primary).on_click(
+                            cx.listener(|t, _: &ClickEvent, _, cx| t.add_typed_app(cx)),
+                        )),
+                )
+                .child(div().text_size(theme::fs_12()).text_color(theme::text_subtle()).child(
+                    if self.running.is_empty() { "Looking for running programs…" } else { "Or pick a running program" },
+                ))
+                .child(
+                    div()
+                        .id("gesture-running-list")
+                        .max_h(theme::scaled_px(160.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .children(running),
+                )
+        });
         let app_row = self.index.is_none().then(|| {
             div().flex().flex_col().gap(theme::s_4()).child(label("Applies to")).child(
                 div().flex().flex_wrap().gap(theme::s_4()).children(apps.into_iter().enumerate().map(|(i, a)| {
@@ -576,8 +680,18 @@ impl Render for ActionEditor {
                             cx.notify();
                         },
                     ))
-                })),
+                }))
+                .child(Button::new("gesture-add-app", "Add app").icon(Icon::Plus).on_click(cx.listener(
+                    |t, _: &ClickEvent, _, cx| {
+                        t.add_app_open = !t.add_app_open;
+                        if t.add_app_open {
+                            t.load_running(cx);
+                        }
+                        cx.notify();
+                    },
+                ))),
             )
+            .children(add_panel)
         });
 
         let cmd_rows: Vec<_> = self

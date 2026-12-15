@@ -20,7 +20,7 @@ mod providers;
 mod tools;
 pub(crate) mod settings;
 mod sys;
-mod apps;
+pub(crate) mod apps;
 mod text;
 mod selftest;
 pub(crate) use selftest::{ARG as SELFTEST_ARG, run as run_selftest};

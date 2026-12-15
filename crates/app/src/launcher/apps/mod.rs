@@ -249,6 +249,44 @@ impl AppsProvider {
     }
 }
 
+/// An app as other features list it: name, what opens it, and its icon once loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AppChoice {
+    pub(crate) title: String,
+    /// An AppUserModelID, or the path of a `.lnk`.
+    pub(crate) id: String,
+    pub(crate) icon: Option<PathBuf>,
+}
+
+impl AppsProvider {
+    /// The apps matching `query`, best first (at most 60); with no query, all of them by name.
+    /// For pickers such as Gestures' "Open app" (they share this catalog and its icons).
+    pub(crate) fn choices(&self, query: &str) -> Vec<AppChoice> {
+        self.refresh_if_stale();
+        let s = self.state.lock();
+        let pick = |a: &AppItem| AppChoice { title: a.title.clone(), id: a.id.clone(), icon: a.icon.clone() };
+        if query.trim().is_empty() {
+            let mut all: Vec<AppChoice> = s.apps.iter().map(pick).collect();
+            all.sort_by_key(|a| a.title.to_lowercase());
+            return all;
+        }
+        rank(query, &s.apps, &self.usage)
+            .iter()
+            .take(60)
+            .map(|r| pick(&s.apps[r.index]))
+            .collect()
+    }
+
+    /// The app with this id, when the catalog has it.
+    pub(crate) fn find(&self, id: &str) -> Option<AppChoice> {
+        let s = self.state.lock();
+        s.apps
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| AppChoice { title: a.title.clone(), id: a.id.clone(), icon: a.icon.clone() })
+    }
+}
+
 impl Default for AppsProvider {
     fn default() -> Self {
         Self::new()
