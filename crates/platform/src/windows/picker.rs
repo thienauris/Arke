@@ -22,8 +22,9 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTask
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FileOpenDialog,
-    IFileOpenDialog, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT,
+    FOS_PATHMUSTEXIST, FileOpenDialog, FileSaveDialog, IFileDialog, SHCreateItemFromParsingName,
+    SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows::core::PCWSTR;
@@ -43,6 +44,9 @@ struct Request {
     /// Arke's window, which owns the dialog.
     owner: Option<WindowRef>,
     pick: PickRequest,
+    /// Show a Save dialog with this file name filled in, instead of an Open dialog.
+    #[serde(default)]
+    save_as: Option<String>,
 }
 
 /// The chosen file (`None` on cancel), or why the dialog failed.
@@ -62,7 +66,7 @@ pub fn run() {
         .and_then(|_| serde_json::from_str::<Request>(&line).ok());
     let reply = Reply {
         result: match request {
-            Some(request) => show(&request.pick, request.owner).map_err(|e| e.to_string()),
+            Some(request) => show(&request.pick, request.owner, request.save_as.as_deref()).map_err(|e| e.to_string()),
             None => Err("bad request".into()),
         },
     };
@@ -73,7 +77,11 @@ pub fn run() {
 }
 
 /// Shows the dialog and waits for it to close.
-fn show(pick: &PickRequest, owner: Option<WindowRef>) -> Result<Option<PathBuf>, PlatformError> {
+fn show(
+    pick: &PickRequest,
+    owner: Option<WindowRef>,
+    save_as: Option<&str>,
+) -> Result<Option<PathBuf>, PlatformError> {
     let _com = Com::init()?;
     let title = wide(std::ffi::OsStr::new(&pick.title));
     let filter_name = wide(std::ffi::OsStr::new(&pick.filter_name));
@@ -85,8 +93,11 @@ fn show(pick: &PickRequest, owner: Option<WindowRef>) -> Result<Option<PathBuf>,
     // Every call below runs on this thread, where COM is initialized; every string pointer
     // handed to the dialog outlives the calls that use it.
     // SAFETY: as above.
-    let dialog: IFileOpenDialog =
-        unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }?;
+    let dialog: IFileDialog = if save_as.is_some() {
+        unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER) }?
+    } else {
+        unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }?
+    };
     // SAFETY: as above.
     unsafe { dialog.SetFileTypes(&filters) }?;
     // SAFETY: as above.
@@ -94,15 +105,21 @@ fn show(pick: &PickRequest, owner: Option<WindowRef>) -> Result<Option<PathBuf>,
     // SAFETY: as above.
     let options = unsafe { dialog.GetOptions() }?;
     // SAFETY: as above.
-    unsafe {
-        dialog.SetOptions(
-            options
-                | FOS_FILEMUSTEXIST
-                | FOS_PATHMUSTEXIST
-                | FOS_FORCEFILESYSTEM
-                | FOS_DONTADDTORECENT,
-        )
-    }?;
+    let wanted = if save_as.is_some() {
+        FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT
+    } else {
+        FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT
+    };
+    unsafe { dialog.SetOptions(options | wanted) }?;
+    if let Some(name) = save_as {
+        let name = wide(std::ffi::OsStr::new(name));
+        // Ignored: the dialog then starts with an empty name.
+        // SAFETY: as above.
+        let _ = unsafe { dialog.SetFileName(PCWSTR(name.as_ptr())) };
+        let ext = wide(std::ffi::OsStr::new("json"));
+        // SAFETY: as above.
+        let _ = unsafe { dialog.SetDefaultExtension(PCWSTR(ext.as_ptr())) };
+    }
     if let Some(folder) = &pick.folder {
         let folder = wide(folder.as_os_str());
         // SAFETY: as above.
@@ -147,10 +164,28 @@ pub fn pick(
     pick: &PickRequest,
     owner: Option<WindowRef>,
 ) -> Result<Option<PathBuf>, PlatformError> {
+    pick_in_child(pick, owner, None)
+}
+
+/// Like `pick`, but a Save dialog proposing `default_name`: the chosen path need not exist yet.
+pub fn pick_save(
+    pick: &PickRequest,
+    owner: Option<WindowRef>,
+    default_name: &str,
+) -> Result<Option<PathBuf>, PlatformError> {
+    pick_in_child(pick, owner, Some(default_name.to_string()))
+}
+
+fn pick_in_child(
+    pick: &PickRequest,
+    owner: Option<WindowRef>,
+    save_as: Option<String>,
+) -> Result<Option<PathBuf>, PlatformError> {
     debug_assert!(!arke_core::fs::is_ui_thread());
     let request = serde_json::to_string(&Request {
         owner,
         pick: pick.clone(),
+        save_as,
     })
     .map_err(PlatformError::Encode)?;
     let mut child = Command::new(std::env::current_exe()?)
@@ -209,11 +244,13 @@ mod tests {
                 patterns: "*.png;*.jpg".into(),
                 folder: Some(PathBuf::from(r"C:\Users\me\圖片")),
             },
+            save_as: Some("backup.json".into()),
         };
         let back: Request =
             serde_json::from_str(&serde_json::to_string(&request).unwrap()).unwrap();
         assert_eq!(back.owner, Some(WindowRef::from_raw(0x1234)));
         assert_eq!(back.pick, request.pick);
+        assert_eq!(back.save_as, request.save_as);
         for result in [
             Ok(Some(PathBuf::from(r"D:\相片\a.png"))),
             Ok(None),

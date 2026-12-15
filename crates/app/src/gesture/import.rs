@@ -459,14 +459,44 @@ pub fn read_import(path: &Path, current: &Config) -> Res<(Config, Vec<String>)> 
     if !is_ges {
         let b = std::fs::read(path).map_err(|e| e.to_string())?;
         let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&b);
-        let c: Config = serde_json::from_slice(b).map_err(|e| e.to_string())?;
-        return Ok((c, Vec::new()));
+        // parse_config migrates the first version's format and runs fix()
+        return Ok((super::config::parse_config(b)?, Vec::new()));
     }
     let (gestures, apps, notes) = read_ges(path)?;
     let mut c = current.clone();
     c.gestures = gestures;
     c.apps = apps;
+    c.fix();
     Ok((c, notes))
+}
+
+/// Name proposed in the Export dialog.
+pub const EXPORT_NAME: &str = "Gestures-backup.json";
+
+fn request(title: &str, filter: &str, patterns: &str) -> arke_platform::types::PickRequest {
+    arke_platform::types::PickRequest {
+        title: title.into(),
+        filter_name: filter.into(),
+        patterns: patterns.into(),
+        folder: None,
+    }
+}
+
+/// Shows the "Import" file dialog (a `.ges` from GestureSign or a JSON backup). Blocks until it
+/// closes: call it from a background thread (`crate::explorer::spawn_thread`), never the UI
+/// thread. `owner`: `crate::shell::window_ref(window)`. `Ok(None)` is a cancel.
+#[cfg(windows)]
+pub fn pick_import(owner: Option<arke_platform::types::WindowRef>) -> Res<Option<std::path::PathBuf>> {
+    let req = request("Import gestures", "GestureSign (*.ges) or JSON", "*.ges;*.json");
+    arke_platform::windows::picker::pick(&req, owner).map_err(|e| e.to_string())
+}
+
+/// Shows the "Export" Save dialog, proposing `Gestures-backup.json`. Same rules as `pick_import`.
+/// The chosen path is for `write_export`.
+#[cfg(windows)]
+pub fn pick_export_path(owner: Option<arke_platform::types::WindowRef>) -> Res<Option<std::path::PathBuf>> {
+    let req = request("Export gestures", "JSON", "*.json");
+    arke_platform::windows::picker::pick_save(&req, owner, EXPORT_NAME).map_err(|e| e.to_string())
 }
 
 /// Adds `src`'s gestures and actions to `dst`. Clashing gesture IDs get new ones; rules that
@@ -622,6 +652,11 @@ mod tests {
         assert_eq!(key_name(0x2C), "printscreen");
         assert_eq!(key_name(0x11), "ctrl");
         assert_eq!(key_name(0x7), "vk7");
+        // every name comes back through parse_keys
+        for vk in [115, 87, 9, 36, 179, 0x60, 0x2C] {
+            let got = super::super::config::parse_keys(&key_name(vk)).unwrap();
+            assert_eq!(got, vec![vk as u16], "vk {vk}");
+        }
     }
 
     #[test]
