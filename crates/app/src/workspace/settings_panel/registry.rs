@@ -60,7 +60,7 @@ pub(super) struct PageDef {
 
 /// The categories, in the order the list shows them; a line goes before the last one, which is
 /// about Arke rather than a setting.
-pub(super) const PAGES: [PageDef; 14] = [
+pub(super) const PAGES: [PageDef; 15] = [
     PageDef {
         id: PageId::General,
         title: "settings.page_general",
