@@ -168,7 +168,7 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                     });
                     pause(300, cx).await;
                     let mode = if dark { "dark" } else { "light" };
-                    let scenes: [(&str, u8, usize, bool); 7] = [
+                    let scenes: [(&str, u8, usize, bool); 8] = [
                         ("actions", 0, 0, false),
                         ("actions-program", 0, 1, false),
                         ("actions-add-program", 0, 0, true),
@@ -176,9 +176,20 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                         ("options", 2, 0, false),
                         ("new-action-app-chooser", 255, 0, false),
                         ("new-action-app-chosen", 254, 0, false),
+                        ("new-action-default", 253, 0, false),
                     ];
                     for (name, tab, app, add) in scenes {
-                        if tab == 254 {
+                        if tab == 253 {
+                            cx.update(|cx| {
+                                let _ = handle.update(cx, |_, window, cx| {
+                                    page.update(cx, |page, cx| {
+                                        page.preview(0, 0, false, cx);
+                                        page.preview_dialog_plain(window, cx);
+                                    });
+                                });
+                            });
+                            pause(1500, cx).await;
+                        } else if tab == 254 {
                             cx.update(|cx| {
                                 let _ = handle.update(cx, |_, window, cx| {
                                     page.update(cx, |page, cx| {
@@ -211,7 +222,7 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                             pause(700, cx).await;
                         }
                         let (line, good) = shoot(&format!("{name}-{mode}"), origin, &dir);
-                        if tab >= 254 {
+                        if tab >= 253 {
                             cx.update(|cx| page.update(cx, |page, cx| page.close_preview(cx)));
                         }
                         lines.push(line);

@@ -304,6 +304,26 @@ fn app_face(app: Option<&AppChoice>, size: f32) -> AnyElement {
 }
 
 impl CommandEditor {
+    /// A new command: "Open app", with nothing chosen yet.
+    pub(crate) fn blank(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut editor = Self::new(Command::new("run", ""), window, cx);
+        editor.open_app = true;
+        editor
+    }
+
+    /// What keeps this command from ever working, said for the dialog's hint.
+    pub(crate) fn problem(&self) -> Option<String> {
+        if self.open_app {
+            return self
+                .cmd
+                .arg
+                .trim()
+                .is_empty()
+                .then(|| "Open app: choose the app to open".to_owned());
+        }
+        super::commands::command_problem(&self.cmd)
+    }
+
     pub(crate) fn new(cmd: Command, window: &mut Window, cx: &mut Context<Self>) -> Self {
         static BOUND: std::sync::Once = std::sync::Once::new();
         BOUND.call_once(|| {
@@ -1003,6 +1023,12 @@ impl GesturesPage {
         if let Some(editor) = self.editor.clone() {
             editor.update(cx, |editor, cx| editor.preview_app(path, cx));
         }
+    }
+
+    /// The dialog of a new action as it opens: nothing drawn chosen, "Open app" with no app.
+    pub(crate) fn preview_dialog_plain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let stroke = super::recognize::normalize(&[[0., 0.], [40., 100.], [80., 0.]]).unwrap_or_default();
+        self.open_editor(0, None, Some((stroke, String::new())), window, cx);
     }
 
     /// Closes the dialog `preview_dialog` opened.
@@ -1718,7 +1744,7 @@ impl GesturesPage {
                             .child("APPS"),
                     )
                     .child(
-                        IconButton::new("gest-add-app", Icon::Plus, "Add a program")
+                        IconButton::new("gest-add-app", Icon::Plus, "Add app where gestures work")
                             .size(IconButtonSize::Compact)
                             .selected(add_open)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1729,6 +1755,14 @@ impl GesturesPage {
                                 cx.notify();
                             })),
                     ),
+            )
+            .child(
+                div()
+                    .px(theme::s_4())
+                    .pb(theme::s_4())
+                    .text_size(theme::fs_11())
+                    .text_color(theme::text_subtle())
+                    .child("Gestures listed under an app only work while that app's window is active. To open an app, use the Open app command."),
             )
             .children(add_panel)
             .children(items)

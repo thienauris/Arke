@@ -14,7 +14,7 @@ use parking_lot::Mutex;
 use super::commands::{Host, run_commands};
 use super::config;
 use super::hook::{self, HookOpts};
-use super::model::{Config, Target};
+use super::model::{Command, Config, Target};
 use super::recognize::{normalize, recognize};
 
 /// `set_recording` with this id sends the next stroke to the edit box's drawing pad.
@@ -179,6 +179,30 @@ impl Host for AppHost {
     }
 }
 
+/// Why a gesture that matched has no action here: its action lives in another app's scope
+/// (or gestures are off in this app), or it has none at all.
+pub(crate) fn no_action_message(cfg: &Config, t: &Target, gesture: &str, name: &str, score: f32, where_: &str) -> String {
+    let elsewhere: Vec<String> = cfg
+        .apps
+        .iter()
+        .skip(1)
+        .filter(|r| !r.matches(t) && r.actions.iter().any(|a| a.gesture == gesture))
+        .map(|r| r.label().to_owned())
+        .collect();
+    if !elsewhere.is_empty() {
+        return format!("{name} matched, but its action only works in {}", elsewhere.join(", "));
+    }
+    if cfg.apps.iter().skip(1).any(|r| r.ignore && r.matches(t)) {
+        return format!("{name} matched, but gestures are off in {}", t.exe);
+    }
+    format!("{name} ({:.0}% match){where_}: no action assigned", score * 100.0)
+}
+
+/// An action whose command could never work: "Gesture 10: Shortcut keys is empty".
+pub(crate) fn run_problem(name: &str, cmds: &[super::model::Command]) -> Option<String> {
+    super::commands::first_problem(cmds).map(|p| format!("{name}: {p}"))
+}
+
 /// A finished drag, on the hook's stroke thread: records it, or runs the matching action.
 fn on_stroke(stroke: Vec<[f32; 2]>, target: Target) {
     enum Next {
@@ -233,7 +257,12 @@ fn on_stroke(stroke: Vec<[f32; 2]>, target: Target) {
         let where_ = if target.exe.is_empty() { String::new() } else { format!(" in {}", target.exe) };
         match s.cfg.action_for(&target, &g.id) {
             None => {
-                s.last = format!("{} ({:.0}% match){where_}: no action assigned", g.name, score * 100.0);
+                s.last = no_action_message(&s.cfg, &target, &g.id, &g.name, score, &where_);
+                Next::Nothing
+            }
+            Some(a) if run_problem(&g.name, &a.commands).is_some() => {
+                s.err = run_problem(&g.name, &a.commands).unwrap_or_default();
+                s.last.clear();
                 Next::Nothing
             }
             Some(a) => {
@@ -269,6 +298,40 @@ mod tests {
 
     fn line(n: usize) -> Vec<[f32; 2]> {
         (0..n).map(|i| [i as f32 * 3.0, 0.0]).collect()
+    }
+
+    #[test]
+    fn a_gesture_matched_in_another_apps_scope_says_so() {
+        let mut cfg = Config::default_config();
+        cfg.gestures.push(super::super::model::Gesture { id: "g10".into(), name: "Gesture 10".into(), points: Vec::new() });
+        cfg.apps.push(super::super::model::AppRule {
+            exe: "RiotClientServices.exe".into(),
+            actions: vec![super::super::model::Action {
+                name: "Open LOL".into(),
+                gesture: "g10".into(),
+                commands: vec![Command::new("run", "x")],
+            }],
+            ..Default::default()
+        });
+        let in_arke = Target { exe: "arke.exe".into(), ..Target::default() };
+        assert_eq!(
+            no_action_message(&cfg, &in_arke, "g10", "Gesture 10", 0.82, " in arke.exe"),
+            "Gesture 10 matched, but its action only works in RiotClientServices.exe"
+        );
+        // In the app itself it has an action; with none anywhere, the old line.
+        let in_riot = Target { exe: "RiotClientServices.exe".into(), ..Target::default() };
+        assert!(cfg.action_for(&in_riot, "g10").is_some());
+        assert_eq!(
+            no_action_message(&cfg, &in_arke, "nothing", "Spare", 0.9, " in arke.exe"),
+            "Spare (90% match) in arke.exe: no action assigned"
+        );
+    }
+
+    #[test]
+    fn an_empty_command_is_named_when_the_gesture_runs() {
+        let empty = [Command::new("keys", "")];
+        assert_eq!(run_problem("Gesture 10", &empty).as_deref(), Some("Gesture 10: Shortcut keys is empty"));
+        assert_eq!(run_problem("Gesture 10", &[Command::new("keys", "ctrl+w")]), None);
     }
 
     /// One test: the state is process-wide.

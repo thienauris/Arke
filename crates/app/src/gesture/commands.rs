@@ -77,6 +77,24 @@ pub const COMMAND_KINDS: &[CommandKind] = &[
     kind("notify", "Show notification", "Message text"),
 ];
 
+/// Whether a command of this kind has to have something typed or chosen (a default browser
+/// opens at its home page, and the touch keyboard takes nothing).
+pub fn needs_arg(kind: &str) -> bool {
+    let k = kind_of(kind);
+    !matches!(k.id, "browser" | "touchkb") && (!k.options.is_empty() || !k.hint.is_empty())
+}
+
+/// What is wrong with a command that could never work, e.g. "Shortcut keys is empty".
+pub fn command_problem(c: &Command) -> Option<String> {
+    (needs_arg(&c.kind) && c.arg.trim().is_empty())
+        .then(|| format!("{} is empty", kind_of(&c.kind).label))
+}
+
+/// The first command of a list that could never work.
+pub fn first_problem(cmds: &[Command]) -> Option<String> {
+    cmds.iter().find_map(command_problem)
+}
+
 /// The kind with this id; the first kind when unknown.
 pub fn kind_of(id: &str) -> &'static CommandKind {
     COMMAND_KINDS.iter().find(|k| k.id == id).unwrap_or(&COMMAND_KINDS[0])
@@ -734,6 +752,20 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_commands_are_caught_by_kind() {
+        let cmd = |k: &str, a: &str| Command::new(k, a);
+        assert_eq!(command_problem(&cmd("keys", "")).as_deref(), Some("Shortcut keys is empty"));
+        assert_eq!(command_problem(&cmd("run", "  ")).as_deref(), Some("Run / open is empty"));
+        assert_eq!(command_problem(&cmd("storeapp", "")).as_deref(), Some("Open Store app is empty"));
+        assert_eq!(command_problem(&cmd("keys", "ctrl+w")), None);
+        // Nothing to type for these.
+        assert_eq!(command_problem(&cmd("browser", "")), None);
+        assert_eq!(command_problem(&cmd("touchkb", "")), None);
+        assert_eq!(first_problem(&[cmd("keys", "ctrl+w"), cmd("text", "")]).as_deref(), Some("Type text is empty"));
+        assert_eq!(first_problem(&[]), None);
+    }
 
     #[test]
     fn parse_keys_names() {

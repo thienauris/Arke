@@ -285,15 +285,11 @@ impl ActionEditor {
                 InputEvent::Changed => {}
             }),
         ];
-        let first = act
-            .as_ref()
-            .map(|a| a.commands.clone())
-            .filter(|c| !c.is_empty())
-            .unwrap_or_else(|| vec![Command { kind: "keys".into(), arg: String::new() }]);
-        let cmds = first
-            .into_iter()
-            .map(|c| cx.new(|cx| CommandEditor::new(c, window, cx)))
-            .collect();
+        // A new action starts with "Open app", the usual thing a gesture is for.
+        let cmds = match act.as_ref().map(|a| a.commands.clone()).filter(|c| !c.is_empty()) {
+            Some(list) => list.into_iter().map(|c| cx.new(|cx| CommandEditor::new(c, window, cx))).collect(),
+            None => vec![cx.new(|cx| CommandEditor::blank(window, cx))],
+        };
         window.focus(&name.focus_handle(cx), cx);
         let rule = if index.is_some() { rule } else { 0 };
         Self {
@@ -362,6 +358,11 @@ impl ActionEditor {
             cx.notify();
             return;
         };
+        if let Some(problem) = self.command_problem(cx) {
+            self.error = Some(problem);
+            cx.notify();
+            return;
+        }
         let cmds: Vec<Command> = self.cmds.iter().map(|c| c.read(cx).command(cx)).collect();
         let mut cfg = self.cfg.clone();
         let _ = apply(
@@ -449,9 +450,13 @@ impl ActionEditor {
         }
     }
 
+    /// What keeps the action from being saved: a command that could never work.
+    fn command_problem(&self, cx: &App) -> Option<String> {
+        self.cmds.iter().find_map(|c| c.read(cx).problem())
+    }
+
     fn add_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let c = Command { kind: "keys".into(), arg: String::new() };
-        self.cmds.push(cx.new(|cx| CommandEditor::new(c, window, cx)));
+        self.cmds.push(cx.new(|cx| CommandEditor::blank(window, cx)));
         cx.notify();
     }
 
@@ -750,6 +755,7 @@ impl Render for ActionEditor {
             .collect();
 
         let viewport = window.viewport_size();
+        let problem = self.command_problem(cx);
         let dialog = Dialog::new("gesture-edit", title)
             .width(DialogWidth::Form)
             .key_context(CONTEXT)
@@ -795,11 +801,12 @@ impl Render for ActionEditor {
                     })
                     .when_some(self.error.clone(), |d, e| d.child(error_line(e)))
             )
+            .children(problem.clone().map(error_line))
             .buttons(DialogButtons::new(
                 Button::new("gesture-edit-cancel", "Cancel")
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(EditEvent::Closed))),
                 Button::new("gesture-edit-save", "Save")
-                    .disabled(self.points.is_none())
+                    .disabled(self.points.is_none() || problem.is_some())
                     .on_click(cx.listener(|t, _: &ClickEvent, _, cx| t.save(cx))),
             ))
             .viewport(viewport);
