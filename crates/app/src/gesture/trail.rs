@@ -390,7 +390,12 @@ mod win {
             };
             // SAFETY: every pointer is to a local that outlives the call; the DC is ours.
             let done = unsafe { UpdateLayeredWindowIndirect(self.hwnd, &raw const info) };
-            self.last_error = done.err().map(|e| e.to_string());
+            self.last_error = if done.as_bool() {
+                None
+            } else {
+                // SAFETY: reads the thread's last error.
+                Some(format!("error {}", unsafe { windows::Win32::Foundation::GetLastError() }.0))
+            };
         }
     }
 
