@@ -65,6 +65,8 @@ jobs:
         run: 'cargo test --release -p arke-app --lib shot:: -- --test-threads=1'
       - name: test clip
         run: 'cargo test --release -p arke-app --lib clip:: -- --test-threads=1'
+      - name: test gesture
+        run: 'cargo test --release -p arke-app --lib gesture:: -- --test-threads=1'
       # Clip's self-checks on the runner's desktop: the overlay window, the panel's pictures, and
       # end to end (copy, history, EdgeDrop import, Alt+C, paste into Notepad).
       - name: clip selftest
