@@ -17,9 +17,11 @@ use gpui::{
 };
 
 use self::stand_in as gest;
-use self::gest::{
-    Action, ActionEditor, AppRule, COMMAND_KINDS, Command, Config, EditEvent, EditInit, Gesture,
-};
+use self::gest::{ActionEditor, EditEvent, EditInit};
+use super::app;
+use super::commands::{COMMAND_KINDS, kind_of};
+use super::config;
+use super::model::{Action, AppRule, Command, Config, Gesture};
 use crate::assets::Icon;
 use crate::components::{
     Button, ButtonVariant, Dropdown, DropdownOption, IconButton, IconButtonSize, Segmented,
@@ -188,8 +190,8 @@ fn summary(cmds: &[Command]) -> String {
             let arg = kind
                 .options
                 .iter()
-                .find(|(id, _)| *id == c.arg)
-                .map_or(c.arg.as_str(), |(_, label)| *label);
+                .find(|o| o.id == c.arg)
+                .map_or(c.arg.as_str(), |o| o.label);
             format!("{} {}", kind.label, arg).trim().to_owned()
         })
         .collect();
@@ -198,13 +200,6 @@ fn summary(cmds: &[Command]) -> String {
     } else {
         parts.join("  →  ")
     }
-}
-
-fn kind_of(id: &str) -> &'static gest::CommandKind {
-    COMMAND_KINDS
-        .iter()
-        .find(|k| k.id == id)
-        .unwrap_or(&COMMAND_KINDS[0])
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -252,7 +247,7 @@ impl CommandEditor {
     fn set_kind(&mut self, id: &str, cx: &mut Context<Self>) {
         let kind = kind_of(id);
         self.cmd.kind = kind.id.to_owned();
-        self.cmd.arg = kind.options.first().map(|(id, _)| (*id).to_owned()).unwrap_or_default();
+        self.cmd.arg = kind.options.first().map(|o| o.id.to_owned()).unwrap_or_default();
         let text = self.cmd.arg.clone();
         self.arg.update(cx, |input, cx| {
             input.set_text(text, cx);
@@ -290,11 +285,11 @@ impl Render for CommandEditor {
             )
         };
         let argument: Option<AnyElement> = if !kind.options.is_empty() {
-            let labels: Vec<String> = kind.options.iter().map(|(_, l)| (*l).to_owned()).collect();
+            let labels: Vec<String> = kind.options.iter().map(|o| o.label.to_owned()).collect();
             let chosen = kind
                 .options
                 .iter()
-                .position(|(id, _)| *id == self.cmd.arg)
+                .position(|o| o.id == self.cmd.arg)
                 .unwrap_or(0);
             let (v1, v2) = (view.clone(), view);
             Some(select(
@@ -311,7 +306,7 @@ impl Render for CommandEditor {
                 Rc::new(move |ix: usize, _: &mut Window, cx: &mut App| {
                     v2.update(cx, |this, cx| {
                         this.option_open = false;
-                        this.cmd.arg = kind_of(&this.cmd.kind).options[ix].0.to_owned();
+                        this.cmd.arg = kind_of(&this.cmd.kind).options[ix].id.to_owned();
                         cx.notify();
                     });
                 }),
@@ -389,11 +384,14 @@ pub(crate) struct GesturesPage {
     editor: Option<Entity<ActionEditor>>,
     subs: Vec<Subscription>,
     editor_sub: Option<Subscription>,
+    seen_last: String,
+    seen_err: String,
 }
 
 impl GesturesPage {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (cfg, problem) = gest::load();
+        let cfg = app::config();
+        let problem = Some(app::status().1).filter(|e| !e.is_empty());
         let exe_input = cx.new(|cx| TextInput::new("chrome.exe", cx).key_stop());
         let timeout = cx.new(|cx| {
             let mut input = TextInput::new("0", cx).key_stop();
@@ -425,6 +423,8 @@ impl GesturesPage {
             editor: None,
             subs: Vec::new(),
             editor_sub: None,
+            seen_last: String::new(),
+            seen_err: String::new(),
         };
         page.subs.push(cx.subscribe_in(
             &page.exe_input.clone(),
@@ -460,6 +460,18 @@ impl GesturesPage {
             },
         ));
         page.sync_names(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let alive = this.update_in(cx, |this, window, cx| this.poll(window, cx));
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         page
     }
 
@@ -478,48 +490,71 @@ impl GesturesPage {
         cx.notify();
     }
 
-    /// A line for the status bar: what the last stroke did.
-    pub(crate) fn set_last(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+    /// Looks at what the stroke thread left behind (a recorded shape, the status line, a stroke
+    /// nothing matched). Called by a timer on the UI thread.
+    fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if self.recording.is_some() && app::recording().is_none() {
+            // The shape was recorded (or too short): take the config the stroke thread changed.
+            self.recording = None;
+            self.cfg = app::config();
+            self.sync_names(window, cx);
+            changed = true;
+        }
+        let (last, err) = app::status();
+        if last != self.seen_last {
+            self.seen_last.clone_from(&last);
+            self.last = Some(last).filter(|l| !l.is_empty());
+            changed = true;
+        }
+        if err != self.seen_err {
+            self.seen_err.clone_from(&err);
+            self.err = Some(err).filter(|e| !e.is_empty());
+            changed = true;
+        }
+        let unknown = app::unknown_stroke().map(|u| (u.points, u.exe));
+        if unknown.is_some() != self.unknown.is_some() {
+            changed = true;
+        }
+        self.unknown = unknown;
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// A line of the page's own (an export done, an import read).
+    fn set_last(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.last = Some(text.into());
         self.err = None;
         self.unknown = None;
         cx.notify();
     }
 
-    pub(crate) fn set_error(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+    fn set_error(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.err = Some(text.into());
         cx.notify();
     }
 
-    /// A finished stroke, already normalized, drawn on `exe` while [`Self::wants_stroke`].
-    pub(crate) fn take_stroke(&mut self, points: Vec<[f32; 2]>, cx: &mut Context<Self>) {
-        if let Some(editor) = &self.editor {
-            editor.update(cx, |editor, cx| editor.set_drawn(points, cx));
-            return;
-        }
-        if let Some(id) = self.recording.take() {
-            if let Some(g) = self.cfg.gestures.iter_mut().find(|g| g.id == id) {
-                g.points = points;
-                self.last = Some(format!("Recorded “{}”", g.name));
-            }
-            self.commit(cx);
-        }
+    fn dismiss_status(&mut self, cx: &mut Context<Self>) {
+        app::clear_error();
+        app::clear_unknown();
+        self.err = None;
+        self.last = None;
+        self.unknown = None;
+        self.seen_err.clear();
+        cx.notify();
     }
 
-    /// The last stroke that matched nothing, so the status line can offer an action for it.
-    pub(crate) fn set_unknown(&mut self, points: Vec<[f32; 2]>, exe: String, cx: &mut Context<Self>) {
-        self.unknown = Some((points, exe));
-        self.last = None;
-        cx.notify();
+    fn set_recording(&mut self, id: Option<String>) {
+        app::set_recording(id.clone());
+        self.recording = id;
     }
 
     // ---- changes ----
 
     /// Hands the config on (hook options, the file) and redraws.
     fn commit(&mut self, cx: &mut Context<Self>) {
-        if let Err(e) = gest::apply_config(&self.cfg, cx) {
-            self.err = Some(format!("Could not save: {e}"));
-        }
+        app::apply_config(&self.cfg, cx);
         cx.notify();
     }
 
@@ -564,7 +599,7 @@ impl GesturesPage {
             name,
             points: Vec::new(),
         });
-        self.recording = Some(id);
+        self.set_recording(Some(id));
         self.sync_names(window, cx);
         self.commit(cx);
     }
@@ -572,7 +607,7 @@ impl GesturesPage {
     fn delete_gesture(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.cfg.gestures.retain(|g| g.id != id);
         if self.recording.as_deref() == Some(id) {
-            self.recording = None;
+            self.set_recording(None);
         }
         self.sync_names(window, cx);
         self.commit(cx);
@@ -726,10 +761,7 @@ impl GesturesPage {
                 (config, notes)
             })
         } else {
-            std::fs::read_to_string(path)
-                .map_err(|e| e.to_string())
-                .and_then(|text| serde_json::from_str::<Config>(&text).map_err(|e| e.to_string()))
-                .map(|config| (config, Vec::new()))
+            config::read_config(path).map(|config| (config, Vec::new()))
         };
         match read {
             Ok((config, notes)) => {
@@ -999,6 +1031,7 @@ impl GesturesPage {
                         Button::new("gest-from-stroke", "Create action from this stroke")
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 let stroke = this.unknown.take();
+                                app::clear_unknown();
                                 this.open_editor(0, None, stroke, window, cx);
                             })),
                     )
@@ -1007,10 +1040,7 @@ impl GesturesPage {
                     IconButton::new("gest-status-hide", Icon::Close, "Hide message")
                         .size(IconButtonSize::Small)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.err = None;
-                            this.last = None;
-                            this.unknown = None;
-                            cx.notify();
+                            this.dismiss_status(cx);
                         })),
                 )
                 .into_any_element(),
@@ -1386,7 +1416,7 @@ impl GesturesPage {
         if self.recording.is_some() {
             header = header.child(Button::new("gest-cancel-rec", "Cancel recording").on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.recording = None;
+                    this.set_recording(None);
                     cx.notify();
                 }),
             ));
@@ -1484,7 +1514,7 @@ impl GesturesPage {
                 Button::new(("gest-rec", ix), "Record")
                     .icon(Icon::Refresh)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.recording = Some(rec_id.clone());
+                        this.set_recording(Some(rec_id.clone()));
                         cx.notify();
                     })),
             )
@@ -1764,129 +1794,11 @@ impl Render for GesturesPage {
 // ---------------------------------------------------------------------------------------------
 
 mod stand_in {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
-    use gpui::{App, Context, EventEmitter, IntoElement, Render, Window, div};
-    use serde::{Deserialize, Serialize};
+    use gpui::{Context, EventEmitter, IntoElement, Render, Window, div};
 
-    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-    pub struct Gesture {
-        pub id: String,
-        pub name: String,
-        pub points: Vec<[f32; 2]>,
-    }
-
-    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-    pub struct Command {
-        pub kind: String,
-        pub arg: String,
-    }
-
-    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-    pub struct Action {
-        pub name: String,
-        pub gesture: String,
-        pub commands: Vec<Command>,
-    }
-
-    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-    pub struct AppRule {
-        #[serde(default)]
-        pub name: String,
-        #[serde(default)]
-        pub exe: String,
-        #[serde(default, rename = "matchBy")]
-        pub match_by: String,
-        #[serde(default)]
-        pub regex: bool,
-        #[serde(default)]
-        pub ignore: bool,
-        #[serde(default)]
-        pub actions: Vec<Action>,
-    }
-
-    impl AppRule {
-        pub fn label(&self) -> &str {
-            if self.name.is_empty() { &self.exe } else { &self.name }
-        }
-    }
-
-    #[derive(Clone, Debug, Serialize, Deserialize)]
-    pub struct Config {
-        pub enabled: bool,
-        pub button: String,
-        #[serde(rename = "showTrail")]
-        pub show_trail: bool,
-        #[serde(rename = "trailColor")]
-        pub trail_color: String,
-        #[serde(rename = "trailWidth")]
-        pub trail_width: i32,
-        #[serde(rename = "trailOpacity")]
-        pub trail_opacity: i32,
-        #[serde(rename = "initialTimeout")]
-        pub initial_timeout: i32,
-        #[serde(rename = "ignoreFullScreen")]
-        pub ignore_full_screen: bool,
-        pub gestures: Vec<Gesture>,
-        pub apps: Vec<AppRule>,
-    }
-
-    impl Default for Config {
-        fn default() -> Self {
-            Self {
-                enabled: true,
-                button: "right".into(),
-                show_trail: true,
-                trail_color: "#828fff".into(),
-                trail_width: 9,
-                trail_opacity: 80,
-                initial_timeout: 0,
-                ignore_full_screen: true,
-                gestures: Vec::new(),
-                apps: vec![AppRule::default()],
-            }
-        }
-    }
-
-    pub struct CommandKind {
-        pub id: &'static str,
-        pub label: &'static str,
-        pub hint: &'static str,
-        pub options: &'static [(&'static str, &'static str)],
-    }
-
-    pub static COMMAND_KINDS: &[CommandKind] = &[
-        CommandKind { id: "keys", label: "Keyboard shortcut", hint: "ctrl+w", options: &[] },
-        CommandKind { id: "run", label: "Run / open", hint: "notepad", options: &[] },
-    ];
-
-    fn path() -> PathBuf {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("Arke")
-            .join("gesture")
-            .join("gestures.json")
-    }
-
-    pub fn load() -> (Config, Option<String>) {
-        match std::fs::read_to_string(path()) {
-            Ok(text) => match serde_json::from_str(&text) {
-                Ok(config) => (config, None),
-                Err(e) => (Config::default(), Some(format!("Could not read the config: {e}"))),
-            },
-            Err(_) => (Config::default(), None),
-        }
-    }
-
-    pub fn apply_config(config: &Config, _cx: &mut App) -> Result<(), String> {
-        let path = path();
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-        std::fs::write(path, json).map_err(|e| e.to_string())
-    }
+    use crate::gesture::model::{AppRule, Config, Gesture};
 
     pub fn read_ges(_: &Path) -> Result<(Vec<Gesture>, Vec<AppRule>, Vec<String>), String> {
         Err("GestureSign files are not supported yet".into())
