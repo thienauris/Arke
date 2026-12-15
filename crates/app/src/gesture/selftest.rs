@@ -148,6 +148,7 @@ fn keys_into_window(r: &mut Report) {
     }
     let target = Target { hwnd: window, exe: "selftest.exe".into(), ..Target::default() };
     let cmds = [
+        super::model::Command::new("delay", "400"),
         super::model::Command::new("keys", "q"),
         super::model::Command::new("text", "xy"),
         super::model::Command::new("keys", "z"),
