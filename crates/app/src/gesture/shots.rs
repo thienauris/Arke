@@ -37,6 +37,8 @@ impl Render for Shell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .relative()
+            .overflow_hidden()
             .bg(theme::paper())
             .ui_font()
             .text_size(theme::fs_14())
