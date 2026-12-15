@@ -44,6 +44,8 @@ image.workspace = true
 base64.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
+# Gestures: app rules matched by regex
+regex = "1"
 thiserror.workspace = true
 
 # Arke is Windows-only for now; on other targets build.rs stops with a clear message instead of
