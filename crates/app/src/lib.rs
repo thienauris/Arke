@@ -210,6 +210,11 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).is_some_and(|a| clip::is_selftest_arg(a)) {
         return clip::run_selftest(&args[1..]);
     }
+    // `arke.exe --gesture-selftest [report]`: Gestures' self-checks in this process
+    // (`gesture/selftest.rs`).
+    if args.get(1).map(String::as_str) == Some(gesture::selftest::ARG) {
+        return gesture::selftest::run(args.get(2).cloned());
+    }
     // `arke.exe --shot-selftest [report]` runs every Shot part's self-check in child processes;
     // `--shot-selftest-<part>` runs one (`shot/selftest.rs`).
     if args.get(1).is_some_and(|a| shot::selftest::is_arg(a)) {
