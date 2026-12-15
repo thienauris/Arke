@@ -52,8 +52,8 @@ pub(crate) struct EditInit {
 /// What the dialog tells the page.
 #[derive(Clone, Debug)]
 pub(crate) enum EditEvent {
-    /// Saved (or deleted): the whole updated config, `rule` the rule to show.
-    Saved { config: Config, rule: usize, message: String },
+    /// Saved (or deleted): the whole updated config.
+    Saved(Config),
     /// Cancelled.
     Closed,
 }
@@ -331,8 +331,8 @@ impl ActionEditor {
 
     /// A stroke drawn with the gesture button anywhere on screen while the dialog is open
     /// (raw points, as the hook sends them).
-    pub(crate) fn set_drawn(&mut self, raw: &[[f32; 2]], cx: &mut Context<Self>) {
-        self.take(normalize(raw), cx);
+    pub(crate) fn set_drawn(&mut self, raw: Vec<[f32; 2]>, cx: &mut Context<Self>) {
+        self.take(normalize(&raw), cx);
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -343,7 +343,7 @@ impl ActionEditor {
         };
         let cmds: Vec<Command> = self.cmds.iter().map(|c| c.read(cx).command(cx)).collect();
         let mut cfg = self.cfg.clone();
-        let (rule, name) = apply(
+        let _ = apply(
             &mut cfg,
             Save {
                 rule: self.rule,
@@ -357,20 +357,15 @@ impl ActionEditor {
                 cmds,
             },
         );
-        cx.emit(EditEvent::Saved { config: cfg, rule, message: format!("Saved action \"{name}\"") });
+        cx.emit(EditEvent::Saved(cfg));
     }
 
     fn delete(&mut self, cx: &mut Context<Self>) {
         let (Some(i), mut cfg) = (self.index, self.cfg.clone()) else { return };
-        let mut name = String::new();
         if let Some(r) = cfg.apps.get_mut(self.rule).filter(|r| i < r.actions.len()) {
-            name = r.actions.remove(i).name;
+            r.actions.remove(i);
         }
-        cx.emit(EditEvent::Saved {
-            config: cfg,
-            rule: self.rule,
-            message: format!("Deleted action \"{name}\""),
-        });
+        cx.emit(EditEvent::Saved(cfg));
     }
 
     fn add_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
