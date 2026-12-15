@@ -22,7 +22,7 @@ use crate::theme::{self, UiFont as _};
 
 pub(crate) const ARG: &str = "--gesture-shots";
 
-/// The window, in screen pixels.
+/// The window's most, in screen pixels (a small screen gets a smaller window).
 const WIDTH: i32 = 1180;
 const HEIGHT: i32 = 860;
 
@@ -99,10 +99,11 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
             };
             let scale = monitor.dpi.max(96) as f32 / 96.;
             let at = monitor.bounds;
+            let (width, height) = (at.w.min(WIDTH), at.h.min(HEIGHT));
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     point(px(at.x as f32 / scale), px(at.y as f32 / scale)),
-                    size(px(WIDTH as f32 / scale), px(HEIGHT as f32 / scale)),
+                    size(px(width as f32 / scale), px(height as f32 / scale)),
                 ))),
                 titlebar: None,
                 focus: false,
@@ -124,7 +125,7 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                 finish(cx, &dir, vec!["FAIL: the window could not be made".into()], false);
                 return;
             };
-            let origin = (at.x, at.y);
+            let origin = (at.x, at.y, width, height);
             cx.spawn(async move |cx| {
                 let mut lines = Vec::new();
                 let mut ok = true;
@@ -183,8 +184,8 @@ async fn pause(ms: u64, cx: &mut AsyncApp) {
 }
 
 /// The window's place on the real screen, saved as `<name>.png`.
-fn shoot(name: &str, origin: (i32, i32), dir: &Path) -> (String, bool) {
-    let picture = crate::shot::grab_region(crate::shot::Region::new(origin.0, origin.1, WIDTH, HEIGHT));
+fn shoot(name: &str, origin: (i32, i32, i32, i32), dir: &Path) -> (String, bool) {
+    let picture = crate::shot::grab_region(crate::shot::Region::new(origin.0, origin.1, origin.2, origin.3));
     let Some(picture) = picture else {
         return (format!("{name}: FAIL: the screen could not be grabbed"), false);
     };
