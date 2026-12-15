@@ -283,8 +283,10 @@ fn just_shut(at: Option<std::time::Instant>) -> bool {
 /// Whether a command is one the app picker makes (so the editor starts in "Open app").
 fn is_app_command(cmd: &Command) -> bool {
     cmd.kind == "storeapp"
-        || (cmd.kind == "run"
-            && cmd.arg.trim().trim_matches('"').to_ascii_lowercase().ends_with(".lnk"))
+        || (cmd.kind == "run" && {
+            let arg = cmd.arg.trim().trim_matches('"').to_ascii_lowercase();
+            arg.ends_with(".lnk") || (arg.ends_with(".exe") && (arg.contains('\\') || arg.contains('/')))
+        })
 }
 
 /// An app's icon (a placeholder until the Launcher's scan has made it) and name, in a row.
@@ -438,6 +440,18 @@ impl CommandEditor {
     fn browse(&mut self, window: &Window, cx: &mut Context<Self>) {
         let owner = crate::shell::window_ref(window);
         let task = cx.background_executor().spawn(async move { browse_job(owner) });
+        // The icon of a program is made in the background: look again a few times.
+        cx.spawn(async move |this, cx| {
+            for _ in 0..8 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(700))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             if let Ok(Some(path)) = task.await {
                 let _ = this.update(cx, |this, cx| {
@@ -488,6 +502,13 @@ impl CommandEditor {
                 canvas(|_, _, _| (), move |bounds: Bounds<Pixels>, (), _, _| seen.set(bounds))
                     .absolute()
                     .size_full(),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(theme::fs_12())
+                    .text_color(theme::text_subtle())
+                    .child("App to open"),
             )
             .when(chosen, |d| d.child(face))
             .child(
@@ -600,24 +621,60 @@ impl CommandEditor {
             )
             .with_priority(10)
         });
-        div().relative().flex_1().min_w_0().child(button).children(list).into_any_element()
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .child(div().relative().flex_1().min_w_0().child(button).children(list))
+            .child(Button::new("cmd-app-browse", "Browse…").on_click(cx.listener(
+                |this, _: &ClickEvent, window, cx| this.browse_app(window, cx),
+            )))
+            .into_any_element()
+    }
+
+    /// "Browse…" next to "Choose app…": a program or shortcut from the system's box, kept as
+    /// its full path.
+    fn browse_app(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let owner = crate::shell::window_ref(window);
+        let task = cx.background_executor().spawn(async move {
+            apps::pick_file(owner, "Choose an app", "Programs and shortcuts", "*.exe;*.lnk")
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(path)) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let text = format!("\"{}\"", path.display());
+                this.cmd = Command::new("run", &text);
+                this.arg.update(cx, |input, cx| input.set_text(text, cx));
+                this.chooser_open = false;
+                cx.notify();
+            });
+            // Its icon is made in the background: look again a few times.
+            for _ in 0..8 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(700))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// For the pictures of `--gesture-shots`: "Open app" set to this program.
+    pub(crate) fn preview_app(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.enter_open_app(cx);
+        self.cmd = Command::new("run", &format!("\"{path}\""));
+        cx.notify();
     }
 }
 
-#[cfg(windows)]
 fn browse_job(owner: Option<arke_platform::types::WindowRef>) -> Result<Option<PathBuf>, String> {
-    let req = arke_platform::types::PickRequest {
-        title: "Choose a program or file".into(),
-        filter_name: "Programs and shortcuts".into(),
-        patterns: "*.exe;*.lnk;*.bat;*.cmd".into(),
-        folder: None,
-    };
-    arke_platform::windows::picker::pick(&req, owner).map_err(|e| e.to_string())
-}
-
-#[cfg(not(windows))]
-fn browse_job(_: Option<arke_platform::types::WindowRef>) -> Result<Option<PathBuf>, String> {
-    Ok(None)
+    apps::pick_file(owner, "Choose a program or file", "Programs and shortcuts", "*.exe;*.lnk;*.bat;*.cmd")
 }
 
 impl Render for CommandEditor {
@@ -945,6 +1002,15 @@ impl GesturesPage {
         self.open_editor(0, None, Some((stroke, String::new())), window, cx);
         if let Some(editor) = self.editor.clone() {
             editor.update(cx, |editor, cx| editor.preview_app_chooser(window, cx));
+        }
+    }
+
+    /// As [`Self::preview_dialog`], with "Open app" set to a program (no picker open).
+    pub(crate) fn preview_dialog_app(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let stroke = super::recognize::normalize(&[[0., 0.], [40., 100.], [80., 0.]]).unwrap_or_default();
+        self.open_editor(0, None, Some((stroke, String::new())), window, cx);
+        if let Some(editor) = self.editor.clone() {
+            editor.update(cx, |editor, cx| editor.preview_app(path, cx));
         }
     }
 

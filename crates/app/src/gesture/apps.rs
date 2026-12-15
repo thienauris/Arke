@@ -55,8 +55,18 @@ pub(crate) fn app_of(cmd: &Command) -> Option<AppChoice> {
     if let Some(app) = provider().find(id) {
         return Some(app);
     }
-    // A shortcut chosen on another machine or before the scan ends: the file name will do.
-    let is_lnk = id.to_ascii_lowercase().ends_with(".lnk");
+    // A shortcut or program picked with Browse (or before the scan ends): the file name will do,
+    // and the icon is made in the background.
+    let lower = id.to_ascii_lowercase();
+    let is_lnk = lower.ends_with(".lnk");
+    let is_exe = lower.ends_with(".exe") && (id.contains('\\') || id.contains('/'));
+    if is_exe {
+        let title = std::path::Path::new(id)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        return Some(AppChoice { title, id: id.to_owned(), icon: provider().icon_for(id) });
+    }
     if cmd.kind == "storeapp" || is_lnk {
         let title = if is_lnk {
             std::path::Path::new(id)
@@ -66,7 +76,7 @@ pub(crate) fn app_of(cmd: &Command) -> Option<AppChoice> {
         } else {
             id.rsplit(|c: char| c == '!' || c == '.').next().unwrap_or(id).to_owned()
         };
-        return Some(AppChoice { title, id: id.to_owned(), icon: None });
+        return Some(AppChoice { title, id: id.to_owned(), icon: provider().icon_for(id) });
     }
     None
 }
@@ -80,4 +90,32 @@ pub(crate) fn icon_of(app: &AppChoice) -> Option<PathBuf> {
 pub(crate) fn icons_ready() -> bool {
     let all = choices("");
     !all.is_empty() && all.iter().take(14).all(|a| a.icon.is_some())
+}
+
+/// The system's Open file box (off the UI thread: it blocks), for a program or shortcut.
+/// `patterns` as in `*.exe;*.lnk`. `Ok(None)` is a cancel.
+#[cfg(windows)]
+pub(crate) fn pick_file(
+    owner: Option<arke_platform::types::WindowRef>,
+    title: &str,
+    filter: &str,
+    patterns: &str,
+) -> Result<Option<PathBuf>, String> {
+    let req = arke_platform::types::PickRequest {
+        title: title.into(),
+        filter_name: filter.into(),
+        patterns: patterns.into(),
+        folder: None,
+    };
+    arke_platform::windows::picker::pick(&req, owner).map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn pick_file(
+    _: Option<arke_platform::types::WindowRef>,
+    _: &str,
+    _: &str,
+    _: &str,
+) -> Result<Option<PathBuf>, String> {
+    Ok(None)
 }

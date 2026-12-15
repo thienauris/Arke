@@ -277,6 +277,31 @@ impl AppsProvider {
             .collect()
     }
 
+    /// The icon file of any program or shortcut by its path (or an AppUserModelID): the file
+    /// when it was made already, else `None` and it is being made in the background (ask again
+    /// in a moment).
+    pub(crate) fn icon_for(&self, id: &str) -> Option<PathBuf> {
+        static PENDING: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+        let path = self.icon_dir.as_ref()?.join(icon_file_name(id));
+        if path.exists() {
+            return Some(path);
+        }
+        let pending = PENDING.get_or_init(Mutex::default);
+        if pending.lock().insert(id.to_owned()) {
+            let (load, px, id) = (self.icon, self.icon_px, id.to_owned());
+            let target = path;
+            let _ = std::thread::Builder::new().name("launcher-icon".into()).spawn(move || {
+                if let Some(img) = load(&id, px) {
+                    let _ = img.save_png(&target);
+                }
+                if let Some(p) = PENDING.get() {
+                    p.lock().remove(&id);
+                }
+            });
+        }
+        None
+    }
+
     /// The app with this id, when the catalog has it.
     pub(crate) fn find(&self, id: &str) -> Option<AppChoice> {
         let s = self.state.lock();

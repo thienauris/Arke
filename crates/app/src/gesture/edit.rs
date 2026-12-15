@@ -389,6 +389,30 @@ impl ActionEditor {
         cx.emit(EditEvent::Saved(cfg));
     }
 
+    /// "Add app": the system's Open file box for the program's .exe; its file name becomes the
+    /// rule, chosen at once.
+    fn browse_app(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let owner = crate::shell::window_ref(window);
+        let task = cx.background_executor().spawn(async move {
+            super::apps::pick_file(owner, "Choose the program", "Programs (*.exe)", "*.exe")
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(path)) = task.await else {
+                return;
+            };
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let _ = this.update(cx, |this, cx| this.pick_app(&name, cx));
+        })
+        .detach();
+    }
+
+    /// For the pictures of `--gesture-shots`: the first command opens this program.
+    pub(crate) fn preview_app(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Some(c) = self.cmds.first() {
+            c.update(cx, |c, cx| c.preview_app(path, cx));
+        }
+    }
+
     /// A program for the action to apply to: it becomes a rule of its own when saved.
     fn pick_app(&mut self, exe: &str, cx: &mut Context<Self>) {
         let exe = exe.trim();
@@ -670,7 +694,9 @@ impl Render for ActionEditor {
                 )
         });
         let app_row = self.index.is_none().then(|| {
-            div().flex().flex_col().gap(theme::s_4()).child(label("Applies to")).child(
+            div().flex().flex_col().gap(theme::s_4()).child(label("Works in")).child(
+                div().text_size(theme::fs_12()).text_color(theme::text_subtle()).child("Where this gesture works"),
+            ).child(
                 div().flex().flex_wrap().gap(theme::s_4()).children(apps.into_iter().enumerate().map(|(i, a)| {
                     let selected = a == self.app;
                     let v = a.clone();
@@ -682,15 +708,20 @@ impl Render for ActionEditor {
                     ))
                 }))
                 .child(Button::new("gesture-add-app", "Add app").icon(Icon::Plus).on_click(cx.listener(
-                    |t, _: &ClickEvent, _, cx| {
+                    |t, _: &ClickEvent, window, cx| t.browse_app(window, cx),
+                ))),
+            )
+            .child(div().flex().child(
+                Button::new("gesture-running-link", "Pick a running program")
+                    .variant(ButtonVariant::Subtle)
+                    .on_click(cx.listener(|t, _: &ClickEvent, _, cx| {
                         t.add_app_open = !t.add_app_open;
                         if t.add_app_open {
                             t.load_running(cx);
                         }
                         cx.notify();
-                    },
-                ))),
-            )
+                    })),
+            ))
             .children(add_panel)
         });
 

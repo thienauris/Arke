@@ -168,16 +168,27 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                     });
                     pause(300, cx).await;
                     let mode = if dark { "dark" } else { "light" };
-                    let scenes: [(&str, u8, usize, bool); 6] = [
+                    let scenes: [(&str, u8, usize, bool); 7] = [
                         ("actions", 0, 0, false),
                         ("actions-program", 0, 1, false),
                         ("actions-add-program", 0, 0, true),
                         ("gestures", 1, 0, false),
                         ("options", 2, 0, false),
                         ("new-action-app-chooser", 255, 0, false),
+                        ("new-action-app-chosen", 254, 0, false),
                     ];
                     for (name, tab, app, add) in scenes {
-                        if tab == 255 {
+                        if tab == 254 {
+                            cx.update(|cx| {
+                                let _ = handle.update(cx, |_, window, cx| {
+                                    page.update(cx, |page, cx| {
+                                        page.preview(0, 0, false, cx);
+                                        page.preview_dialog_app(r"C:\Windows\System32\notepad.exe", window, cx);
+                                    });
+                                });
+                            });
+                            pause(3000, cx).await;
+                        } else if tab == 255 {
                             // The dialog with the app picker open; the Launcher's scan needs a moment.
                             cx.update(|cx| {
                                 let _ = handle.update(cx, |_, window, cx| {
@@ -200,7 +211,7 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                             pause(700, cx).await;
                         }
                         let (line, good) = shoot(&format!("{name}-{mode}"), origin, &dir);
-                        if tab == 255 {
+                        if tab >= 254 {
                             cx.update(|cx| page.update(cx, |page, cx| page.close_preview(cx)));
                         }
                         lines.push(line);
