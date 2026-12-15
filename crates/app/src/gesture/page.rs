@@ -1,9 +1,6 @@
 //! ported from GestureSign Go (owner's own project): `view.go`.
 //! Settings › Gestures: one stateful view with three tabs, Actions / Gestures / Options.
 //!
-//! The model, config, commands and action editor come from the other `gesture` files. Until
-//! those land, [`stand_in`] has the few items this page uses; switching to the real ones is the
-//! one `use self::stand_in as gest;` line below.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -11,16 +8,15 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Entity, Hsla, PathBuilder,
-    PathPromptOptions, Pixels, Render, SharedString, Subscription, Window, canvas, deferred, div,
-    point, prelude::*, px, svg,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Hsla, KeyBinding,
+    PathBuilder, Pixels, Render, SharedString, Subscription, Window, actions, canvas, deferred,
+    div, point, prelude::*, px, svg,
 };
 
-use self::stand_in as gest;
-use self::gest::{ActionEditor, EditEvent, EditInit};
 use super::app;
+use super::edit::{ActionEditor, EditEvent, EditInit};
+use super::import;
 use super::commands::{COMMAND_KINDS, kind_of};
-use super::config;
 use super::model::{Action, AppRule, Command, Config, Gesture};
 use crate::assets::Icon;
 use crate::components::{
@@ -44,6 +40,7 @@ fn select(
     selected: usize,
     open: bool,
     toggle: Toggle,
+    close: Toggle,
     pick: Pick,
 ) -> AnyElement {
     let label = labels.get(selected).cloned().unwrap_or_default();
@@ -92,7 +89,9 @@ fn select(
                     .scrolls(true)
                     .max_h(theme::scaled_px(320.))
                     .min_w(theme::scaled_px(220.))
-                    .children(options),
+                    .children(options)
+                    .into_div()
+                    .on_mouse_down_out(move |_, window, cx| close(window, cx)),
             ),
         )
         .with_priority(10)
@@ -212,12 +211,30 @@ pub(crate) struct CommandEditor {
     cmd: Command,
     kind_open: bool,
     option_open: bool,
+    /// When a press outside shut a list: the press on its own button comes right after and must
+    /// not open it again.
+    kind_shut: Option<std::time::Instant>,
+    option_shut: Option<std::time::Instant>,
+    focus: FocusHandle,
     arg: Entity<TextInput>,
     _sub: Subscription,
 }
 
+actions!(gesture_command, [CloseLists]);
+
+/// The key context while a list is open, so Esc closes it before the dialog around it.
+const OPEN_CONTEXT: &str = "GestureCommandOpen";
+
+fn just_shut(at: Option<std::time::Instant>) -> bool {
+    at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(300))
+}
+
 impl CommandEditor {
     pub(crate) fn new(cmd: Command, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        static BOUND: std::sync::Once = std::sync::Once::new();
+        BOUND.call_once(|| {
+            cx.bind_keys([KeyBinding::new("escape", CloseLists, Some(OPEN_CONTEXT))]);
+        });
         let kind = kind_of(&cmd.kind);
         let arg = cx.new(|cx| {
             let mut input = TextInput::new(kind.hint, cx).key_stop();
@@ -234,6 +251,9 @@ impl CommandEditor {
             cmd,
             kind_open: false,
             option_open: false,
+            kind_shut: None,
+            option_shut: None,
+            focus: cx.focus_handle(),
             arg,
             _sub: sub,
         }
@@ -263,16 +283,30 @@ impl Render for CommandEditor {
         let kinds: Vec<String> = COMMAND_KINDS.iter().map(|k| k.label.to_owned()).collect();
         let at = COMMAND_KINDS.iter().position(|k| k.id == kind.id).unwrap_or(0);
         let kind_select = {
-            let (v1, v2) = (view.clone(), view.clone());
+            let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
             select(
                 "cmd-kind",
                 &kinds,
                 at,
                 self.kind_open,
-                Rc::new(move |_: &mut Window, cx: &mut App| {
-                    v1.update(cx, |this, cx| {
-                        this.kind_open = !this.kind_open;
+                Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let focus = v1.update(cx, |this, cx| {
+                        if !just_shut(this.kind_shut) {
+                            this.kind_open = !this.kind_open;
+                            this.option_open = false;
+                        }
                         cx.notify();
+                        this.focus.clone()
+                    });
+                    window.focus(&focus, cx);
+                }),
+                Rc::new(move |_: &mut Window, cx: &mut App| {
+                    v3.update(cx, |this, cx| {
+                        if this.kind_open {
+                            this.kind_open = false;
+                            this.kind_shut = Some(std::time::Instant::now());
+                            cx.notify();
+                        }
                     });
                 }),
                 Rc::new(move |ix: usize, _: &mut Window, cx: &mut App| {
@@ -291,16 +325,30 @@ impl Render for CommandEditor {
                 .iter()
                 .position(|o| o.id == self.cmd.arg)
                 .unwrap_or(0);
-            let (v1, v2) = (view.clone(), view);
+            let (v1, v2, v3) = (view.clone(), view.clone(), view);
             Some(select(
                 "cmd-option",
                 &labels,
                 chosen,
                 self.option_open,
-                Rc::new(move |_: &mut Window, cx: &mut App| {
-                    v1.update(cx, |this, cx| {
-                        this.option_open = !this.option_open;
+                Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let focus = v1.update(cx, |this, cx| {
+                        if !just_shut(this.option_shut) {
+                            this.option_open = !this.option_open;
+                            this.kind_open = false;
+                        }
                         cx.notify();
+                        this.focus.clone()
+                    });
+                    window.focus(&focus, cx);
+                }),
+                Rc::new(move |_: &mut Window, cx: &mut App| {
+                    v3.update(cx, |this, cx| {
+                        if this.option_open {
+                            this.option_open = false;
+                            this.option_shut = Some(std::time::Instant::now());
+                            cx.notify();
+                        }
                     });
                 }),
                 Rc::new(move |ix: usize, _: &mut Window, cx: &mut App| {
@@ -322,7 +370,15 @@ impl Render for CommandEditor {
                     .into_any_element(),
             )
         };
+        let open = self.kind_open || self.option_open;
         div()
+            .track_focus(&self.focus)
+            .when(open, |d| d.key_context(OPEN_CONTEXT))
+            .on_action(cx.listener(|this, _: &CloseLists, _, cx| {
+                this.kind_open = false;
+                this.option_open = false;
+                cx.notify();
+            }))
             .flex()
             .items_center()
             .gap(theme::s_8())
@@ -490,6 +546,23 @@ impl GesturesPage {
         cx.notify();
     }
 
+    /// For the pictures of `--gesture-shots`: shows a tab (0 Actions, 1 Gestures, 2 Options), the
+    /// app picked in the list, and made-up running programs when the "add" panel is open.
+    pub(crate) fn preview(&mut self, tab: u8, app: usize, add_app: bool, cx: &mut Context<Self>) {
+        self.tab = match tab {
+            0 => Tab::Actions,
+            1 => Tab::Gestures,
+            _ => Tab::Options,
+        };
+        self.app_sel = app.min(self.cfg.apps.len().saturating_sub(1));
+        self.add_app_open = add_app;
+        self.running = ["chrome.exe", "Code.exe", "explorer.exe", "Notepad.exe", "Spotify.exe"]
+            .map(str::to_owned)
+            .to_vec();
+        self.last = Some("Right (97% match) in chrome.exe -> Next tab".to_owned());
+        cx.notify();
+    }
+
     /// Looks at what the stroke thread left behind (a recorded shape, the status line, a stroke
     /// nothing matched). Called by a timer on the UI thread.
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -648,7 +721,7 @@ impl GesturesPage {
 
     /// Lists the programs that have a window (in the background: it asks `tasklist`).
     fn load_running(&mut self, cx: &mut Context<Self>) {
-        let task = cx.background_executor().spawn(async move { running_apps() });
+        let task = cx.background_executor().spawn(async move { super::commands::running_apps() });
         cx.spawn(async move |this, cx| {
             let apps = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -684,10 +757,12 @@ impl GesturesPage {
             window,
             |this, _, event: &EditEvent, window, cx| {
                 match event {
-                    EditEvent::Saved(cfg) => {
-                        this.cfg = cfg.clone();
+                    EditEvent::Saved { config, rule, message } => {
+                        this.cfg = config.clone();
+                        this.app_sel = (*rule).min(this.cfg.apps.len().saturating_sub(1));
                         this.sync_names(window, cx);
                         this.commit(cx);
+                        this.set_last(message.clone(), cx);
                     }
                     EditEvent::Closed => {}
                 }
@@ -701,79 +776,41 @@ impl GesturesPage {
         cx.notify();
     }
 
-    fn export(&mut self, cx: &mut Context<Self>) {
-        let dir = home_dir();
-        let chosen = cx.prompt_for_new_path(&dir, Some("Arke-gestures.json"));
-        let json = serde_json::to_string_pretty(&self.cfg);
+    fn export(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let owner = crate::shell::window_ref(window);
+        let cfg = self.cfg.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { export_job(owner, &cfg) });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = chosen.await else {
-                return;
-            };
-            let result = json
-                .map_err(|e| e.to_string())
-                .and_then(|json| std::fs::write(&path, json).map_err(|e| e.to_string()));
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => this.set_last(format!("Exported to {}", path.display()), cx),
-                    Err(e) => this.set_error(format!("Could not export: {e}"), cx),
-                }
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Some(path)) => this.set_last(format!("Exported to {}", path.display()), cx),
+                Ok(None) => {}
+                Err(e) => this.set_error(format!("Could not export: {e}"), cx),
             });
         })
         .detach();
     }
 
-    fn import(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
+    fn import(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let owner = crate::shell::window_ref(window);
+        let current = self.cfg.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { import_job(owner, &current) });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| this.read_import(&path, cx));
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Some((name, config, notes))) => {
+                    this.pending = Some(PendingImport { name, config, notes });
+                    cx.notify();
+                }
+                Ok(None) => {}
+                Err(e) => this.set_error(format!("Not a usable file: {e}"), cx),
+            });
         })
         .detach();
-    }
-
-    /// Reads a GestureSign `.ges` or a JSON backup, and asks what to do with it.
-    fn read_import(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let is_ges = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("ges"));
-        let read: Result<(Config, Vec<String>), String> = if is_ges {
-            gest::read_ges(path).map(|(gestures, mut apps, notes)| {
-                if apps.first().is_none_or(|r| !r.exe.is_empty()) {
-                    apps.insert(0, AppRule::default());
-                }
-                let mut config = self.cfg.clone();
-                config.gestures = gestures;
-                config.apps = apps;
-                (config, notes)
-            })
-        } else {
-            config::read_config(path).map(|config| (config, Vec::new()))
-        };
-        match read {
-            Ok((config, notes)) => {
-                self.pending = Some(PendingImport {
-                    name,
-                    config,
-                    notes,
-                });
-            }
-            Err(e) => self.err = Some(format!("Not a usable file: {e}")),
-        }
-        cx.notify();
     }
 
     fn apply_import(&mut self, merge: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -782,7 +819,7 @@ impl GesturesPage {
         };
         let mut config = pending.config;
         if merge {
-            config = gest::merge_config(&self.cfg, &config);
+            config = import::merge_config(&self.cfg, &config);
         }
         let mut text = format!("Imported {}", pending.name);
         if !pending.notes.is_empty() {
@@ -800,10 +837,31 @@ impl GesturesPage {
     }
 }
 
-fn home_dir() -> PathBuf {
-    std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+/// Asks where to save, then saves. Runs off the UI thread (the dialog blocks).
+fn export_job(
+    owner: Option<arke_platform::types::WindowRef>,
+    cfg: &Config,
+) -> Result<Option<PathBuf>, String> {
+    match import::pick_export_path(owner)? {
+        Some(path) => import::write_export(&path, cfg).map(|()| Some(path)),
+        None => Ok(None),
+    }
+}
+
+/// Asks for a file and reads it: its name, the config in it and what was skipped.
+fn import_job(
+    owner: Option<arke_platform::types::WindowRef>,
+    current: &Config,
+) -> Result<Option<(String, Config, Vec<String>)>, String> {
+    let Some(path) = import::pick_import(owner)? else {
+        return Ok(None);
+    };
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (config, notes) = import::read_import(&path, current)?;
+    Ok(Some((name, config, notes)))
 }
 
 fn parse_hex(text: &str) -> Option<u32> {
@@ -811,42 +869,6 @@ fn parse_hex(text: &str) -> Option<u32> {
     (digits.len() == 6)
         .then(|| u32::from_str_radix(digits, 16).ok())
         .flatten()
-}
-
-/// The programs that have a window, by exe name, sorted.
-fn running_apps() -> Vec<String> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        let Ok(out) = std::process::Command::new("tasklist")
-            .args(["/v", "/fo", "csv", "/nh"])
-            .creation_flags(0x0800_0000)
-            .output()
-        else {
-            return Vec::new();
-        };
-        let text = String::from_utf8_lossy(&out.stdout);
-        let mut exes: Vec<String> = text
-            .lines()
-            .filter_map(|line| {
-                let fields: Vec<&str> = line.trim().trim_matches('"').split("\",\"").collect();
-                let exe = fields.first()?;
-                let title = fields.last()?;
-                (!title.is_empty()
-                    && *title != "N/A"
-                    && exe.to_ascii_lowercase().ends_with(".exe")
-                    && !exe.eq_ignore_ascii_case("arke.exe"))
-                .then(|| (*exe).to_owned())
-            })
-            .collect();
-        exes.sort_by_key(|e| e.to_ascii_lowercase());
-        exes.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-        exes
-    }
-    #[cfg(not(windows))]
-    {
-        Vec::new()
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1692,10 +1714,10 @@ impl GesturesPage {
                 .flex()
                 .gap(theme::s_8())
                 .child(Button::new("gest-export", "Export…").on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| this.export(cx),
+                    |this, _: &ClickEvent, window, cx| this.export(window, cx),
                 )))
                 .child(Button::new("gest-import", "Import…").on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| this.import(cx),
+                    |this, _: &ClickEvent, window, cx| this.import(window, cx),
                 )))
                 .into_any_element(),
         )];
@@ -1784,61 +1806,5 @@ impl Render for GesturesPage {
             .children(status)
             .child(body)
             .children(self.editor.clone())
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// What this page needs from the other gesture files, as they are written to the shared API.
-// Replace this module (the `use self::stand_in as gest;` line above) with the real paths once
-// they are on main.
-// ---------------------------------------------------------------------------------------------
-
-mod stand_in {
-    use std::path::Path;
-
-    use gpui::{Context, EventEmitter, IntoElement, Render, Window, div};
-
-    use crate::gesture::model::{AppRule, Config, Gesture};
-
-    pub fn read_ges(_: &Path) -> Result<(Vec<Gesture>, Vec<AppRule>, Vec<String>), String> {
-        Err("GestureSign files are not supported yet".into())
-    }
-
-    pub fn merge_config(dst: &Config, src: &Config) -> Config {
-        let mut out = dst.clone();
-        out.gestures.extend(src.gestures.iter().cloned());
-        out.apps.extend(src.apps.iter().skip(1).cloned());
-        out
-    }
-
-    pub struct EditInit {
-        pub config: Config,
-        pub rule: usize,
-        pub index: Option<usize>,
-        pub stroke: Option<Vec<[f32; 2]>>,
-        pub stroke_exe: String,
-    }
-
-    pub enum EditEvent {
-        Saved(Config),
-        Closed,
-    }
-
-    pub struct ActionEditor;
-
-    impl ActionEditor {
-        pub fn new(_: EditInit, _: &mut Window, _: &mut Context<Self>) -> Self {
-            Self
-        }
-
-        pub fn set_drawn(&mut self, _: Vec<[f32; 2]>, _: &mut Context<Self>) {}
-    }
-
-    impl EventEmitter<EditEvent> for ActionEditor {}
-
-    impl Render for ActionEditor {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-        }
     }
 }

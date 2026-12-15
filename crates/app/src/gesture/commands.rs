@@ -290,6 +290,12 @@ pub fn shell_line(s: &str) -> (String, Option<std::path::PathBuf>) {
 
 // ---- Win32 ----
 
+/// Exe names of the programs with a visible titled window, sorted; this program left out (the
+/// Go version's `runningApps`, for "add a program").
+pub fn running_apps() -> Vec<String> {
+    sys::running_apps()
+}
+
 mod sys {
     use super::{WinMessage, brightness_target, shell_line};
     use std::ffi::c_void;
@@ -451,6 +457,33 @@ mod sys {
             return BOOL(0);
         }
         BOOL(1)
+    }
+
+    unsafe extern "system" fn list_cb(h: HWND, lp: LPARAM) -> BOOL {
+        // SAFETY: lp is the &mut Vec that running_apps keeps alive during EnumWindows.
+        let out = unsafe { &mut *(lp.0 as *mut Vec<String>) };
+        // SAFETY: plain query.
+        if unsafe { IsWindowVisible(h) }.as_bool() && !window_title(h).is_empty() {
+            let exe = exe_of(h);
+            if !exe.is_empty() {
+                out.push(exe);
+            }
+        }
+        BOOL(1)
+    }
+
+    pub fn running_apps() -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        // SAFETY: out outlives the synchronous enumeration.
+        let _ = unsafe { EnumWindows(Some(list_cb), LPARAM(&mut out as *mut Vec<String> as isize)) };
+        let own = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        out.retain(|e| !e.eq_ignore_ascii_case(&own));
+        out.sort_by_key(|e| e.to_lowercase());
+        out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        out
     }
 
     /// Brings up the first visible window whose title contains `s`, or whose program is `s`.
