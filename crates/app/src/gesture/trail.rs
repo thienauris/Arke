@@ -161,6 +161,8 @@ mod win {
         shown: bool,
         /// Everything drawn since the window was shown.
         drawn: Option<Rect>,
+        /// The last error Windows gave for a picture update, for the self-test.
+        pub last_error: Option<String>,
     }
 
     // SAFETY: only ever used by the thread that owns it; the raw pointers are its own bitmap.
@@ -214,6 +216,7 @@ mod win {
                     last: (0, 0),
                     shown: false,
                     drawn: None,
+                    last_error: None,
                 })
             }
         }
@@ -367,7 +370,7 @@ mod win {
 
         /// Sends the rectangle `dirty` of the bitmap to the screen. The first send after showing
         /// carries the window's position and size.
-        fn push(&self, dirty: Rect, first: bool) {
+        fn push(&mut self, dirty: Rect, first: bool) {
             let at = POINT { x: self.ox, y: self.oy };
             let size = SIZE { cx: self.w, cy: self.h };
             let from = POINT { x: 0, y: 0 };
@@ -386,9 +389,8 @@ mod win {
                 prcDirty: &raw const area,
             };
             // SAFETY: every pointer is to a local that outlives the call; the DC is ours.
-            unsafe {
-                let _ = UpdateLayeredWindowIndirect(self.hwnd, &raw const info);
-            }
+            let done = unsafe { UpdateLayeredWindowIndirect(self.hwnd, &raw const info) };
+            self.last_error = done.err().map(|e| e.to_string());
         }
     }
 
@@ -415,7 +417,7 @@ mod tests {
     fn segment_is_solid_inside_soft_at_the_edge_and_clear_outside() {
         let mut px = surface(100, 40);
         let mut c = Canvas { px: &mut px, w: 100, h: 40 };
-        let dirty = c.segment((10.0, 20.0), (90.0, 20.0), 8.0, 0xFF8000).unwrap();
+        let dirty = c.segment((10.0, 20.3), (90.0, 20.3), 8.0, 0xFF8000).unwrap();
         assert!(dirty.l <= 5 && dirty.r >= 95 && dirty.t <= 16 && dirty.b >= 24);
         let at = |x: usize, y: usize| px[y * 100 + x];
         // The middle of the line is fully covered, in the premultiplied colour.
@@ -516,6 +518,8 @@ mod tests {
             trail.to(x0 + i * 10, y);
         }
         assert!(trail.is_shown());
+        assert_eq!(trail.last_error, None, "UpdateLayeredWindow");
+        eprintln!("virtual screen {ox},{oy} {w}x{h}");
         let during = grab(ox + 200, y);
         assert!(magenta(&during, 4, 14), "line centre: {:?}", during.get_pixel(4, 14));
         assert!(!magenta(&during, 4, 0), "well off the line: {:?}", during.get_pixel(4, 0));
