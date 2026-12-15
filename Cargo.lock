@@ -316,6 +316,7 @@ dependencies = [
  "percent-encoding",
  "proptest",
  "raw-window-handle",
+ "regex",
  "rust-i18n",
  "serde",
  "serde_json",

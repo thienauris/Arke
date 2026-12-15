@@ -555,6 +555,8 @@ fn app_main(mut args: Args) {
             shot::init(cx);
             // Clip's edge panel and its key (Alt+C); only the resident Arke shows it.
             clip::init(cx, &services);
+            // Gestures: the mouse hook (a button drawn as a stroke) and its actions.
+            gesture::app::init(cx);
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);
