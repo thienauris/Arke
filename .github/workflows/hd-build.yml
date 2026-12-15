@@ -93,7 +93,7 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'gesture-shots'
           New-Item -ItemType Directory -Force $out | Out-Null
           $p = Start-Process target/release/arke.exe -ArgumentList '--gesture-shots', $out -PassThru
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output '::error::gesture shots hung'; exit 1 }
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Output '::error::gesture shots hung'; exit 1 }
           $report = Join-Path $out 'report.txt'
           if (Test-Path $report) {
             Get-Content $report -Encoding utf8 | ForEach-Object {

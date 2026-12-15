@@ -266,6 +266,8 @@ pub(crate) struct CommandEditor {
     arg: Entity<TextInput>,
     search: Entity<TextInput>,
     results: Vec<AppChoice>,
+    /// Where the app button was drawn last, to see how much room the list has.
+    button_bounds: Rc<Cell<Bounds<Pixels>>>,
     _subs: [Subscription; 2],
 }
 
@@ -345,6 +347,7 @@ impl CommandEditor {
             arg,
             search,
             results: Vec::new(),
+            button_bounds: Rc::default(),
             _subs: subs,
         }
     }
@@ -393,7 +396,7 @@ impl CommandEditor {
         window.focus(&self.search.focus_handle(cx), cx);
         // The Launcher's scan may still be running: look again while the list is open.
         cx.spawn(async move |this, cx| {
-            for _ in 0..24 {
+            for _ in 0..60 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(500))
                     .await;
@@ -455,8 +458,10 @@ impl CommandEditor {
         let face = app_face(app.as_ref(), 18.);
         let label = app.as_ref().map_or("Choose app…".to_owned(), |a| a.title.clone());
         let chosen = app.is_some();
+        let seen = Rc::clone(&self.button_bounds);
         let button = div()
             .id("cmd-app-button")
+            .relative()
             .h(theme::h_ctl())
             .px(theme::s_12())
             .flex()
@@ -479,6 +484,11 @@ impl CommandEditor {
                     this.open_chooser(window, cx);
                 }
             }))
+            .child(
+                canvas(|_, _, _| (), move |bounds: Bounds<Pixels>, (), _, _| seen.set(bounds))
+                    .absolute()
+                    .size_full(),
+            )
             .when(chosen, |d| d.child(face))
             .child(
                 div()
@@ -525,8 +535,30 @@ impl CommandEditor {
                 .collect();
             let empty = rows.is_empty();
             let view = cx.entity();
+            // Room above and below the button, in the window: the list opens where there is
+            // more when the lower side can't hold six rows, and is only as tall as that room
+            // (but never under six rows, then it scrolls).
+            let at = self.button_bounds.get();
+            let (top, bottom) = (f32::from(at.origin.y), f32::from(at.origin.y + at.size.height));
+            let margin = f32::from(theme::s_12());
+            let gap = f32::from(theme::s_4());
+            let row = f32::from(theme::h_ctl_md());
+            let chrome = f32::from(theme::h_ctl()) + f32::from(theme::s_8()) + 2. * f32::from(theme::menu_inset());
+            let window_h = f32::from(window.viewport_size().height);
+            let below = window_h - bottom - gap - margin;
+            let above = top - gap - margin;
+            let need = chrome + 6. * row;
+            let known = at.size.height > px(0.);
+            let flip = known && below < need && above > below;
+            let room = if !known { f32::MAX } else if flip { above } else { below };
+            let list_max = (room - chrome).max(6. * row).min(f32::from(theme::scaled_px(280.)));
             deferred(
-                div().absolute().top(theme::h_ctl() + theme::s_4()).left_0().child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .when(flip, |d| d.bottom(theme::h_ctl() + theme::s_4()))
+                    .when(!flip, |d| d.top(theme::h_ctl() + theme::s_4()))
+                    .child(
                     Dropdown::new("cmd-app-list", self.results.len())
                         .w(theme::scaled_px(380.))
                         .into_div()
@@ -548,7 +580,7 @@ impl CommandEditor {
                         .child(
                             div()
                                 .id("cmd-app-scroll")
-                                .max_h(theme::scaled_px(280.))
+                                .max_h(px(list_max))
                                 .overflow_y_scroll()
                                 .flex()
                                 .flex_col()

@@ -22,9 +22,10 @@ use crate::theme::{self, UiFont as _};
 
 pub(crate) const ARG: &str = "--gesture-shots";
 
-/// The window's most, in screen pixels (a small screen gets a smaller window).
-const WIDTH: i32 = 1180;
-const HEIGHT: i32 = 860;
+/// The window as the owner's screen shows it (1080p at 150%): 1232 x 720 at the interface scale
+/// of 100%. A smaller screen gets the same layout at a smaller interface scale, 80% at least.
+const WIDTH: i32 = 1232;
+const HEIGHT: i32 = 720;
 
 static PASSED: AtomicBool = AtomicBool::new(false);
 
@@ -99,7 +100,13 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
             };
             let scale = monitor.dpi.max(96) as f32 / 96.;
             let at = monitor.bounds;
-            let (width, height) = (at.w.min(WIDTH), at.h.min(HEIGHT));
+            let pct = ((at.w * 100 / WIDTH).min(at.h * 100 / HEIGHT)).clamp(80, 100) as u32;
+            let (width, height) = (
+                (WIDTH * pct as i32 / 100).min(at.w),
+                (HEIGHT * pct as i32 / 100).min(at.h),
+            );
+            SettingsStore::global(cx).update(cx, |store, cx| store.update(|s| s.ui_scale = pct, cx));
+            super::apps::warm();
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     point(px(at.x as f32 / scale), px(at.y as f32 / scale)),
@@ -178,7 +185,14 @@ pub(crate) fn run(out: Option<String>) -> ExitCode {
                                     });
                                 });
                             });
-                            pause(4000, cx).await;
+                            // The Launcher's scan and its icons take a while on a fresh machine.
+                            for _ in 0..50 {
+                                if super::apps::icons_ready() {
+                                    break;
+                                }
+                                pause(500, cx).await;
+                            }
+                            pause(800, cx).await;
                         } else {
                             cx.update(|cx| page.update(cx, |page, cx| page.preview(tab, app, add, cx)));
                             pause(700, cx).await;

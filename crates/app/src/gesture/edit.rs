@@ -723,36 +723,46 @@ impl Render for ActionEditor {
             .key_context(CONTEXT)
             .focus_scope(&self.focus)
             .on_action(cx.listener(|_, _: &EditCancel, _, cx| cx.emit(EditEvent::Closed)))
+            .max_h(window.viewport_size().height - theme::s_32())
             .child(
                 div()
-                    .flex()
-                    .gap(theme::s_16())
-                    .child(self.draw_pad(cx))
-                    .child(gesture_col),
-            )
-            .child(div().flex().flex_col().gap(theme::s_4()).child(label("Action name")).child(field(&self.name, window, cx)))
-            .children(app_row)
-            .child(
-                div()
+                    .id("gesture-edit-body")
                     .flex()
                     .flex_col()
-                    .gap(theme::s_8())
-                    .child(label("Commands"))
-                    .children(cmd_rows)
-                    .child(div().flex().child(
-                        Button::new("gesture-cmd-add", "Add command").icon(Icon::Plus).on_click(cx.listener(
-                            |t, _: &ClickEvent, w, cx| t.add_command(w, cx),
-                        )),
-                    )),
+                    .gap(theme::dialog_gap())
+                    .min_h_0()
+                    .overflow_y_scroll()
+            .child(
+                        div()
+                            .flex()
+                            .gap(theme::s_16())
+                            .child(self.draw_pad(cx))
+                            .child(gesture_col),
+                    )
+                    .child(div().flex().flex_col().gap(theme::s_4()).child(label("Action name")).child(field(&self.name, window, cx)))
+                    .children(app_row)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(theme::s_8())
+                            .child(label("Commands"))
+                            .children(cmd_rows)
+                            .child(div().flex().child(
+                                Button::new("gesture-cmd-add", "Add command").icon(Icon::Plus).on_click(cx.listener(
+                                    |t, _: &ClickEvent, w, cx| t.add_command(w, cx),
+                                )),
+                            )),
+                    )
+                    .when(self.index.is_some(), |d| {
+                        d.child(div().flex().child(
+                            Button::new("gesture-delete", "Delete action")
+                                .variant(ButtonVariant::DangerOutline)
+                                .on_click(cx.listener(|t, _: &ClickEvent, _, cx| t.delete(cx))),
+                        ))
+                    })
+                    .when_some(self.error.clone(), |d, e| d.child(error_line(e)))
             )
-            .when(self.index.is_some(), |d| {
-                d.child(div().flex().child(
-                    Button::new("gesture-delete", "Delete action")
-                        .variant(ButtonVariant::DangerOutline)
-                        .on_click(cx.listener(|t, _: &ClickEvent, _, cx| t.delete(cx))),
-                ))
-            })
-            .when_some(self.error.clone(), |d, e| d.child(error_line(e)))
             .buttons(DialogButtons::new(
                 Button::new("gesture-edit-cancel", "Cancel")
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(EditEvent::Closed))),

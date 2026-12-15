@@ -75,3 +75,9 @@ pub(crate) fn app_of(cmd: &Command) -> Option<AppChoice> {
 pub(crate) fn icon_of(app: &AppChoice) -> Option<PathBuf> {
     app.icon.clone()
 }
+
+/// Whether the first apps of the list have their icons (the pictures wait for it).
+pub(crate) fn icons_ready() -> bool {
+    let all = choices("");
+    !all.is_empty() && all.iter().take(14).all(|a| a.icon.is_some())
+}
