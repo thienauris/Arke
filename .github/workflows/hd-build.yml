@@ -36,6 +36,16 @@ jobs:
           shared-key: hd-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      # TEMP (hd/phone-netqr): rustfmt the phone files and publish the patch.
+      - name: fmt phone (temp)
+        shell: bash
+        run: |
+          rustfmt --edition 2024 crates/app/src/phone/net.rs crates/app/src/phone/qr.rs || true
+          git diff > fmt.patch; cat fmt.patch
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fmt-patch
+          path: fmt.patch
       # No --locked: a branch may add a dependency without having run cargo to update Cargo.lock.
       - name: build
         shell: bash
@@ -59,6 +69,12 @@ jobs:
           path: target/release/arke.exe
           if-no-files-found: error
           retention-days: 7
+      - name: test phone
+        run: 'cargo test --release -p arke-app --lib phone:: -- --test-threads=1'
+      - name: clippy phone (temp)
+        continue-on-error: true
+        shell: bash
+        run: cargo clippy --release -p arke-app --lib --tests --message-format=short 2>&1 | grep -E 'phone[/\\]' || true
       - name: test gesture
         run: 'cargo test --release -p arke-app --lib gesture:: -- --test-threads=1'
       # Gestures: the default config, the recognizer on made-up strokes, keys into a test window, the hook.
