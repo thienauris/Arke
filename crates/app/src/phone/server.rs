@@ -83,6 +83,12 @@ pub struct Transfer {
 /// How many finished transfers stay listed.
 const KEEP_FINISHED: usize = 50;
 
+/// A request for a file the same phone fetched this recently joins that transfer instead of
+/// adding a row. Android's Chrome fetches a tapped file once itself and then hands the link to
+/// the download manager, which fetches it again (and may probe or resume with ranges): for the
+/// user that is one download.
+const MERGE_WINDOW: Duration = Duration::from_secs(60);
+
 /// A transfer with what the server needs to merge requests into it. A file download can span
 /// several requests: download managers split a big file into parallel range requests and resume
 /// a broken one with a range request. Requests with the same key are one transfer.
@@ -96,6 +102,10 @@ struct Rec {
     parts: u32,
     /// A request ended before moving everything it promised.
     broken: bool,
+    /// When it last settled (done or failed); `None` while running.
+    ended: Option<Instant>,
+    /// It was done before a later request joined it: a repeat that breaks off doesn't undo that.
+    done_before: bool,
 }
 
 impl Rec {
@@ -230,6 +240,8 @@ impl Hub {
             moved: Arc::new(AtomicU64::new(0)),
             parts: 0,
             broken: false,
+            ended: None,
+            done_before: false,
         });
         self.notify();
         id
@@ -244,8 +256,10 @@ impl Hub {
     }
 
     /// Registers one request of a transfer. A request joins the newest transfer with the same
-    /// (non-empty) key while that one runs, or when it failed and this request resumes it
-    /// (`offset > 0`).
+    /// (non-empty) key (the same file for the same phone) while that one runs, or when it
+    /// settled less than [`MERGE_WINDOW`] ago: a repeat or a resume of a download is the same
+    /// row. A repeat from the start counts its own bytes (the progress is the latest
+    /// request's); a resume of a broken download carries on from what arrived.
     pub(crate) fn begin(&self, new: NewTransfer) -> TransferHandle {
         let handle = {
             let mut list = self.transfers.lock();
@@ -253,15 +267,27 @@ impl Hub {
                 None
             } else {
                 list.iter_mut().rev().find(|r| r.key == new.key).and_then(|r| {
-                    let resumable = matches!(r.t.state, TransferState::Failed(_)) && new.offset > 0;
-                    (r.t.state == TransferState::Running || resumable).then(|| {
+                    let recent = r.ended.is_some_and(|at| at.elapsed() < MERGE_WINDOW);
+                    if r.t.state == TransferState::Running {
                         r.parts += 1;
-                        r.t.state = TransferState::Running;
-                        TransferHandle {
-                            id: r.t.id,
-                            moved: Arc::clone(&r.moved),
-                            changed: Arc::clone(&self.progress_changed),
+                    } else if recent {
+                        let resume = new.offset > 0 && matches!(r.t.state, TransferState::Failed(_));
+                        r.done_before |= r.t.state == TransferState::Done;
+                        if !resume {
+                            r.base = new.offset;
+                            r.moved = Arc::new(AtomicU64::new(0));
                         }
+                        r.parts = 1;
+                        r.broken = false;
+                        r.ended = None;
+                        r.t.state = TransferState::Running;
+                    } else {
+                        return None;
+                    }
+                    Some(TransferHandle {
+                        id: r.t.id,
+                        moved: Arc::clone(&r.moved),
+                        changed: Arc::clone(&self.progress_changed),
                     })
                 })
             };
@@ -285,6 +311,8 @@ impl Hub {
                     moved: Arc::clone(&moved),
                     parts: 1,
                     broken: false,
+                    ended: None,
+                    done_before: false,
                 });
                 trim(&mut list);
                 TransferHandle { id, moved, changed: Arc::clone(&self.progress_changed) }
@@ -313,7 +341,15 @@ impl Hub {
                 None
             } else {
                 let covered = r.t.total.is_some_and(|total| r.progress() >= total);
+                r.ended = Some(Instant::now());
                 if (r.key.is_empty() && ok) || (!r.key.is_empty() && covered) {
+                    r.t.state = TransferState::Done;
+                    Some(r.snapshot())
+                } else if r.done_before {
+                    // A repeat of a finished download broke off (a probe, a cancelled second
+                    // fetch): the file did arrive, the row stays done.
+                    r.base = r.t.total.unwrap_or(r.base);
+                    r.moved = Arc::new(AtomicU64::new(0));
                     r.t.state = TransferState::Done;
                     Some(r.snapshot())
                 } else if !r.key.is_empty() && !r.broken {
@@ -1083,6 +1119,15 @@ fn download(inner: &Inner, req: &Request, out: &mut TcpStream, id: &str, rel: &s
         return not_found(out);
     }
     let size = meta.len();
+    // What phones actually ask for (Chrome, then its download manager; HEAD and range probes)
+    // goes to the log, as the transfers merge these requests into one row.
+    log::info!(
+        "phone: {} {name} ({size} B) range {:?} from {} ({})",
+        req.method,
+        req.header("range"),
+        req.client(),
+        req.header("user-agent").unwrap_or("-"),
+    );
     let range = match parse_range(req.header("range"), size) {
         Ok(range) => range,
         Err(()) => {

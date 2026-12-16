@@ -181,6 +181,80 @@ fn parallel_range_requests_are_one_transfer() {
 }
 
 #[test]
+fn a_second_get_of_the_same_file_is_the_same_row() {
+    // Android's Chrome fetches a tapped file, then its download manager fetches it again.
+    let hub = Hub::new();
+    for _ in 0..3 {
+        let t = hub.begin(new_transfer("k", 686, 0));
+        t.add(686);
+        let done = hub.end(&t, true, "").unwrap();
+        assert_eq!(done.state, TransferState::Done);
+        assert_eq!(done.done, 686);
+    }
+    assert_eq!(hub.transfers().len(), 1, "three fetches of one file are one row");
+}
+
+#[test]
+fn a_broken_first_fetch_then_a_full_one_is_one_done_row() {
+    let hub = Hub::new();
+    let probe = hub.begin(new_transfer("k", 100, 0));
+    probe.add(10);
+    assert!(matches!(hub.end(&probe, false, "Stopped").unwrap().state, TransferState::Failed(_)));
+    let full = hub.begin(new_transfer("k", 100, 0));
+    full.add(100);
+    let done = hub.end(&full, true, "").unwrap();
+    assert_eq!(done.state, TransferState::Done);
+    assert_eq!(done.done, 100, "the progress is the latest request's, not the sum");
+    assert_eq!(hub.transfers().len(), 1);
+}
+
+#[test]
+fn a_broken_repeat_of_a_finished_download_stays_done() {
+    let hub = Hub::new();
+    let t = hub.begin(new_transfer("k", 100, 0));
+    t.add(100);
+    hub.end(&t, true, "");
+    let again = hub.begin(new_transfer("k", 100, 0));
+    again.add(3);
+    let row = hub.end(&again, false, "Stopped").unwrap();
+    assert_eq!(row.state, TransferState::Done);
+    assert_eq!(row.done, 100);
+    assert_eq!(hub.transfers().len(), 1);
+}
+
+#[test]
+fn a_range_resume_after_the_window_opens_is_the_same_row() {
+    let hub = Hub::new();
+    let t = hub.begin(new_transfer("k", 10, 0));
+    t.add(6);
+    hub.end(&t, false, "Stopped");
+    let resumed = hub.begin(new_transfer("k", 10, 6));
+    assert_eq!(hub.transfers()[0].state, TransferState::Running);
+    resumed.add(4);
+    let done = hub.end(&resumed, true, "").unwrap();
+    assert_eq!((done.state, done.done), (TransferState::Done, 10));
+    assert_eq!(hub.transfers().len(), 1);
+}
+
+#[test]
+fn another_phone_or_a_later_fetch_is_a_new_row() {
+    let hub = Hub::new();
+    let t = hub.begin(new_transfer("phone-a", 5, 0));
+    t.add(5);
+    hub.end(&t, true, "");
+    let other = hub.begin(new_transfer("phone-b", 5, 0));
+    other.add(5);
+    hub.end(&other, true, "");
+    assert_eq!(hub.transfers().len(), 2, "another phone is another row");
+    // The first phone's download settled longer ago than the window.
+    hub.transfers.lock()[0].ended = Some(Instant::now() - MERGE_WINDOW - Duration::from_secs(1));
+    let later = hub.begin(new_transfer("phone-a", 5, 0));
+    later.add(5);
+    hub.end(&later, true, "");
+    assert_eq!(hub.transfers().len(), 3, "a fetch after the window is a new row");
+}
+
+#[test]
 fn finished_transfers_are_trimmed() {
     let hub = Hub::new();
     for _ in 0..KEEP_FINISHED + 10 {

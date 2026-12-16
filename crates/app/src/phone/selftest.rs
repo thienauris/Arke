@@ -175,6 +175,8 @@ fn checks(r: &mut Report, f: &Fixture) {
         "a cut-short upload is listed as failed",
     );
 
+    repeat_check(r, f);
+
     // Receiving off.
     match Server::start_on(Arc::new(Hub::new()), &opts(&f.inbox, false), IpAddr::V4(Ipv4Addr::LOCALHOST)) {
         Ok(off) => {
@@ -192,6 +194,43 @@ fn checks(r: &mut Report, f: &Fixture) {
     server.stop();
     std::thread::sleep(Duration::from_millis(200));
     r.check(get(&k("api/items")).is_err(), "a stopped server answers nothing");
+}
+
+/// A phone that fetches one file several times (HEAD, Chrome's GET, the download manager's
+/// GET, a range resume) shows one transfer.
+fn repeat_check(r: &mut Report, f: &Fixture) {
+    let hub = Arc::new(Hub::new());
+    let server = match Server::start_on(Arc::clone(&hub), &opts(&f.inbox, true), IpAddr::V4(Ipv4Addr::LOCALHOST)) {
+        Ok(s) => s,
+        Err(e) => return r.check(false, format!("third server starts: {e}")),
+    };
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), server.port());
+    hub.share(vec![f.pass.clone()]);
+    let id = hub.shared().first().map_or(0, |s| s.id);
+    let path = format!("/{}/f/{id}/x", server.key());
+    let head = fetch(addr, "HEAD", &path, &[], &[]).ok();
+    r.check(head.is_some_and(|x| x.status == 200) && hub.transfers().is_empty(), "HEAD makes no transfer");
+    let first = fetch(addr, "GET", &path, &[], &[]).ok();
+    let second = fetch(addr, "GET", &path, &[], &[]).ok();
+    let resume = fetch(addr, "GET", &path, &[("Range", "bytes=4-")], &[]).ok();
+    let all_ok = [first, second, resume].iter().all(|x| x.as_ref().is_some_and(|x| x.status == 200 || x.status == 206));
+    // The server settles a transfer just after the last byte goes out.
+    for _ in 0..50 {
+        if hub.transfers().iter().all(|t| t.state != TransferState::Running) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let transfers = hub.transfers();
+    r.check(
+        all_ok && transfers.len() == 1 && transfers[0].state == TransferState::Done && transfers[0].done == 10,
+        format!(
+            "two quick GETs and a range of one file are one done transfer ({} rows: {:?})",
+            transfers.len(),
+            transfers.iter().map(|t| (t.state.clone(), t.done)).collect::<Vec<_>>()
+        ),
+    );
+    server.stop();
 }
 
 fn key_checks(r: &mut Report, addr: SocketAddr, key: &str) {
