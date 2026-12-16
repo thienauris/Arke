@@ -341,7 +341,7 @@ impl Properties {
 
 /// Brings Arke's window used last to the front on `folder`, with `select` selected; `new_tab`
 /// opens it in a tab of its own.
-fn show_in_arke(folder: PathBuf, select: Vec<Arc<str>>, new_tab: bool, cx: &mut App) {
+pub(crate) fn show_in_arke(folder: PathBuf, select: Vec<Arc<str>>, new_tab: bool, cx: &mut App) {
     let last = cx
         .try_global::<crate::workspace::LastActiveWindow>()
         .and_then(|l| l.0)
