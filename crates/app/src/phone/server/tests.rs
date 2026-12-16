@@ -231,7 +231,7 @@ fn zip_streams_without_seeking() {
     let mut out = Sink(Vec::new());
     plan.write(&mut out).unwrap();
     let mut z = zip::ZipArchive::new(io::Cursor::new(out.0)).unwrap();
-    let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().to_owned()).collect();
+    let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().into_owned()).collect();
     names.sort();
     assert_eq!(names, ["F/", "F/in/", "F/in/y.txt", "F/x.txt", "in (2)/", "in (2)/y.txt", "in/", "in/y.txt"]);
     let mut y = String::new();
