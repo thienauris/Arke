@@ -417,7 +417,9 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
     let mut names = Vec::new();
     for i in 0..z.len() {
         if let Ok(e) = z.by_index(i) {
-            names.push(e.name().to_owned());
+            if let Ok(name) = e.name() {
+                names.push(name.into_owned());
+            }
         }
     }
     names.sort();
