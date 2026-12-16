@@ -11,6 +11,7 @@ use std::net::{Ipv4Addr, UdpSocket};
 /// One IPv4 address of this computer and the adapter it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
+    /// The address itself.
     pub ip: Ipv4Addr,
     /// The adapter's friendly name ("Wi-Fi", "Ethernet").
     pub interface: String,
@@ -34,7 +35,11 @@ pub(crate) struct IfaceAddr {
 pub fn lan_addrs() -> Vec<Ipv4Addr> {
     let all = candidates();
     let real: Vec<Ipv4Addr> = all.iter().filter(|c| !c.is_virtual).map(|c| c.ip).collect();
-    if real.is_empty() { all.into_iter().map(|c| c.ip).collect() } else { real }
+    if real.is_empty() {
+        all.into_iter().map(|c| c.ip).collect()
+    } else {
+        real
+    }
 }
 
 /// Every usable IPv4 address, best first, virtual adapters last and flagged.
@@ -56,7 +61,12 @@ pub(crate) fn rank(addrs: &[IfaceAddr], preferred: Option<Ipv4Addr>) -> Vec<Cand
     let mut list: Vec<(Candidate, i32)> = Vec::new();
     for a in addrs {
         let ip = a.ip;
-        if ip.is_loopback() || ip.is_link_local() || ip.is_multicast() || ip.is_unspecified() || ip.is_broadcast() {
+        if ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_multicast()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+        {
             continue;
         }
         if !seen.insert(ip) {
@@ -75,7 +85,14 @@ pub(crate) fn rank(addrs: &[IfaceAddr], preferred: Option<Ipv4Addr>) -> Vec<Cand
         if is_virtual {
             score -= 60;
         }
-        list.push((Candidate { ip, interface: a.name.clone(), is_virtual }, score));
+        list.push((
+            Candidate {
+                ip,
+                interface: a.name.clone(),
+                is_virtual,
+            },
+            score,
+        ));
     }
     // A stable sort, so ties keep the system's order.
     list.sort_by(|a, b| b.1.cmp(&a.1));
@@ -85,20 +102,55 @@ pub(crate) fn rank(addrs: &[IfaceAddr], preferred: Option<Ipv4Addr>) -> Vec<Cand
 /// Interface name prefixes of tunnels, bridges and container or VM networks (macOS and Linux
 /// names, kept from the original; harmless on Windows).
 const VIRTUAL_PREFIXES: &[&str] = &[
-    "anpi", "awdl", "br-", "bridge", "docker", "gif", "llw", "stf", "tailscale", "tap", "tun", "utun",
-    "vboxnet", "veth", "virbr", "vmnet", "wg", "zt",
+    "anpi",
+    "awdl",
+    "br-",
+    "bridge",
+    "docker",
+    "gif",
+    "llw",
+    "stf",
+    "tailscale",
+    "tap",
+    "tun",
+    "utun",
+    "vboxnet",
+    "veth",
+    "virbr",
+    "vmnet",
+    "wg",
+    "zt",
 ];
 
 /// Words in Windows' adapter names and descriptions.
 const VIRTUAL_WORDS: &[&str] = &[
-    "virtual", "vethernet", "vmware", "virtualbox", "hyper-v", "wsl", "vpn", "loopback", "tailscale",
-    "zerotier", "wireguard", "wintun", "tap-windows", "openvpn", "hamachi", "nordlynx", "tunnel",
-    "docker", "anyconnect", "fortinet", "pangp",
+    "virtual",
+    "vethernet",
+    "vmware",
+    "virtualbox",
+    "hyper-v",
+    "wsl",
+    "vpn",
+    "loopback",
+    "tailscale",
+    "zerotier",
+    "wireguard",
+    "wintun",
+    "tap-windows",
+    "openvpn",
+    "hamachi",
+    "nordlynx",
+    "tunnel",
+    "docker",
+    "anyconnect",
+    "fortinet",
+    "pangp",
 ];
 
 pub(crate) fn is_virtual(name: &str) -> bool {
     let lower = name.to_lowercase();
-    VIRTUAL_PREFIXES.iter().any(|p| lower.starts_with(p)) || VIRTUAL_WORDS.iter().any(|w| lower.contains(w))
+    VIRTUAL_PREFIXES.iter().any(|p| lower.starts_with(p))
+        || VIRTUAL_WORDS.iter().any(|w| lower.contains(w))
 }
 
 /// The local address of the default route. Connecting a UDP socket sends nothing: it only asks
@@ -115,8 +167,8 @@ fn default_route_ip() -> Option<Ipv4Addr> {
 #[cfg(windows)]
 fn system_addrs() -> Vec<IfaceAddr> {
     use windows::Win32::NetworkManagement::IpHelper::{
-        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses,
-        IP_ADAPTER_ADDRESSES_LH,
+        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+        GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
     };
     use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 
@@ -136,7 +188,8 @@ fn system_addrs() -> Vec<IfaceAddr> {
         buf = vec![0u64; (len as usize).div_ceil(8)];
         let first = buf.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
         // SAFETY: `buf` holds `len` bytes, aligned, and outlives the call.
-        let rc = unsafe { GetAdaptersAddresses(AF_INET.0 as u32, flags, None, Some(first), &mut len) };
+        let rc =
+            unsafe { GetAdaptersAddresses(AF_INET.0 as u32, flags, None, Some(first), &mut len) };
         match rc {
             ERROR_SUCCESS => break,
             ERROR_BUFFER_OVERFLOW if tries < 3 => tries += 1,
@@ -154,9 +207,16 @@ fn system_addrs() -> Vec<IfaceAddr> {
             if a.OperStatus.0 != IF_OPER_STATUS_UP || a.IfType == IF_TYPE_SOFTWARE_LOOPBACK {
                 continue;
             }
-            let name = if a.FriendlyName.is_null() { String::new() } else { a.FriendlyName.to_string().unwrap_or_default() };
-            let description =
-                if a.Description.is_null() { String::new() } else { a.Description.to_string().unwrap_or_default() };
+            let name = if a.FriendlyName.is_null() {
+                String::new()
+            } else {
+                a.FriendlyName.to_string().unwrap_or_default()
+            };
+            let description = if a.Description.is_null() {
+                String::new()
+            } else {
+                a.Description.to_string().unwrap_or_default()
+            };
             let point_to_point = a.IfType == IF_TYPE_PPP || a.IfType == IF_TYPE_TUNNEL;
             let mut u = a.FirstUnicastAddress;
             while let Some(ua) = u.as_ref() {
@@ -168,7 +228,12 @@ fn system_addrs() -> Vec<IfaceAddr> {
                 let sin = &*sa.cast::<SOCKADDR_IN>();
                 // S_addr is in network byte order: its bytes in memory are the octets.
                 let ip = Ipv4Addr::from(sin.sin_addr.S_un.S_addr.to_ne_bytes());
-                out.push(IfaceAddr { name: name.clone(), description: description.clone(), ip, point_to_point });
+                out.push(IfaceAddr {
+                    name: name.clone(),
+                    description: description.clone(),
+                    ip,
+                    point_to_point,
+                });
             }
         }
     }
@@ -179,7 +244,14 @@ fn system_addrs() -> Vec<IfaceAddr> {
 fn system_addrs() -> Vec<IfaceAddr> {
     // Arke is Windows-only; elsewhere only the default route's address is known.
     default_route_ip()
-        .map(|ip| vec![IfaceAddr { name: String::new(), description: String::new(), ip, point_to_point: false }])
+        .map(|ip| {
+            vec![IfaceAddr {
+                name: String::new(),
+                description: String::new(),
+                ip,
+                point_to_point: false,
+            }]
+        })
         .unwrap_or_default()
 }
 
@@ -188,7 +260,12 @@ mod tests {
     use super::*;
 
     fn a(name: &str, desc: &str, ip: [u8; 4]) -> IfaceAddr {
-        IfaceAddr { name: name.into(), description: desc.into(), ip: Ipv4Addr::from(ip), point_to_point: false }
+        IfaceAddr {
+            name: name.into(),
+            description: desc.into(),
+            ip: Ipv4Addr::from(ip),
+            point_to_point: false,
+        }
     }
 
     fn ips(c: &[Candidate]) -> Vec<Ipv4Addr> {
@@ -198,7 +275,11 @@ mod tests {
     #[test]
     fn default_route_first_then_private_then_virtual() {
         let addrs = vec![
-            a("vEthernet (WSL)", "Hyper-V Virtual Ethernet Adapter", [172, 28, 16, 1]),
+            a(
+                "vEthernet (WSL)",
+                "Hyper-V Virtual Ethernet Adapter",
+                [172, 28, 16, 1],
+            ),
             a("Ethernet", "Realtek PCIe GbE", [10, 0, 0, 5]),
             a("Tailscale", "Tailscale Tunnel", [100, 101, 102, 103]),
             a("Wi-Fi", "Intel(R) Wi-Fi 6 AX201", [192, 168, 1, 23]),
@@ -237,9 +318,21 @@ mod tests {
     fn virtual_by_description_alone() {
         // A VMware adapter keeps a plain friendly name; its description gives it away.
         let addrs = vec![
-            a("Ethernet 3", "VMware Virtual Ethernet Adapter for VMnet8", [192, 168, 80, 1]),
-            a("Ethernet", "Intel(R) Ethernet Connection", [192, 168, 1, 50]),
-            a("Ethernet 4", "VirtualBox Host-Only Ethernet Adapter", [192, 168, 56, 1]),
+            a(
+                "Ethernet 3",
+                "VMware Virtual Ethernet Adapter for VMnet8",
+                [192, 168, 80, 1],
+            ),
+            a(
+                "Ethernet",
+                "Intel(R) Ethernet Connection",
+                [192, 168, 1, 50],
+            ),
+            a(
+                "Ethernet 4",
+                "VirtualBox Host-Only Ethernet Adapter",
+                [192, 168, 56, 1],
+            ),
         ];
         let got = rank(&addrs, None);
         assert_eq!(got[0].ip, Ipv4Addr::new(192, 168, 1, 50));
@@ -257,8 +350,18 @@ mod tests {
 
     #[test]
     fn ties_keep_system_order() {
-        let got = rank(&[a("A", "", [192, 168, 1, 2]), a("B", "", [10, 1, 1, 1]), a("C", "", [172, 16, 0, 1])], None);
-        assert_eq!(got.iter().map(|c| c.interface.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
+        let got = rank(
+            &[
+                a("A", "", [192, 168, 1, 2]),
+                a("B", "", [10, 1, 1, 1]),
+                a("C", "", [172, 16, 0, 1]),
+            ],
+            None,
+        );
+        assert_eq!(
+            got.iter().map(|c| c.interface.as_str()).collect::<Vec<_>>(),
+            ["A", "B", "C"]
+        );
     }
 
     #[test]
@@ -271,10 +374,22 @@ mod tests {
 
     #[test]
     fn virtual_names() {
-        for n in ["vEthernet (Default Switch)", "VMware Network Adapter VMnet1", "Tailscale", "docker0", "WSL", "utun3"] {
+        for n in [
+            "vEthernet (Default Switch)",
+            "VMware Network Adapter VMnet1",
+            "Tailscale",
+            "docker0",
+            "WSL",
+            "utun3",
+        ] {
             assert!(is_virtual(n), "{n}");
         }
-        for n in ["Wi-Fi", "Ethernet", "Intel(R) Wi-Fi 6E AX211 160MHz", "Realtek USB GbE Family Controller"] {
+        for n in [
+            "Wi-Fi",
+            "Ethernet",
+            "Intel(R) Wi-Fi 6E AX211 160MHz",
+            "Realtek USB GbE Family Controller",
+        ] {
             assert!(!is_virtual(n), "{n}");
         }
     }
@@ -284,7 +399,10 @@ mod tests {
         // On the CI runner there is at least one adapter; the point is that the Windows call and
         // its parsing don't crash, and nothing unusable comes back.
         for c in candidates() {
-            assert!(!c.ip.is_loopback() && !c.ip.is_link_local() && !c.ip.is_unspecified(), "{c:?}");
+            assert!(
+                !c.ip.is_loopback() && !c.ip.is_link_local() && !c.ip.is_unspecified(),
+                "{c:?}"
+            );
         }
         let _ = lan_addrs();
     }
