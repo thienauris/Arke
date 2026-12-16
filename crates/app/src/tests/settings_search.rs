@@ -93,7 +93,7 @@ fn target(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (usize, Option<
 }
 
 /// The pages' locale keys, in order.
-const PAGES: [&str; 13] = [
+const PAGES: [&str; 16] = [
     "settings.page_general",
     "settings.appearance",
     "settings.page_browsing",
@@ -106,6 +106,9 @@ const PAGES: [&str; 13] = [
     "settings.page_integration",
     "launcher.page",
     "shot.page",
+    "clip.page",
+    "gesture.page",
+    "phone.page",
     "settings.about",
 ];
 

@@ -459,12 +459,12 @@ fn progress_bar(fraction: Option<f32>, failed: bool) -> AnyElement {
     let track = div()
         .h(px(4.))
         .w_full()
-        .rounded_full()
+        .rounded(theme::R_FULL)
         .bg(theme::wash_strong());
     let color = if failed { theme::danger() } else { theme::signal() };
     match fraction {
         Some(f) => track
-            .child(div().h_full().rounded_full().bg(color).w(relative(f.clamp(0., 1.))))
+            .child(div().h_full().rounded(theme::R_FULL).bg(color).w(relative(f.clamp(0., 1.))))
             .into_any_element(),
         None => track.into_any_element(),
     }
@@ -482,7 +482,7 @@ impl PhoneView {
             .flex()
             .items_center()
             .gap(theme::s_8())
-            .child(div().size(theme::scaled_px(8.)).flex_none().rounded_full().bg(dot))
+            .child(div().size(theme::scaled_px(8.)).flex_none().rounded(theme::R_FULL).bg(dot))
             .child(
                 div()
                     .text_size(theme::fs_13())
@@ -737,7 +737,7 @@ impl PhoneView {
         let lead = div()
             .size(theme::scaled_px(28.))
             .flex_none()
-            .rounded_full()
+            .rounded(theme::R_FULL)
             .bg(theme::wash())
             .flex()
             .items_center()

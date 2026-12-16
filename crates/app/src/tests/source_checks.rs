@@ -217,6 +217,8 @@ fn code_stays_in_its_layer() {
         "app/tests/live_preview_save.rs",
         "app/tests/live_recycle.rs",
         "app/tests/virtual_drop.rs",
+        // Phone: the adapters' names and types (GetAdaptersAddresses), Windows only by nature.
+        "app/phone/net.rs",
     ];
     // "Open in Terminal" starts the user's PowerShell; that is the feature, not a helper.
     const STARTS_POWERSHELL: &str = "app/platform/windows.rs";
@@ -274,6 +276,9 @@ fn code_stays_in_its_layer() {
 
 /// The controls that stay local ("file function"), each with why it isn't a component.
 const STAYS_LOCAL: &[&str] = &[
+    // The Phone page's section panel: a plain bordered box around a section's rows, not a
+    // control.
+    "phone/page.rs card",
     // The layout editor's choices of the pane bar's states: one stop of its own keyboard walk
     // each (the editor takes every key), lit by its cursor, not focusable controls.
     "workspace/edit_layout.rs chip",
@@ -677,6 +682,11 @@ fn every_file_drop_asks_the_drop_policy() {
 /// not drawn, or drawn and changed only in ways that redraw what shows it. Keys are
 /// `path NAME`; a key covers every static of that name in the file.
 const SHARED_STATE: &[(&str, &str)] = &[
+    (
+        "phone/mod.rs SERVICE",
+        "the Phone service; the page follows it through its change channel (`subscribe`)",
+    ),
+    ("phone/shots.rs PASSED", "the shots' result for the exit code; never drawn"),
     (
         "api.rs WINDOWS",
         "what the integration API reports of each window; never drawn",
