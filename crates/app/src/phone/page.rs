@@ -242,12 +242,15 @@ impl PhoneView {
         if self.copied.as_ref().is_some_and(|(_, at)| at.elapsed() > COPIED_FOR) {
             self.copied = None;
         }
-        match (&self.url, &self.qr) {
-            (Some(url), Some((made_for, _))) if made_for == url => {}
-            (Some(url), _) => {
-                self.qr = Some((url.clone(), std::rc::Rc::new(super::qr::qr_matrix(url))));
-            }
-            (None, _) => self.qr = None,
+        let stale = self.qr.as_ref().map(|(made_for, _)| made_for) != self.url.as_ref();
+        if stale {
+            self.qr = self
+                .url
+                .clone()
+                .map(|url| {
+                    let matrix = super::qr::qr_matrix(&url);
+                    (url, std::rc::Rc::new(matrix))
+                });
         }
     }
 
