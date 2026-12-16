@@ -19,7 +19,10 @@ pub fn qr_matrix(text: &str) -> Vec<Vec<bool>> {
         return Vec::new();
     };
     let w = code.width();
-    code.to_colors().chunks(w).map(|row| row.iter().map(|c| *c == Color::Dark).collect()).collect()
+    code.to_colors()
+        .chunks(w)
+        .map(|row| row.iter().map(|c| *c == Color::Dark).collect())
+        .collect()
 }
 
 /// Device pixels per module and the symbol's offset inside a square of `side_dev` device pixels,
@@ -62,7 +65,10 @@ fn paint_qr(matrix: &[Vec<bool>], bounds: Bounds<Pixels>, window: &mut Window) {
     let to_logical = |dev: f32| px(dev / scale);
 
     window.paint_quad(fill(
-        Bounds::new(point(to_logical(x0), to_logical(y0)), size(to_logical(side_dev), to_logical(side_dev))),
+        Bounds::new(
+            point(to_logical(x0), to_logical(y0)),
+            size(to_logical(side_dev), to_logical(side_dev)),
+        ),
         gpui::white(),
     ));
     let n = matrix.len();
@@ -87,7 +93,10 @@ fn paint_qr(matrix: &[Vec<bool>], bounds: Bounds<Pixels>, window: &mut Window) {
             let x = x0 + start + run_start as f32 * module;
             let w = (c - run_start) as f32 * module;
             window.paint_quad(fill(
-                Bounds::new(point(to_logical(x), to_logical(y)), size(to_logical(w), to_logical(module))),
+                Bounds::new(
+                    point(to_logical(x), to_logical(y)),
+                    size(to_logical(w), to_logical(module)),
+                ),
                 dark,
             ));
         }
@@ -127,7 +136,11 @@ mod tests {
         assert!((8..n - 8).all(|c| m[6][c] == (c % 2 == 0)));
         // Some dark and some light: a real symbol, not a blank.
         let dark = m.iter().flatten().filter(|d| **d).count();
-        assert!(dark > n * n / 4 && dark < n * n * 3 / 4, "dark {dark} of {}", n * n);
+        assert!(
+            dark > n * n / 4 && dark < n * n * 3 / 4,
+            "dark {dark} of {}",
+            n * n
+        );
     }
 
     #[test]
