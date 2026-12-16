@@ -104,6 +104,7 @@ mod op_queue;
 mod open_request;
 mod page_filter;
 mod palette;
+pub mod phone;
 // Where Arke keeps its files; part of the platform layer (`platform/src/paths.rs`)
 use platform::paths;
 mod place_names;
@@ -219,6 +220,11 @@ pub fn run() -> std::process::ExitCode {
     // (`gesture/shots.rs`).
     if args.get(1).map(String::as_str) == Some(gesture::shots::ARG) {
         return gesture::shots::run(args.get(2).cloned());
+    }
+    // `arke.exe --phone-selftest [report]`: the Phone server's self-checks on 127.0.0.1
+    // (`phone/selftest.rs`).
+    if args.get(1).map(String::as_str) == Some(phone::selftest::ARG) {
+        return phone::selftest::run(args.get(2).cloned());
     }
     // `arke.exe --shot-selftest [report]` runs every Shot part's self-check in child processes;
     // `--shot-selftest-<part>` runs one (`shot/selftest.rs`).
