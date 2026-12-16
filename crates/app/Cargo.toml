@@ -47,10 +47,11 @@ parking_lot.workspace = true
 percent-encoding.workspace = true
 # Gestures: app rules matched by regex
 regex = "1"
-# Phone: the small HTTP server the phone talks to (no async runtime), and the QR code of its address
-tiny_http = "0.12"
+# Phone: the QR code of its address, the random key in its URL, the CRC of the ZIPs it streams
+# (the HTTP server itself is std::net, phone/server.rs)
 qrcode = { version = "0.14", default-features = false }
 getrandom = "0.2"
+crc32fast = "1"
 thiserror.workspace = true
 
 # Arke is Windows-only for now; on other targets build.rs stops with a clear message instead of
