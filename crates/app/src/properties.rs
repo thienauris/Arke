@@ -48,6 +48,18 @@ use read::read_items;
 
 pub(crate) use read::on_disk_of;
 pub(crate) use window::open;
+
+/// Shows `path` selected in its folder, in Arke's window used last (the Phone page's "Show in
+/// folder").
+pub(crate) fn show_in_arke_selected(path: &std::path::Path, cx: &mut gpui::App) {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let select = vec![std::sync::Arc::<str>::from(name.to_string_lossy().as_ref())];
+    let folder = folder.to_path_buf();
+    // Not while the click that asked holds the window.
+    cx.defer(move |cx| commands::show_in_arke(folder, select, false, cx));
+}
 #[cfg(test)]
 pub(crate) use window::{Saved, place_window, start_bounds};
 

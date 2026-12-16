@@ -41,6 +41,7 @@ pub(super) enum PageId {
     Shot,
     Clip,
     Gestures,
+    Phone,
     About,
 }
 
@@ -60,7 +61,7 @@ pub(super) struct PageDef {
 
 /// The categories, in the order the list shows them; a line goes before the last one, which is
 /// about Arke rather than a setting.
-pub(super) const PAGES: [PageDef; 15] = [
+pub(super) const PAGES: [PageDef; 16] = [
     PageDef {
         id: PageId::General,
         title: "settings.page_general",
@@ -130,6 +131,11 @@ pub(super) const PAGES: [PageDef; 15] = [
         id: PageId::Gestures,
         title: "gesture.page",
         icon: Icon::Gesture,
+    },
+    PageDef {
+        id: PageId::Phone,
+        title: "phone.page",
+        icon: Icon::Phone,
     },
     PageDef {
         id: PageId::About,
@@ -2085,6 +2091,10 @@ pub(super) fn draw_page(
     // Gestures draws its own view (Actions / Gestures / Options), not rows from the table.
     if page == PageId::Gestures {
         return vec![p.panel.gestures.clone().into_any_element()];
+    }
+    // Phone draws its own view too (`phone/settings.rs`).
+    if page == PageId::Phone {
+        return vec![p.panel.phone.clone().into_any_element()];
     }
     let mut out = Vec::new();
     for group in GROUPS.iter().filter(|g| g.page == page) {
