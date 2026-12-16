@@ -297,14 +297,17 @@ dependencies = [
  "arke-convert",
  "arke-core",
  "arke-indexd",
+ "arke-launcher-tools",
  "arke-notes",
  "arke-platform",
  "arke-remote",
  "arke-ui",
  "base64",
+ "crc32fast",
  "embed-resource",
  "env_logger",
  "flume",
+ "getrandom 0.2.17",
  "gpui-pre",
  "gpui-pre-platform",
  "gpui-pre-windows",
@@ -315,6 +318,7 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "proptest",
+ "qrcode",
  "raw-window-handle",
  "regex",
  "rust-i18n",
@@ -415,6 +419,19 @@ dependencies = [
  "parking_lot",
  "tempfile",
  "thiserror 2.0.21",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "arke-launcher-tools"
+version = "0.12.1"
+dependencies = [
+ "arke-platform",
+ "log",
+ "parking_lot",
+ "percent-encoding",
+ "serde_json",
+ "unicode-normalization",
  "windows 0.62.2",
 ]
 
@@ -5643,6 +5660,12 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quick-error"
