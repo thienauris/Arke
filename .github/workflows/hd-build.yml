@@ -75,6 +75,17 @@ jobs:
             }
           }
           exit $p.ExitCode
+      # main's ci.yml runs clippy with -D warnings; catch the Phone module's warnings here first.
+      - name: clippy phone
+        shell: bash
+        run: |
+          cargo clippy --release -p arke-app --lib --tests --message-format=short > clippy.log 2>&1 || true
+          grep -E 'src[/\]phone[/\]' clippy.log | grep -E 'warning|error' > phone-clippy.txt || true
+          grep -E '^error' clippy.log | head -5 || true
+          if [ -s phone-clippy.txt ]; then
+            while IFS= read -r l; do echo "::error::$l"; done < phone-clippy.txt
+            exit 1
+          fi
       - name: test gesture
         run: 'cargo test --release -p arke-app --lib gesture:: -- --test-threads=1'
       # Gestures: the default config, the recognizer on made-up strokes, keys into a test window, the hook.
