@@ -175,13 +175,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## file-transfer-to-android (MIT)
+## File Transfer to Android (MIT)
 
-Arke's Phone feature (`crates/app/src/phone`: the phone's HTTP server, its web page, LAN address
-choice and QR code) is ported from
+Arke's Phone feature (`crates/app/src/phone`: the HTTP server the phone talks to, the phone page
+in `phone/web/`, LAN address choice and the QR code) is ported from
 [file-transfer-to-android](https://github.com/ctbot000/file-transfer-to-android) (Go), used under
-the MIT License. Each ported file's header says "ported from file-transfer-to-android (MIT,
-ctbot000)".
+the MIT License. The phone page's HTML, JavaScript and CSS are its own, restyled; each file notes
+the source.
 
 ```text
 MIT License
