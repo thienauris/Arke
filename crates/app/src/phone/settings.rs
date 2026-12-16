@@ -58,6 +58,7 @@ impl PhoneOpts {
             .unwrap_or_default()
     }
 
+    /// Writes the settings file (through a temporary file).
     pub fn save(&self) -> std::io::Result<()> {
         let Some(path) = path() else {
             return Err(std::io::Error::other("no %APPDATA%"));
