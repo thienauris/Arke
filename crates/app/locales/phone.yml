@@ -12,3 +12,15 @@ phone.page:
   ru: "Phone"
   fr: "Phone"
   ko: "Phone"
+
+phone.send_to_phone:
+  en: "Send to phone"
+  zh-TW: "Send to phone"
+  zh-CN: "Send to phone"
+  de: "Send to phone"
+  es: "Send to phone"
+  pt-BR: "Send to phone"
+  ja: "Send to phone"
+  ru: "Send to phone"
+  fr: "Send to phone"
+  ko: "Send to phone"

@@ -79,6 +79,10 @@ impl Workspace {
     pub(super) fn show_phone(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
         start_service();
         let view = cx.new(PhoneView::new);
+        // Files dragged onto the page (from Arke's lists or other programs) are shared; drops
+        // run through this window, as the shelf's do.
+        let tab = crate::spring::Target::Workspace(cx.entity().downgrade());
+        view.update(cx, |view, _| view.set_drop_tab(tab));
         let focus = view.focus_handle(cx);
         self.pages.phone = Some(PhonePage {
             view,

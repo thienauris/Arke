@@ -300,6 +300,8 @@ pub(crate) enum Target {
     RecycleBin,
     /// The shelf: its sidebar row or the rail's Shelf button.
     Shelf,
+    /// The Phone page (`phone/page.rs`): what is dropped is shared with the phone.
+    Phone,
     /// Where folders are added to the favorites and nothing else: a gap between favorites, the
     /// Favorites heading, the "Add to favorites" slot.
     FavoritesGap,
@@ -565,6 +567,8 @@ pub(crate) enum Label {
     Shortcut,
     Choose,
     AddToShelf,
+    /// Shared with the phone (the Phone page).
+    SendToPhone,
     AddFavorite,
     Recycle,
     DeletePermanently,
@@ -582,6 +586,7 @@ impl Label {
             Self::Shortcut => "dnd.menu_shortcut",
             Self::Choose => "dnd.will_ask",
             Self::AddToShelf => "menu.add_to_shelf",
+            Self::SendToPhone => "phone.send_to_phone",
             Self::AddFavorite => "sidebar.add_favorite",
             Self::Recycle => "op.recycle",
             Self::DeletePermanently => "recycle.purge",
@@ -720,6 +725,7 @@ fn files(input: &DropInput<'_>) -> DropDecision {
         Target::Program => open_with(input),
         Target::RecycleBin => recycle(input),
         Target::Shelf => shelf(input),
+        Target::Phone => add_to(input, Label::SendToPhone),
         Target::Back => refused(Some(Label::NoTarget), Some(spring(SpringAction::Back))),
         Target::MoreLevels => refused(Some(Label::NoTarget), Some(spring(SpringAction::Levels))),
         Target::TabPage { active } => {
@@ -948,6 +954,12 @@ fn recycle(input: &DropInput<'_>) -> DropDecision {
 }
 
 fn shelf(input: &DropInput<'_>) -> DropDecision {
+    add_to(input, Label::AddToShelf)
+}
+
+/// A place that keeps references to what is dropped (the shelf, the Phone page): files from a
+/// list or another program join it, nothing is moved or copied.
+fn add_to(input: &DropInput<'_>, label: Label) -> DropDecision {
     if !matches!(input.source, Source::Files | Source::External) {
         return refused(Some(Label::NoTarget), None);
     }
@@ -961,7 +973,7 @@ fn shelf(input: &DropInput<'_>) -> DropDecision {
         accepts: true,
         ole_effect: Some(shown.effect()),
         highlight: Highlight::AddTo,
-        label: Some(Label::AddToShelf),
+        label: Some(label),
         keys_matter: false,
         spring: None,
     }
@@ -1030,6 +1042,7 @@ fn favorite(target: Target) -> DropDecision {
         Target::Folder(_)
         | Target::Program
         | Target::Shelf
+        | Target::Phone
         | Target::Back
         | Target::MoreLevels
         | Target::TabPage { .. }
@@ -2400,6 +2413,7 @@ mod tests {
             Label::Shortcut,
             Label::Choose,
             Label::AddToShelf,
+            Label::SendToPhone,
             Label::AddFavorite,
             Label::Recycle,
             Label::DeletePermanently,

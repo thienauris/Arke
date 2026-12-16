@@ -75,6 +75,19 @@ jobs:
             }
           }
           exit $p.ExitCode
+      # ci.yml's test job runs only upstream: the menus (access keys), the drop policy, the
+      # source checks and Settings, which Phone touches, run here.
+      - name: test menus, drops, settings
+        if: always()
+        shell: bash
+        run: |
+          rc=0
+          for f in explorer::menu explorer::drop_policy tests::source_checks tests::context_menu tests::menu_content tests::menu_parts tests::settings_page tests::settings_search workspace::settings_panel; do
+            echo "::group::$f"
+            cargo test --release -p arke-app --lib "$f" -- --test-threads=1 || { rc=1; echo "::error::tests failed: $f"; }
+            echo "::endgroup::"
+          done
+          exit $rc
       # main's ci.yml runs clippy with -D warnings; catch the Phone module's warnings here first.
       - name: clippy phone
         shell: bash

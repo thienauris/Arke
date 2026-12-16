@@ -11,13 +11,15 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, ExternalPaths, FocusHandle,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, FocusHandle,
     Focusable, Hsla, PathPromptOptions, Pixels, SharedString, Window, canvas, div, fill, point,
     prelude::*, px, relative, size, svg,
 };
 
 use super::{Direction, PhoneOpts, PhoneService, SharedItem, Transfer, TransferState};
 use crate::assets::Icon;
+use crate::explorer::drop_policy::Target as DropTarget;
+use crate::explorer::{Added, DropPlace, TakesDrops as _};
 use crate::components::{Button, ButtonVariant, IconButton, IconButtonSize};
 use crate::theme;
 
@@ -59,9 +61,18 @@ pub(crate) struct PhoneView {
     copied: Option<(String, Instant)>,
     receive_dir: PathBuf,
     allow_receive: bool,
+    /// The tab the page is in, for the drop policy: files dragged from Arke's lists or from
+    /// other programs are shared when dropped on the page. `None` (the shots' preview): the
+    /// page takes no drops.
+    drop_tab: Option<crate::spring::Target>,
 }
 
 impl PhoneView {
+    /// The tab the page is in (`workspace/phone_page.rs`): from then on it takes file drops.
+    pub(crate) fn set_drop_tab(&mut self, tab: crate::spring::Target) {
+        self.drop_tab = Some(tab);
+    }
+
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let opts = PhoneOpts::load();
         let mut view = Self {
@@ -77,6 +88,7 @@ impl PhoneView {
             copied: None,
             receive_dir: opts.receive_dir(),
             allow_receive: opts.allow_receive,
+            drop_tab: None,
         };
         view.refresh();
         if !PhoneService::global().is_running() {
@@ -150,6 +162,7 @@ impl PhoneView {
             copied: None,
             receive_dir: downloads.clone(),
             allow_receive: true,
+            drop_tab: None,
         };
         if sharing {
             view.shared = vec![
@@ -324,6 +337,9 @@ fn card() -> gpui::Div {
         .border_1()
         .border_color(theme::line())
 }
+
+/// The most transfers listed (running first, then the newest).
+const MAX_TRANSFER_ROWS: usize = 30;
 
 /// A section's heading, with buttons on the right.
 fn heading(title: &str, count: Option<usize>, buttons: Vec<AnyElement>) -> AnyElement {
@@ -791,14 +807,14 @@ impl PhoneView {
         let mut list: Vec<&Transfer> = self.transfers.iter().collect();
         // Running first, then the newest.
         list.sort_by_key(|t| (t.state != TransferState::Running, std::cmp::Reverse(t.started)));
-        let rows: Vec<AnyElement> = list.into_iter().take(30).map(|t| self.transfer_row(t)).collect();
-        let running = self
-            .transfers
-            .iter()
-            .filter(|t| t.state == TransferState::Running)
-            .count();
+        let rows: Vec<AnyElement> = list
+            .into_iter()
+            .take(MAX_TRANSFER_ROWS)
+            .map(|t| self.transfer_row(t))
+            .collect();
+        // The count beside the heading is the rows shown, as for "Shared with phone".
         card()
-            .child(heading("Transfers", Some(running), Vec::new()))
+            .child(heading("Transfers", Some(rows.len()), Vec::new()))
             .when(rows.is_empty(), |d| {
                 d.child(empty("Downloads to the phone and files it sends show up here as they run."))
             })
@@ -879,10 +895,19 @@ impl Render for PhoneView {
             .track_focus(&self.focus)
             .size_full()
             .overflow_y_scroll()
-            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(theme::signal_wash()))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                this.share(paths.paths().to_vec(), cx);
-            }))
+            .when_some(self.drop_tab.clone(), |d, tab| {
+                let page = cx.entity().downgrade();
+                d.drop_target(
+                    DropPlace::new(DropTarget::Phone, tab)
+                        .key("phone-page")
+                        .on_add(move |added, _, cx| {
+                            if let Added::Shelf(items) = added {
+                                let paths = items.into_iter().map(|(path, _)| path).collect();
+                                let _ = page.update(cx, |this, cx| this.share(paths, cx));
+                            }
+                        }),
+                )
+            })
             .child(
                 div()
                     .w_full()
