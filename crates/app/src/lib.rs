@@ -226,6 +226,11 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(phone::selftest::ARG) {
         return phone::selftest::run(args.get(2).cloned());
     }
+    // `arke.exe --phone-shots <folder>`: pictures of the Phone page and Settings > Phone
+    // (`phone/shots.rs`).
+    if args.get(1).map(String::as_str) == Some(phone::shots::ARG) {
+        return phone::shots::run(args.get(2).cloned());
+    }
     // `arke.exe --shot-selftest [report]` runs every Shot part's self-check in child processes;
     // `--shot-selftest-<part>` runs one (`shot/selftest.rs`).
     if args.get(1).is_some_and(|a| shot::selftest::is_arg(a)) {

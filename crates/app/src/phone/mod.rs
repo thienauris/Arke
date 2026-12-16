@@ -15,6 +15,7 @@ pub mod qr;
 pub mod server;
 pub mod settings;
 pub mod selftest;
+pub mod shots;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
