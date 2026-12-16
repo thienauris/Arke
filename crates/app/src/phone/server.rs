@@ -506,7 +506,7 @@ impl Inner {
 fn new_key() -> io::Result<String> {
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     let mut b = [0u8; 8];
-    getrandom::getrandom(&mut b).map_err(io::Error::other)?;
+    getrandom::getrandom(&mut b).map_err(|e| io::Error::other(e.to_string()))?;
     let v = u64::from_le_bytes(b);
     Ok((0..12).map(|i| char::from(ALPHABET[((v >> (5 * i)) & 31) as usize])).collect())
 }
