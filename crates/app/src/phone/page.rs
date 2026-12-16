@@ -104,6 +104,81 @@ impl PhoneView {
         view
     }
 
+    /// For the pictures of `--phone-shots`: made-up shares and transfers, sharing at a made-up
+    /// address, without the server and without following the service. `sharing: false` shows
+    /// the stopped page with empty lists.
+    pub(crate) fn preview(sharing: bool, help_open: bool, cx: &mut Context<Self>) -> Self {
+        let now = Instant::now();
+        let url = "http://192.168.1.23:8686/k3m9x2q7vd5ta/".to_owned();
+        let ago = |s: u64| now.checked_sub(Duration::from_secs(s)).unwrap_or(now);
+        let downloads = super::settings::default_receive_dir();
+        let transfer = |id, direction, name: &str, done, total, state, started| Transfer {
+            id,
+            direction,
+            name: name.to_owned(),
+            done,
+            total,
+            state,
+            started,
+            path: (direction == Direction::ToComputer).then(|| downloads.join(name)),
+            client: "192.168.1.40".to_owned(),
+        };
+        let shared = |id, path: &str, is_dir, size| {
+            let path = PathBuf::from(path);
+            SharedItem {
+                id,
+                name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                path,
+                is_dir,
+                size,
+            }
+        };
+        let mut view = Self {
+            focus: cx.focus_handle(),
+            status: if sharing { Status::Sharing } else { Status::Stopped },
+            url: sharing.then(|| url.clone()),
+            alt_urls: if sharing {
+                vec!["http://10.0.0.5:8686/k3m9x2q7vd5ta/".to_owned()]
+            } else {
+                Vec::new()
+            },
+            shared: Vec::new(),
+            transfers: Vec::new(),
+            speeds: HashMap::new(),
+            qr: None,
+            help_open,
+            copied: None,
+            receive_dir: downloads.clone(),
+            allow_receive: true,
+        };
+        if sharing {
+            view.shared = vec![
+                shared(1, r"C:\Users\me\Videos\Trip.mp4", false, 734_003_200),
+                shared(2, r"C:\Users\me\Pictures\Holiday", true, 0),
+                shared(3, r"C:\Users\me\Downloads\app-release.apk", false, 48_234_496),
+            ];
+            view.transfers = vec![
+                transfer(11, Direction::ToPhone, "Trip.mp4", 301_989_888, Some(734_003_200), TransferState::Running, ago(40)),
+                transfer(12, Direction::ToComputer, "IMG_20261216_0912.jpg", 2_400_000, Some(4_100_000), TransferState::Running, ago(2)),
+                transfer(13, Direction::ToPhone, "Holiday.zip", 96_468_992, None, TransferState::Done, ago(300)),
+                transfer(14, Direction::ToComputer, "Scan 2026-12-15.pdf", 1_310_720, Some(1_310_720), TransferState::Done, ago(600)),
+                transfer(
+                    15,
+                    Direction::ToComputer,
+                    "VID_0042.mp4",
+                    12_582_912,
+                    Some(88_080_384),
+                    TransferState::Failed("The phone closed the connection".into()),
+                    ago(900),
+                ),
+            ];
+            view.speeds.insert(11, Speed { at: now, done: 301_989_888, bps: 11_534_336. });
+            view.speeds.insert(12, Speed { at: now, done: 2_400_000, bps: 1_258_291. });
+            view.qr = Some((url.clone(), std::rc::Rc::new(super::qr::qr_matrix(&url))));
+        }
+        view
+    }
+
     /// Starts the server on a background thread; the page shows "Starting…" meanwhile.
     fn start(&mut self, cx: &mut Context<Self>) {
         self.status = Status::Starting;

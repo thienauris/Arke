@@ -198,6 +198,8 @@ pub(crate) struct SettingsPanel {
     clip_hotkey: Entity<TextInput>,
     /// Gestures: its own page view (`gesture/page.rs`).
     gestures: Entity<crate::gesture::page::GesturesPage>,
+    /// Phone: its own settings view (`phone/settings.rs`).
+    phone: Entity<crate::phone::settings::PhoneSettingsView>,
     /// Clip: "clear history" was pressed once and waits for the second press.
     clip_clear_armed: bool,
     /// Shot: its text boxes and the shortcut being recorded (`shot_page.rs`).
@@ -754,6 +756,7 @@ impl SettingsPanel {
         let shot = shot_page::State::new(&mut subscriptions, window, cx);
         let clip_hotkey = clip_page::new_input(&mut subscriptions, window, cx);
         let gestures = cx.new(|cx| crate::gesture::page::GesturesPage::new(window, cx));
+        let phone = cx.new(|cx| crate::phone::settings::PhoneSettingsView::new(window, cx));
         // The settings change from anywhere (the swatches, an image's context menu, another
         // window): the boxes follow and the page redraws.
         let store = SettingsStore::global(cx);
@@ -834,6 +837,7 @@ impl SettingsPanel {
             shot,
             clip_hotkey,
             gestures,
+            phone,
             clip_clear_armed: false,
             shortcuts,
             backup: None,
