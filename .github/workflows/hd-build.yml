@@ -59,8 +59,8 @@ jobs:
           path: target/release/arke.exe
           if-no-files-found: error
           retention-days: 7
-      - name: test phone server
-        run: 'cargo test --release -p arke-app --lib phone::server -- --test-threads=1'
+      - name: test phone
+        run: 'cargo test --release -p arke-app --lib phone:: -- --test-threads=1'
       # Phone: the server on 127.0.0.1 — key, listing, downloads, ranges, ZIPs, uploads, confinement.
       - name: phone selftest
         shell: pwsh

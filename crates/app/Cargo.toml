@@ -73,6 +73,10 @@ features = [
     "Win32_Graphics_Gdi",
     # Clip: its interface sounds (PlaySoundW)
     "Win32_Media_Audio",
+    # Phone: the LAN addresses for the phone URL (GetAdaptersAddresses)
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     # Launcher AI key kept encrypted (DPAPI)
     "Win32_Security_Cryptography",
