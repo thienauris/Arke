@@ -19,7 +19,8 @@ use super::page::CommandEditor;
 use super::recognize::{MAX_DISTANCE, normalize, shape_distance};
 use crate::assets::Icon;
 use crate::components::{
-    Button, ButtonVariant, Dialog, DialogButtons, DialogWidth, IconButton, error_line,
+    Button, ButtonVariant, Dialog, DialogButtons, DialogWidth, Dropdown, DropdownOption, IconButton,
+    error_line,
 };
 use crate::net_dialog::{field, label};
 use crate::text_input::{InputEvent, TextInput};
@@ -228,6 +229,10 @@ pub(crate) struct ActionEditor {
     cmds: Vec<Entity<CommandEditor>>,
     /// The "Add app" panel under "Applies to": a program typed, or picked from the running ones.
     add_app_open: bool,
+    /// The small menu of the "Only in an app…" chip, and when a press outside shut it (the
+    /// press on the chip comes right after and must not open it again).
+    only_in_menu: bool,
+    only_in_shut: Option<std::time::Instant>,
     add_input: Entity<TextInput>,
     running: Vec<String>,
     /// The stroke on the pad, in px from its corner.
@@ -309,6 +314,8 @@ impl ActionEditor {
             gesture_name,
             cmds,
             add_app_open: false,
+            only_in_menu: false,
+            only_in_shut: None,
             add_input,
             running: Vec::new(),
             pad: Vec::new(),
@@ -698,6 +705,58 @@ impl Render for ActionEditor {
                         .children(running),
                 )
         });
+        // One quiet chip for the rest: a program's .exe, or one that is running now.
+        let only_in_chip = {
+            let open = self.only_in_menu;
+            let menu = open.then(|| {
+                let view = cx.entity();
+                let browse = cx.listener(|t, _: &ClickEvent, window, cx| {
+                    t.only_in_menu = false;
+                    t.browse_app(window, cx);
+                });
+                let running = cx.listener(|t, _: &ClickEvent, _, cx| {
+                    t.only_in_menu = false;
+                    t.add_app_open = true;
+                    t.load_running(cx);
+                    cx.notify();
+                });
+                deferred(
+                    div().absolute().top(theme::h_ctl_sm() + theme::s_4()).left_0().child(
+                        Dropdown::new("gesture-only-in-menu", 2)
+                            .min_w(theme::scaled_px(220.))
+                            .child(DropdownOption::new("gesture-only-in-exe", "Browse for .exe…").on_click(browse))
+                            .child(DropdownOption::new("gesture-only-in-running", "Pick a running program").on_click(running))
+                            .into_div()
+                            .on_mouse_down_out(move |_, _, cx| {
+                                view.update(cx, |t, cx| {
+                                    if t.only_in_menu {
+                                        t.only_in_menu = false;
+                                        t.only_in_shut = Some(std::time::Instant::now());
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                    ),
+                )
+                .with_priority(10)
+            });
+            div()
+                .relative()
+                .child(
+                    Button::new("gesture-only-in", "Only in an app…").icon(Icon::Window).on_click(cx.listener(
+                        |t, _: &ClickEvent, _, cx| {
+                            let shut = t
+                                .only_in_shut
+                                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(300));
+                            if !shut {
+                                t.only_in_menu = !t.only_in_menu;
+                            }
+                            cx.notify();
+                        },
+                    )),
+                )
+                .children(menu)
+        };
         let app_row = self.index.is_none().then(|| {
             div().flex().flex_col().gap(theme::s_4()).child(label("Works in")).child(
                 div().text_size(theme::fs_12()).text_color(theme::text_subtle()).child("Where this gesture works"),
@@ -712,21 +771,8 @@ impl Render for ActionEditor {
                         },
                     ))
                 }))
-                .child(Button::new("gesture-add-app", "Add app").icon(Icon::Plus).on_click(cx.listener(
-                    |t, _: &ClickEvent, window, cx| t.browse_app(window, cx),
-                ))),
+                .child(only_in_chip),
             )
-            .child(div().flex().child(
-                Button::new("gesture-running-link", "Pick a running program")
-                    .variant(ButtonVariant::Subtle)
-                    .on_click(cx.listener(|t, _: &ClickEvent, _, cx| {
-                        t.add_app_open = !t.add_app_open;
-                        if t.add_app_open {
-                            t.load_running(cx);
-                        }
-                        cx.notify();
-                    })),
-            ))
             .children(add_panel)
         });
 
