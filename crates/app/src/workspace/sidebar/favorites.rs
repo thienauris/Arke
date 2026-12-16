@@ -293,6 +293,8 @@ impl Sidebar {
         if !list_hidden && !folded {
             pinned_rows.push(self.render_hyperdownload_row());
             pinned_keys.push(PlaceRow::HyperDownload);
+            pinned_rows.push(self.render_phone_row());
+            pinned_keys.push(PlaceRow::Phone);
         }
         // The Recycle Bin is pinned by default and always sits last; it cannot be dragged. A
         // favorite or folder dragged over it goes in last in the list, just above it.
@@ -514,6 +516,75 @@ impl Sidebar {
                 expanded: None,
                 open: std::rc::Rc::new(|this, window, cx| {
                     this.open_hyperdownload(false, window, cx);
+                }),
+                expand: None,
+                menu: None,
+                pin: None,
+                section: None,
+            },
+            self.workspace.clone(),
+        )
+        .into_any_element()
+    }
+
+    /// Pinned-list row for Phone (under HyperDownload). Click opens it here (Ctrl: new tab; middle click: a new tab behind).
+    fn render_phone_row(&self) -> AnyElement {
+        let open = self.props.phone_open;
+        let row = div()
+            .id("open-phone")
+            .debug_selector(|| "open-phone".to_owned())
+            .a11y(gpui::Role::TreeItem, crate::phone::NAME)
+            .aria_selected(open)
+            .h(theme::h_row_side())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .pl(theme::s_4())
+            .pr(theme::s_8())
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .relative()
+            .when(open, |d| d.bg(theme::selection()))
+            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
+            .child(div().size(theme::s_20()).flex_none())
+            .child(
+                svg()
+                    .path(Icon::Phone.path())
+                    .size(theme::icon())
+                    .flex_none()
+                    .text_color(theme::text_muted()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .pl(theme::s_4())
+                    .child(crate::phone::NAME),
+            )
+            .on_click(self.on_window(|this, e: &ClickEvent, window, cx| {
+                let kind = super::super::pages::PageKind::Phone;
+                if !this.ctrl_clicked_page(kind, e.modifiers(), window, cx) {
+                    this.open_phone(false, window, cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                self.on_window(|this, e: &MouseDownEvent, window, cx| {
+                    let kind = super::super::pages::PageKind::Phone;
+                    this.open_page_in_background(kind, e.modifiers.control, window, cx);
+                }),
+            );
+        self.nav_row(
+            row,
+            gpui::SharedString::from("phone"),
+            open,
+            || super::super::sidebar_keys::NavRow {
+                depth: 1,
+                expanded: None,
+                open: std::rc::Rc::new(|this, window, cx| {
+                    this.open_phone(false, window, cx);
                 }),
                 expand: None,
                 menu: None,

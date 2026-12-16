@@ -236,6 +236,10 @@ impl Explorer {
                 }
             }
             C::AddToShelf => self.add_paths_to_shelf(targets.clone(), cx),
+            C::SendToPhone => {
+                let paths = targets.iter().map(|(path, _)| path.clone()).collect();
+                cx.emit(ExplorerEvent::SendToPhone(paths));
+            }
             C::Convert => self.convert_paths(&targets, at, cx),
             C::OpenFileLocation => {
                 if let Some((path, false)) = targets.first().cloned() {

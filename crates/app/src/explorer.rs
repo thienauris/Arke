@@ -613,6 +613,8 @@ pub(crate) enum ExplorerEvent {
         link: Option<String>,
         dir: PathBuf,
     },
+    /// "Send to phone": share these with the phone and open the Phone page (`phone/`).
+    SendToPhone(Vec<PathBuf>),
     /// Convert these files and folders (Workspace opens the converter beside `at`, in window coordinates).
     Convert {
         files: Vec<PathBuf>,

@@ -240,6 +240,8 @@ pub(crate) enum MenuCommand {
     FreeUpSpace,
     /// Put the targets on the shelf.
     AddToShelf,
+    /// Share the targets with the phone and open the Phone page (`phone/`).
+    SendToPhone,
     /// Open the converter for the targets (Ctrl+Alt+C).
     Convert,
     /// Split view, from the pane row's "⋯": synchronized browsing on or off.
@@ -317,6 +319,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
         C::FreeUpSpace => Icon::Cloud,
         C::AddToShelf => Icon::Shelf,
+        C::SendToPhone => Icon::Phone,
         C::ToggleSync => Icon::Link,
         C::ToggleCompare => Icon::Compare,
         _ => return None,

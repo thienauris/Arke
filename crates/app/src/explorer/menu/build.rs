@@ -820,6 +820,8 @@ impl Explorer {
             Some("Ctrl+Shift+A"),
             C::AddToShelf,
         ));
+        // Phone (`phone/`): the phone sees these, and the Phone page opens with its QR code.
+        entries.push(item(crate::phone::SEND_TO_PHONE, None, C::SendToPhone));
         entries.push(item(
             lab("copy_path", t!("menu.copy_path")),
             None,

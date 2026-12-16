@@ -117,6 +117,7 @@ pub(super) enum PlaceRow {
     Pinned(PathBuf, usize),
     Recycle,
     HyperDownload,
+    Phone,
     Shelf(usize),
     After(usize),
 }

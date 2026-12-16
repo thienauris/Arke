@@ -39,6 +39,8 @@ pub(super) struct Pages {
     pub(super) settings: Option<super::settings_panel::SettingsPage>,
     /// Open HyperDownload page.
     pub(super) hyperdownload: Option<super::hyperdownload_page::HyperDownloadPage>,
+    /// Open Phone page.
+    pub(super) phone: Option<super::phone_page::PhonePage>,
     /// Open Recycle Bin page.
     pub(super) recycle: Option<super::recycle_page::RecyclePage>,
     /// Open Home pages, one per tab at most.
@@ -61,6 +63,7 @@ pub(super) enum PageKind {
     Settings,
     Recycle,
     HyperDownload,
+    Phone,
     Home,
     WhatsNew,
     Welcome,
@@ -72,6 +75,7 @@ impl PageKind {
             Self::Settings => rust_i18n::t!("settings.title"),
             Self::Recycle => rust_i18n::t!("recycle.title"),
             Self::HyperDownload => rust_i18n::t!("hyperdownload.title"),
+            Self::Phone => crate::phone::NAME.into(),
             Self::Home => rust_i18n::t!("home.title"),
             Self::WhatsNew => rust_i18n::t!("whats_new.title"),
             Self::Welcome => rust_i18n::t!("onboarding.welcome"),
@@ -84,6 +88,7 @@ impl PageKind {
             Self::Settings => Icon::Settings,
             Self::Recycle => Icon::Trash,
             Self::HyperDownload => Icon::KfDownload,
+            Self::Phone => Icon::Phone,
             Self::Home => Icon::KfHome,
             Self::WhatsNew => Icon::Bolt,
             Self::Welcome => Icon::Explorer,
@@ -103,6 +108,9 @@ impl Pages {
         }
         if self.hyperdownload.as_ref().is_some_and(|p| owns(&p.owner)) {
             return Some(PageKind::HyperDownload);
+        }
+        if self.phone.as_ref().is_some_and(|p| owns(&p.owner)) {
+            return Some(PageKind::Phone);
         }
         if self.homes.iter().any(|p| owns(&p.owner)) {
             return Some(PageKind::Home);
@@ -137,6 +145,9 @@ impl Pages {
         {
             self.hyperdownload = None;
         }
+        if self.phone.as_ref().is_some_and(|p| p.owner.view == view) {
+            self.phone = None;
+        }
         if self
             .whats_new
             .as_ref()
@@ -159,6 +170,7 @@ impl Pages {
             self.whats_new.as_mut().map(|p| &mut p.owner),
             self.welcome.as_mut().map(|p| &mut p.owner),
             self.hyperdownload.as_mut().map(|p| &mut p.owner),
+            self.phone.as_mut().map(|p| &mut p.owner),
         ];
         let mut covered = false;
         for owner in homes.chain(owners.into_iter().flatten()) {
@@ -343,6 +355,8 @@ impl Workspace {
             self.pages.recycle.take().map(|p| p.owner)
         } else if self.hyperdownload_open() {
             self.pages.hyperdownload.take().map(|p| p.owner)
+        } else if self.phone_open() {
+            self.pages.phone.take().map(|p| p.owner)
         } else if self.whats_new_open() {
             self.pages.whats_new.take().map(|p| p.owner)
         } else if self.welcome_open() {
@@ -358,6 +372,7 @@ impl Workspace {
             || self.settings_open()
             || self.recycle_open()
             || self.hyperdownload_open()
+            || self.phone_open()
             || self.whats_new_open()
             || self.welcome_open()
     }
@@ -400,6 +415,9 @@ impl Workspace {
         }
         if self.hyperdownload_open() {
             return self.hyperdownload_focus(cx);
+        }
+        if self.phone_open() {
+            return self.phone_focus(cx);
         }
         if self.home_open() {
             return self.home_focus(cx);
@@ -464,6 +482,7 @@ impl Workspace {
                 PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
                 PageKind::Recycle => self.open_recycle(true, window, cx),
                 PageKind::HyperDownload => self.open_hyperdownload(true, window, cx),
+                PageKind::Phone => self.open_phone(true, window, cx),
                 PageKind::WhatsNew | PageKind::Welcome => {}
             }
             return;
@@ -472,6 +491,7 @@ impl Workspace {
             PageKind::Settings => self.pages.settings.as_ref().map(|p| &p.owner),
             PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),
             PageKind::HyperDownload => self.pages.hyperdownload.as_ref().map(|p| &p.owner),
+            PageKind::Phone => self.pages.phone.as_ref().map(|p| &p.owner),
             PageKind::Home | PageKind::WhatsNew | PageKind::Welcome => None,
         };
         if let Some(ix) = existing.and_then(|owner| self.tab_of(owner)) {
@@ -486,6 +506,7 @@ impl Workspace {
             PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
             PageKind::Recycle => self.open_recycle(true, window, cx),
             PageKind::HyperDownload => self.open_hyperdownload(true, window, cx),
+            PageKind::Phone => self.open_phone(true, window, cx),
             PageKind::WhatsNew | PageKind::Welcome => return,
         }
         // The page took the tab it opened as the active one: the tab that was shown comes back.

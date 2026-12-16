@@ -39,6 +39,7 @@ mod look;
 pub(crate) mod menuprefs;
 mod nav;
 mod pages;
+mod phone_page;
 mod palette_overlay;
 mod panes;
 pub(crate) mod pindrop;

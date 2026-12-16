@@ -228,6 +228,8 @@ pub(super) struct SidebarProps {
     pub(super) recycle_open: bool,
     /// HyperDownload is showing in the active tab: its row is marked.
     pub(super) hyperdownload_open: bool,
+    /// The Phone page is showing in the active tab: its row is marked.
+    pub(super) phone_open: bool,
     /// Settings is showing in the active tab: its button is marked, and clicking it closes it.
     pub(super) settings_open: bool,
     /// What's New is showing in the active tab: Back closes it.
@@ -252,6 +254,7 @@ impl SidebarProps {
             || self.settings_open
             || self.recycle_open
             || self.hyperdownload_open
+            || self.phone_open
             || self.whats_new_open
             || self.welcome_open
     }
@@ -944,6 +947,7 @@ impl Workspace {
             home_open: self.home_open(),
             recycle_open: self.recycle_open(),
             hyperdownload_open: self.hyperdownload_open(),
+            phone_open: self.phone_open(),
             settings_open: self.settings_open(),
             whats_new_open: self.whats_new_open(),
             welcome_open: self.welcome_open(),

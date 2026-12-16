@@ -61,6 +61,7 @@ impl Render for Workspace {
         self.settings_follow_navigation(cx);
         self.recycle_follow_navigation(cx);
         self.hyperdownload_follow_navigation(cx);
+        self.phone_follow_navigation(cx);
         self.home_follow_navigation(cx);
         self.home_sync_favorite_images(window, cx);
         self.sync_history_pages(cx);
@@ -383,6 +384,8 @@ impl Workspace {
                     Some(page) => page,
                     None => {
                         if let Some(page) = self.render_hyperdownload_page(window, cx) {
+                            page
+                        } else if let Some(page) = self.render_phone_page(window, cx) {
                             page
                         } else if let Some(page) = self.render_whats_new_page(window, cx) {
                             page

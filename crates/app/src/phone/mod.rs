@@ -27,6 +27,9 @@ pub use settings::PhoneOpts;
 /// Name shown to the user.
 pub(crate) const NAME: &str = "Phone";
 
+/// The file context menu's entry (`explorer/menu/build.rs`).
+pub(crate) const SEND_TO_PHONE: &str = "Send to phone";
+
 /// The app-wide service. Lazily created; the server runs only between [`start`](Self::start)
 /// and [`stop`](Self::stop).
 pub struct PhoneService {
