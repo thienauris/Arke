@@ -70,6 +70,7 @@ impl PhoneService {
         self.hub.notify();
     }
 
+    /// The server is listening.
     pub fn is_running(&self) -> bool {
         self.running.lock().is_some()
     }
@@ -98,10 +99,12 @@ impl PhoneService {
         self.hub.share(paths);
     }
 
+    /// Stops sharing the item with this id.
     pub fn unshare(&self, id: u64) {
         self.hub.unshare(id);
     }
 
+    /// What the phone sees at the top of its list.
     pub fn shared(&self) -> Vec<SharedItem> {
         self.hub.shared()
     }
