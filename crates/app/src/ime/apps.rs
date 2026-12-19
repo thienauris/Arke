@@ -287,8 +287,43 @@ fn cached(hwnd: isize, pid: u32, make: impl FnOnce() -> Foreground) -> Arc<Foreg
     info
 }
 
+// ---- password boxes of web pages ----
+//
+// A page's fields are not windows, so the style bit says nothing: UI Automation is asked whether
+// the focused element is a password field. That call crosses into the browser and may take long,
+// so a thread of its own makes it; the hook only leaves a request and reads the last answer.
+
+/// The focused element of the browser in front is a password field, as last answered.
+static WEB_PASSWORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The last answer; false when nothing is known (then Typing works as everywhere).
+pub(crate) fn web_password() -> bool {
+    WEB_PASSWORD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Forget the answer: another window came to the front.
+pub(crate) fn clear_web_password() {
+    WEB_PASSWORD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Requests wait for the focus to settle (a click or Tab moves it a moment later), and several
+/// in a row are one question: the wait starts again at each.
+fn web_password_worker(rx: std::sync::mpsc::Receiver<u32>, ask: impl Fn() -> Option<bool>) {
+    while let Ok(mut wait) = rx.recv() {
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_millis(u64::from(wait))) {
+                Ok(next) => wait = next,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        // Not sure is "no": better Vietnamese in a password than no Vietnamese in a search box.
+        WEB_PASSWORD.store(ask().unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 #[cfg(windows)]
-pub(crate) use win::{focus, foreground_window, hook_off, info_of};
+pub(crate) use win::{ask_web_password, focus, foreground_window, hook_off, info_of};
 
 #[cfg(windows)]
 mod win {
@@ -303,6 +338,48 @@ mod win {
     };
 
     use crate::gesture::hook::{class_name, exe_of, full_screen};
+
+    /// Asks, in `wait_ms`, whether the focused element is a password field; the answer is read
+    /// with [`web_password`]. Never blocks: it only leaves a note for the thread that asks.
+    pub(crate) fn ask_web_password(wait_ms: u32) {
+        use std::sync::OnceLock;
+        use std::sync::mpsc::{Sender, channel};
+        static ASK: OnceLock<Option<Sender<u32>>> = OnceLock::new();
+        let tx = ASK.get_or_init(|| {
+            let (tx, rx) = channel::<u32>();
+            std::thread::Builder::new()
+                .name("ime-uia".into())
+                .spawn(move || {
+                    let uia = automation();
+                    web_password_worker(rx, || focused_is_password(uia.as_ref()?));
+                })
+                .ok()
+                .map(|_| tx)
+        });
+        if let Some(tx) = tx {
+            let _ = tx.send(wait_ms);
+        }
+    }
+
+    use windows::Win32::UI::Accessibility::IUIAutomation;
+
+    /// UI Automation for this thread (which stays in COM for good).
+    fn automation() -> Option<IUIAutomation> {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+        use windows::Win32::UI::Accessibility::CUIAutomation;
+        // SAFETY: COM is joined once on this thread, which never leaves it.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        // SAFETY: creates the system's automation object; COM is initialized above.
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()
+    }
+
+    /// `None` when the element can't be asked.
+    fn focused_is_password(uia: &IUIAutomation) -> Option<bool> {
+        // SAFETY: calls on a live automation object from the thread that made it.
+        let element = unsafe { uia.GetFocusedElement() }.ok()?;
+        // SAFETY: as above.
+        unsafe { element.CurrentIsPassword() }.ok().map(|b| b.as_bool())
+    }
 
     const ES_PASSWORD: u32 = 0x20;
 
@@ -392,9 +469,10 @@ mod other {
     pub(crate) fn hook_off(_: isize) -> bool {
         false
     }
+    pub(crate) fn ask_web_password(_: u32) {}
 }
 #[cfg(not(windows))]
-pub(crate) use other::{focus, foreground_window, hook_off, info_of};
+pub(crate) use other::{ask_web_password, focus, foreground_window, hook_off, info_of};
 
 #[cfg(test)]
 mod tests {
@@ -483,6 +561,46 @@ mod tests {
         look(h, 2); // the handle now belongs to another process
         look(h, 2);
         assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn web_password_requests_in_a_row_are_one_question() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::mpsc::channel;
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        static UNSURE: AtomicBool = AtomicBool::new(false);
+        clear_web_password();
+        let (tx, rx) = channel::<u32>();
+        let (done_tx, done_rx) = channel::<()>();
+        let worker = std::thread::spawn(move || {
+            web_password_worker(rx, || {
+                ASKED.fetch_add(1, Ordering::Relaxed);
+                let _ = done_tx.send(());
+                // A password field, or an element that can't be asked.
+                (!UNSURE.load(Ordering::Relaxed)).then_some(true)
+            })
+        });
+        for _ in 0..5 {
+            tx.send(200).unwrap();
+        }
+        done_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        // The answer is stored right after the question returns.
+        for _ in 0..500 {
+            if web_password() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(web_password());
+        assert_eq!(ASKED.load(Ordering::Relaxed), 1);
+        // Not sure is "no".
+        UNSURE.store(true, Ordering::Relaxed);
+        tx.send(0).unwrap();
+        done_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        assert!(!web_password());
+        assert_eq!(ASKED.load(Ordering::Relaxed), 2);
     }
 
     #[test]
