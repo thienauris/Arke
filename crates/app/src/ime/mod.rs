@@ -103,28 +103,17 @@ impl ImeService {
         self.notify();
     }
 
-    /// The settings in use; while running, `vietnamese` is the mode now.
+    /// The settings in use; while running, `vietnamese` is the mode now and `app_modes` what
+    /// the hook remembers.
     pub fn opts(&self) -> ImeOpts {
         let st = self.state.lock();
         let mut opts = st.opts.clone();
         if st.running {
             opts.vietnamese = is_vietnamese();
+            // The hook remembers each app's language as the user switches (`apps.rs`).
+            opts.app_modes = apps::app_modes();
         }
         opts
-    }
-
-    /// The hook learned an app's language (the user switched while it was in front): kept in
-    /// the settings in use, shown in Settings > Typing and saved shortly after. The hook keeps
-    /// its own copy and is not told again. Callable from the hook thread.
-    pub fn remember_app(&self, exe: &str, vietnamese: bool) {
-        let exe = exe.to_ascii_lowercase();
-        if exe.is_empty() {
-            return;
-        }
-        let changed = self.state.lock().opts.app_modes.insert(exe, vietnamese) != Some(vietnamese);
-        if changed {
-            self.notify();
-        }
     }
 
     /// Switches Vietnamese (true) or English. Callable from any thread, the hook's included:
@@ -226,6 +215,8 @@ pub(crate) fn apply(opts: &ImeOpts) -> Result<(), String> {
     if saved.is_ok() {
         *SAVED.lock() = Some(opts.clone());
     }
+    // The page's list is the one to keep: an app forgotten there is forgotten by the hook.
+    apps::replace_app_modes(&opts.app_modes);
     let service = ImeService::global();
     if opts.enabled {
         service
@@ -262,14 +253,6 @@ mod tests {
         let opts = ImeOpts { quick_telex: true, ..ImeOpts::default() };
         service.set_opts(&opts);
         assert!(service.opts().quick_telex && rx.try_recv().is_ok());
-        service.set_opts(&ImeOpts::default());
-        // An app's language learned by the hook is kept, under its lower-case name.
-        let _ = rx.try_recv();
-        service.remember_app("Chrome.EXE", true);
-        assert_eq!(service.opts().app_modes.get("chrome.exe"), Some(&true));
-        assert!(rx.try_recv().is_ok());
-        service.remember_app("chrome.exe", true);
-        assert!(rx.try_recv().is_err());
         service.set_opts(&ImeOpts::default());
         // A dropped receiver is forgotten at the next change.
         let before = service.subs.lock().len();
