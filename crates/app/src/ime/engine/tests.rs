@@ -4,7 +4,7 @@
 //! engine against the corpora's expected column; these check that nothing is lost on the way
 //! to the field.
 
-use rustkey_engine::{Abbreviations, Engine, InputMethod, Key, ToneStyle};
+use rustkey_engine::{Abbreviations, Engine, Key};
 
 use super::*;
 
