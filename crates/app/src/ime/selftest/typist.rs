@@ -12,6 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 pub(crate) const VK_BACK: u16 = 0x08;
+pub(crate) const VK_RETURN: u16 = 0x0D;
 pub(crate) const VK_SHIFT: u16 = 0x10;
 pub(crate) const VK_CONTROL: u16 = 0x11;
 pub(crate) const VK_MENU: u16 = 0x12;

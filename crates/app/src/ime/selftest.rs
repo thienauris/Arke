@@ -305,6 +305,7 @@ mod desktop {
                 ("15ms", Kind::Edit | Kind::Rich | Kind::Notepad) => {
                     &[("hard", ALL), ("telex", ALL), ("prose", ALL), ("english", ALL), ("extra", ALL)]
                 }
+                ("15ms", Kind::Bar) => &[("hard", ALL)],
                 ("15ms", _) => &[("hard", ALL), ("telex", ALL), ("english", 12), ("extra", ALL)],
                 (_, Kind::Edit | Kind::Rich) => {
                     &[("hard", ALL), ("telex", ALL), ("prose", ALL), ("english", ALL), ("extra", ALL)]
@@ -337,7 +338,7 @@ mod desktop {
             // Escape empties cmd's whole input line: no Escape cases there.
             let cases: Vec<Case> = group.cases[..count]
                 .iter()
-                .filter(|c| target.kind != Kind::Console || !c.keys.contains("{esc}"))
+                .filter(|c| !matches!(target.kind, Kind::Console | Kind::Terminal) || !c.keys.contains("{esc}"))
                 .cloned()
                 .collect();
             for chunk in cases.chunks(target.batch) {
@@ -407,13 +408,16 @@ mod desktop {
     }
 
     pub(super) fn run(dir: &Path, groups: &[Group], report: &mut Report) {
-        let minutes: u64 = std::env::var("ARKE_IME_SELFTEST_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(14);
+        let minutes: u64 = std::env::var("ARKE_IME_SELFTEST_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(24);
         let deadline = Instant::now() + Duration::from_secs(minutes * 60);
         let quick = std::env::var_os("ARKE_IME_SELFTEST_QUICK").is_some();
         let mut stage = Stage::open(dir);
         for missing in std::mem::take(&mut stage.missing) {
             let gated = missing.starts_with("EDIT") || missing.starts_with("RichEdit");
             if gated { report.check(false, format!("target {missing}")) } else { report.skip(format!("target {missing}")) }
+        }
+        for note in std::mem::take(&mut stage.notes) {
+            report.info(note);
         }
         typist::calm();
 
@@ -483,12 +487,14 @@ mod desktop {
                             line.push_str(", cut short: out of time");
                         }
                         let complete = tally.broken == 0 && !tally.cut && tally.gate_words > 0;
+                        // The Win32 controls: 100% at 120 ms, 99% at 15 ms. The address bars,
+                        // Firefox and Windows Terminal: 100% at 120 ms.
                         let need = match cadence.name {
-                            "120ms" => Some(100.0),
-                            "15ms" => Some(99.0),
+                            "120ms" if target.gate || target.must_120 => Some(100.0),
+                            "15ms" if target.gate => Some(99.0),
                             _ => None,
                         };
-                        match need.filter(|_| target.gate) {
+                        match need {
                             Some(need) => report.verdict(complete && graded >= need, format!("{line}; needs {need}%")),
                             None => report.info(line),
                         }

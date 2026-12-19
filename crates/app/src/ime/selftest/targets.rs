@@ -2,6 +2,10 @@
 //! sees another program), Notepad, a Chromium page (Edge, else Chrome) with a plain input and an
 //! input that completes inline like the address bar, and cmd in a classic console. Each can be
 //! brought to the front, emptied and read back.
+//!
+//! And the places where IMEs usually break: the real address bars of Chrome, Edge and Firefox
+//! (with typed history, so they complete inline), an input in a Firefox page, and cmd in
+//! Windows Terminal. These are read through UI Automation.
 
 use std::ffi::c_void;
 use std::os::windows::io::AsRawHandle;
@@ -15,8 +19,13 @@ use windows::Win32::System::Console::{
     AttachConsole, CONSOLE_SCREEN_BUFFER_INFO, COORD, FreeConsole, GetConsoleScreenBufferInfo,
     ReadConsoleOutputCharacterW,
 };
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::LoadLibraryW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationValuePattern,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateWindowExW, DispatchMessageW, EnumChildWindows, EnumWindows, GetClassNameW,
     GetClientRect, GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId,
@@ -37,6 +46,10 @@ pub(crate) enum Kind {
     /// The page's plain input (0) or its address-bar-like input (1).
     Web(u8),
     Console,
+    /// A browser's own address bar, read through UI Automation.
+    Bar,
+    /// cmd in Windows Terminal, read through UI Automation.
+    Terminal,
 }
 
 /// One place to type into.
@@ -46,6 +59,10 @@ pub(crate) struct Target {
     pub(crate) kind: Kind,
     /// Its accuracy decides the exit code (the Win32 controls).
     pub(crate) gate: bool,
+    /// Must be 100% right at 120 ms (the address bars, Firefox, Windows Terminal).
+    pub(crate) must_120: bool,
+    /// The element read through UI Automation (`Bar`, `Terminal`).
+    uia: Option<IUIAutomationElement>,
     /// The window brought to the front.
     top: isize,
     /// The control read with `WM_GETTEXT` (the top window itself for the others).
@@ -61,6 +78,8 @@ pub(crate) struct Stage {
     pub(crate) targets: Vec<Target>,
     /// What could not be opened, for the report.
     pub(crate) missing: Vec<String>,
+    /// What was seen while opening (is inline completion on), for the report.
+    pub(crate) notes: Vec<String>,
     children: Vec<Child>,
     kill: Vec<u32>,
     console: bool,
@@ -182,6 +201,125 @@ fn console_line() -> Option<String> {
     Some(line.strip_prefix('>').unwrap_or(&line).to_string())
 }
 
+thread_local! {
+    /// UI Automation for the thread that types (COM joined once, never left: the process ends).
+    static UIA: Option<IUIAutomation> = {
+        // SAFETY: plain COM start-up on this thread; a failure leaves `None`.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()
+        }
+    };
+}
+
+/// The first element under `top` (breadth first, web documents not entered) that `pick` takes.
+fn find_element(top: isize, pick: impl Fn(&IUIAutomationElement) -> bool) -> Option<IUIAutomationElement> {
+    UIA.with(|uia| {
+        let uia = uia.as_ref()?;
+        // SAFETY: COM is initialised on this thread; every pointer is an interface just returned.
+        unsafe {
+            let walker = uia.ControlViewWalker().ok()?;
+            let root = uia.ElementFromHandle(hwnd(top)).ok()?;
+            let mut queue = std::collections::VecDeque::from([root]);
+            let mut seen = 0;
+            while let Some(el) = queue.pop_front() {
+                seen += 1;
+                if seen > 3000 {
+                    break;
+                }
+                if pick(&el) {
+                    return Some(el);
+                }
+                if el.CurrentControlType().is_ok_and(|t| t == UIA_DocumentControlTypeId) {
+                    continue;
+                }
+                let mut child = walker.GetFirstChildElement(&el).ok();
+                while let Some(c) = child {
+                    child = walker.GetNextSiblingElement(&c).ok();
+                    queue.push_back(c);
+                }
+            }
+            None
+        }
+    })
+}
+
+fn is_edit(el: &IUIAutomationElement) -> bool {
+    // SAFETY: a property of a live element.
+    unsafe { el.CurrentControlType() }.is_ok_and(|t| t == UIA_EditControlTypeId)
+}
+
+fn name_of(el: &IUIAutomationElement) -> String {
+    // SAFETY: as above.
+    unsafe { el.CurrentName() }.map(|b| b.to_string()).unwrap_or_default()
+}
+
+/// A browser's address bar: the edit named for addresses (Firefox also gives it an id), else
+/// the first edit outside the page.
+fn find_bar(top: isize) -> Option<IUIAutomationElement> {
+    find_element(top, |el| {
+        // SAFETY: as above.
+        let id = unsafe { el.CurrentAutomationId() }.map(|b| b.to_string()).unwrap_or_default();
+        is_edit(el) && (id == "urlbar-input" || name_of(el).to_lowercase().contains("address"))
+    })
+    .or_else(|| find_element(top, is_edit))
+}
+
+fn find_terminal(top: isize) -> Option<IUIAutomationElement> {
+    find_element(top, |el| {
+        // SAFETY: as above.
+        unsafe { el.CurrentClassName() }.is_ok_and(|b| b.to_string() == "TermControl")
+    })
+}
+
+fn value_of(el: &IUIAutomationElement) -> Option<String> {
+    // SAFETY: COM calls on a live element; errors give `None`.
+    unsafe {
+        let pattern = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok()?;
+        pattern.CurrentValue().ok().map(|b| b.to_string())
+    }
+}
+
+/// cmd's input line in Windows Terminal: the last line with text, after the `>` prompt. The
+/// terminal gives lines without their trailing blanks, so a typed line gets its space back.
+fn terminal_line(el: &IUIAutomationElement) -> Option<String> {
+    // SAFETY: COM calls on a live element; errors give `None`.
+    let text = unsafe {
+        let pattern = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?;
+        pattern.DocumentRange().ok()?.GetText(-1).ok()?.to_string()
+    };
+    let line = text.lines().rev().map(str::trim_end).find(|l| !l.is_empty()).unwrap_or("");
+    let typed = line.strip_prefix('>').unwrap_or(line);
+    Some(if typed.is_empty() { String::new() } else { format!("{typed} ") })
+}
+
+/// Answers every request on a port of 127.0.0.1 with the test page: the sites the browsers
+/// visit (`goviet.test` and the others are mapped to this machine).
+fn serve_page() -> Option<u16> {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+    let port = listener.local_addr().ok()?.port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let body = include_str!("page.html");
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body.as_bytes());
+            });
+        }
+    });
+    Some(port)
+}
+
+/// The sites typed into each address bar before the test, so the bar completes them inline.
+const SITES: [&str; 4] = ["goviet", "nguyen", "window", "vietnam"];
+
 /// The window in front.
 pub(crate) fn front() -> isize {
     // SAFETY: no arguments.
@@ -238,6 +376,8 @@ impl Target {
                 Some(if field == 0 { a } else { b })
             }
             Kind::Console => console_line(),
+            Kind::Bar => value_of(self.uia.as_ref()?),
+            Kind::Terminal => terminal_line(self.uia.as_ref()?),
         }
     }
 
@@ -245,6 +385,12 @@ impl Target {
     pub(crate) fn focus(&self) -> bool {
         if !bring_front(self.top) {
             return false;
+        }
+        if self.kind == Kind::Bar {
+            // What a person presses to type an address.
+            typist::ctrl(u16::from(b'L'));
+            sleep(150);
+            return true;
         }
         let Kind::Web(field) = self.kind else { return true };
         let want = if field == 0 { "a" } else { "b" };
@@ -279,7 +425,11 @@ impl Target {
                     let _ = ask(self.ctl, WM_SETTEXT, 0, w!("").as_ptr() as isize);
                 }
                 Kind::Web(_) => typist::tap(typist::VK_F8),
-                Kind::Console => typist::tap(typist::VK_ESCAPE),
+                Kind::Console | Kind::Terminal => typist::tap(typist::VK_ESCAPE),
+                Kind::Bar => {
+                    typist::ctrl(u16::from(b'L'));
+                    typist::tap(typist::VK_DELETE);
+                }
             }
             let end = Instant::now() + Duration::from_millis(800);
             while Instant::now() < end {
@@ -358,7 +508,7 @@ fn open_host(dir: &Path, stage: &mut Stage) {
     };
     for (name, kind, key) in [("EDIT", Kind::Edit, "edit"), ("RichEdit", Kind::Rich, "rich")] {
         match handle(key) {
-            Some(h) => stage.targets.push(Target { name, kind, gate: true, top: h, ctl: h, batch: 10, still_ms: 150 }),
+            Some(h) => stage.targets.push(Target { name, kind, gate: true, top: h, ctl: h, batch: 10, still_ms: 150, must_120: false, uia: None }),
             None => stage.missing.push(format!("{name}: the host made no window")),
         }
     }
@@ -390,6 +540,8 @@ fn open_notepad(stage: &mut Stage) {
             ctl,
             batch: 10,
             still_ms: 200,
+            must_120: false,
+            uia: None,
         }),
         None => {
             let classes: Vec<String> = child_windows(top).into_iter().map(|c| class_of(hwnd(c))).collect();
@@ -459,7 +611,7 @@ fn open_browser(dir: &Path, stage: &mut Stage) {
     let name = exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
     let (plain, bar) = if name == "msedge" { ("Edge input", "Edge address-bar") } else { ("Chrome input", "Chrome address-bar") };
     for (name, field) in [(plain, 0), (bar, 1)] {
-        stage.targets.push(Target { name, kind: Kind::Web(field), gate: false, top, ctl: top, batch: 8, still_ms: 350 });
+        stage.targets.push(Target { name, kind: Kind::Web(field), gate: false, top, ctl: top, batch: 8, still_ms: 350, must_120: false, uia: None });
     }
 }
 
@@ -498,17 +650,215 @@ fn open_console(stage: &mut Stage) {
         stage.missing.push(format!("console: the prompt is not readable (line {:?})", console_line()));
         return;
     }
-    stage.targets.push(Target { name: "cmd (conhost)", kind: Kind::Console, gate: false, top, ctl: top, batch: 6, still_ms: 250 });
+    stage.targets.push(Target { name: "cmd (conhost)", kind: Kind::Console, gate: false, top, ctl: top, batch: 6, still_ms: 250, must_120: false, uia: None });
+}
+
+/// Chrome, Edge or Firefox as a person runs it, on the test page of a mapped site.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Browser {
+    Chrome,
+    Edge,
+    Firefox,
+}
+
+fn installed(tails: &[&str]) -> Option<PathBuf> {
+    let roots = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"];
+    tails
+        .iter()
+        .flat_map(|tail| roots.iter().map(move |root| (root, tail)))
+        .filter_map(|(root, tail)| Some(PathBuf::from(std::env::var_os(root)?).join(tail)))
+        .find(|p| p.is_file())
+}
+
+/// Visits the sites by typing their addresses (which is what makes a bar complete them), then
+/// says whether the bar completes `g`.
+fn seed_bar(target: &Target, port: u16) -> String {
+    for site in SITES.iter().chain(&SITES[..1]) {
+        if !target.focus() {
+            return "the window did not come to the front".into();
+        }
+        if let Ok(strokes) = typist::strokes(&format!("{site}.test:{port}/")) {
+            typist::type_strokes(&strokes, typist::BURST);
+        }
+        sleep(300);
+        typist::tap(typist::VK_RETURN);
+        sleep(1800);
+    }
+    if !(target.focus() && target.clear()) {
+        return "the bar could not be emptied".into();
+    }
+    typist::tap(u16::from(b'G'));
+    sleep(900);
+    let shown = target.read().unwrap_or_default();
+    let _ = target.clear();
+    if shown.len() > 1 && shown.to_lowercase().starts_with('g') {
+        format!("completes inline: after \"g\" it shows {shown:?}")
+    } else {
+        format!("does NOT complete inline here (after \"g\" it shows {shown:?}), so only the plain bar is tested")
+    }
+}
+
+fn open_real_browser(dir: &Path, stage: &mut Stage, which: Browser, port: u16) {
+    let (label, bar_name, exe) = match which {
+        Browser::Chrome => ("Chrome", "Chrome address bar", installed(&[r"Google\Chrome\Application\chrome.exe"])),
+        Browser::Edge => ("Edge", "Edge address bar", installed(&[r"Microsoft\Edge\Application\msedge.exe"])),
+        Browser::Firefox => ("Firefox", "Firefox address bar", installed(&[r"Mozilla Firefox\firefox.exe"])),
+    };
+    let Some(exe) = exe else {
+        stage.missing.push(format!("{bar_name}: {label} is not installed"));
+        return;
+    };
+    let profile = dir.join(format!("{}-profile", label.to_lowercase()));
+    let _ = std::fs::create_dir_all(&profile);
+    let url = format!("http://{}.test:{port}/", SITES[0]);
+    let before = top_windows();
+    let mut command = Command::new(&exe);
+    if which == Browser::Firefox {
+        let sites: Vec<String> = SITES.iter().map(|s| format!("{s}.test")).collect();
+        let prefs = [
+            ("network.dns.localDomains", format!("\"{}\"", sites.join(","))),
+            ("browser.shell.checkDefaultBrowser", "false".into()),
+            ("browser.aboutwelcome.enabled", "false".into()),
+            ("browser.startup.homepage_override.mstone", "\"ignore\"".into()),
+            ("startup.homepage_welcome_url", "\"\"".into()),
+            ("startup.homepage_welcome_url.additional", "\"\"".into()),
+            ("datareporting.policy.dataSubmissionEnabled", "false".into()),
+            ("datareporting.policy.firstRunURL", "\"\"".into()),
+            ("toolkit.telemetry.reportingpolicy.firstRun", "false".into()),
+            ("browser.tabs.warnOnClose", "false".into()),
+            ("browser.sessionstore.resume_from_crash", "false".into()),
+            ("browser.urlbar.autoFill", "true".into()),
+            ("browser.urlbar.suggest.searches", "false".into()),
+            ("browser.urlbar.suggest.quicksuggest.sponsored", "false".into()),
+            ("app.update.auto", "false".into()),
+            ("accessibility.force_disabled", "0".into()),
+        ];
+        let text: String = prefs.iter().map(|(k, v)| format!("user_pref(\"{k}\", {v});\n")).collect();
+        let _ = std::fs::write(profile.join("user.js"), text);
+        command.arg("-profile").arg(&profile).args(["-no-remote", "-new-instance", "-width", "820", "-height", "520"]).arg(&url);
+    } else {
+        command
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-sync",
+                "--disable-extensions",
+                "--disable-search-engine-choice-screen",
+                "--force-renderer-accessibility",
+                "--host-resolver-rules=MAP *.test 127.0.0.1",
+                "--disable-features=Translate,msEdgeSidebarV2",
+                "--window-position=120,40",
+                "--window-size=820,520",
+            ])
+            .arg(&url);
+    }
+    match command.spawn() {
+        Ok(child) => {
+            stage.kill.push(child.id());
+            stage.children.push(child);
+        }
+        Err(err) => {
+            stage.missing.push(format!("{bar_name}: {} did not start ({err})", exe.display()));
+            return;
+        }
+    }
+    let found = wait_for(60, || {
+        top_windows().into_iter().find(|&h| !before.contains(&h) && page_fields(&title_of(hwnd(h))).is_some())
+    });
+    let Some(top) = found else {
+        let new: Vec<String> = top_windows().into_iter().filter(|h| !before.contains(h)).map(|h| title_of(hwnd(h))).collect();
+        stage.missing.push(format!("{bar_name}: the page's window did not appear in 60 s (new windows: {new:?})"));
+        return;
+    };
+    stage.kill.push(pid_of(hwnd(top)));
+    sleep(1500);
+    let Some(element) = wait_for(15, || find_bar(top)) else {
+        stage.missing.push(format!("{bar_name}: UI Automation shows no address bar"));
+        return;
+    };
+    let bar = Target {
+        name: bar_name,
+        kind: Kind::Bar,
+        gate: false,
+        must_120: true,
+        uia: Some(element.clone()),
+        top,
+        ctl: top,
+        batch: 1,
+        still_ms: 400,
+    };
+    stage.notes.push(format!("{bar_name} (UIA name {:?}) {}", name_of(&element), seed_bar(&bar, port)));
+    stage.targets.push(bar);
+    if which == Browser::Firefox {
+        stage.targets.push(Target {
+            name: "Firefox input",
+            kind: Kind::Web(0),
+            gate: false,
+            must_120: true,
+            uia: None,
+            top,
+            ctl: top,
+            batch: 8,
+            still_ms: 350,
+        });
+    }
+}
+
+fn open_terminal(stage: &mut Stage) {
+    let before = top_windows();
+    match Command::new("wt.exe").args(["-w", "new", "nt", "cmd.exe", "/q", "/k", "prompt $G"]).spawn() {
+        Ok(child) => stage.children.push(child),
+        Err(err) => {
+            stage.missing.push(format!("Windows Terminal: wt.exe did not start, it is not installed here ({err})"));
+            return;
+        }
+    }
+    let found = wait_for(30, || {
+        top_windows()
+            .into_iter()
+            .find(|h| !before.contains(h) && class_of(hwnd(*h)) == "CASCADIA_HOSTING_WINDOW_CLASS")
+    });
+    let Some(top) = found else {
+        stage.missing.push("Windows Terminal: no window in 30 s".into());
+        return;
+    };
+    stage.kill.push(pid_of(hwnd(top)));
+    let Some(element) = wait_for(15, || find_terminal(top)) else {
+        stage.missing.push("Windows Terminal: UI Automation shows no terminal control".into());
+        return;
+    };
+    sleep(1500);
+    stage.targets.push(Target {
+        name: "cmd (Windows Terminal)",
+        kind: Kind::Terminal,
+        gate: false,
+        must_120: true,
+        uia: Some(element),
+        top,
+        ctl: top,
+        batch: 6,
+        still_ms: 350,
+    });
 }
 
 impl Stage {
     /// Opens every target that can be opened here. Files go into `dir`.
     pub(crate) fn open(dir: &Path) -> Self {
-        let mut stage = Self { targets: Vec::new(), missing: Vec::new(), children: Vec::new(), kill: Vec::new(), console: false };
+        let mut stage = Self { targets: Vec::new(), missing: Vec::new(), notes: Vec::new(), children: Vec::new(), kill: Vec::new(), console: false };
         open_host(dir, &mut stage);
         open_notepad(&mut stage);
         open_browser(dir, &mut stage);
         open_console(&mut stage);
+        match serve_page() {
+            Some(port) => {
+                for which in [Browser::Chrome, Browser::Edge, Browser::Firefox] {
+                    open_real_browser(dir, &mut stage, which, port);
+                }
+            }
+            None => stage.missing.push("address bars: no local port for the test sites".into()),
+        }
+        open_terminal(&mut stage);
         sleep(500);
         stage
     }
