@@ -13,6 +13,7 @@ pub mod apps;
 pub mod engine;
 pub mod hook;
 pub mod page;
+pub(crate) mod selftest;
 pub mod send;
 pub mod settings;
 

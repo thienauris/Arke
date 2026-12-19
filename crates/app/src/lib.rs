@@ -222,6 +222,14 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(gesture::shots::ARG) {
         return gesture::shots::run(args.get(2).cloned());
     }
+    // `arke.exe --ime-selftest <folder>`: Typing's test on a CI runner's desktop, keys into real
+    // apps (`ime/selftest.rs`); `--ime-selftest-host` is its window process.
+    if args.get(1).map(String::as_str) == Some(ime::selftest::ARG) {
+        return ime::selftest::run(args.get(2).cloned());
+    }
+    if args.get(1).map(String::as_str) == Some(ime::selftest::HOST_ARG) {
+        return ime::selftest::run_host(args.get(2).cloned());
+    }
     // `arke.exe --phone-selftest [report]`: the Phone server's self-checks on 127.0.0.1
     // (`phone/selftest.rs`).
     if args.get(1).map(String::as_str) == Some(phone::selftest::ARG) {
