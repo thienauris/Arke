@@ -433,7 +433,8 @@ mod desktop {
         let service = ImeService::global();
         let started = service.start(&super::opts());
         report.check(started.is_ok(), format!("ImeService starts ({started:?})"));
-        sleep(500);
+        // The hook is installed by a watch that looks every 500 ms.
+        sleep(1500);
         let mut results: Vec<String> = vec!["target\tcadence\twords\tright\tpercent\tgraded\tgraded right\tkeys per s\tsettle ms avg\tsettle ms max".into()];
         let mut misses: Vec<Miss> = Vec::new();
         let alive = usable.first().is_some_and(|first| {
