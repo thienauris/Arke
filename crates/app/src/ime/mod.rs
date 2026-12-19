@@ -14,6 +14,7 @@ pub mod engine;
 pub mod hook;
 pub mod indicator;
 pub mod page;
+pub(crate) mod selftest;
 pub mod send;
 pub mod settings;
 pub mod shots;

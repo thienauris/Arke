@@ -228,6 +228,31 @@ jobs:
           name: ime-shots
           path: ${{ runner.temp }}/ime-shots
           retention-days: 14
+      # Typing: real keys through the hook into a Win32 EDIT, a RichEdit, Notepad, an Edge page and
+      # cmd, at 120 ms and 15 ms a key; the text is read back and graded (ime/selftest.rs).
+      - name: ime selftest
+        if: always()
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'ime-report'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $p = Start-Process target/release/arke.exe -ArgumentList '--ime-selftest', $out -PassThru
+          if (-not $p.WaitForExit(1200000)) { $p.Kill(); Write-Output '::error::ime selftest hung' }
+          $report = Join-Path $out 'report.txt'
+          if (Test-Path $report) {
+            Get-Content $report -Encoding utf8 | ForEach-Object {
+              Write-Output $_
+              if ($_ -match '^FAIL') { Write-Output "::error::$_" } elseif ($_ -match '^(ok|info)') { Write-Output "::notice::$_" }
+            }
+          } else { Write-Output '::error::ime selftest wrote no report' }
+          Remove-Item -Recurse -Force (Join-Path $out 'browser-profile'), (Join-Path $out 'ime-selftest-host.exe') -ErrorAction SilentlyContinue
+          if ($p.HasExited) { exit $p.ExitCode } else { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ime-report
+          path: ${{ runner.temp }}/ime-report
+          retention-days: 14
       - name: test launcher tools
         run: cargo test --release -p arke-launcher-tools -- --test-threads=1
       - name: test arke-convert

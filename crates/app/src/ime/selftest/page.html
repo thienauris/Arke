@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>&lt;&lt;&gt;&gt;&lt;&lt;&gt;&gt;&lt;&lt;-&gt;&gt;</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; }
+  input { position: fixed; left: 4%; width: 92%; height: 36%; box-sizing: border-box; font: 22px sans-serif; }
+  #a { top: 6%; }
+  #b { top: 56%; }
+</style>
+</head>
+<body>
+<!-- a: a plain input with a datalist (a dropdown of suggestions).
+     b: inline autocomplete as the address bar does it: the completion is appended and selected
+     backward (anchor at the end, caret right after the typed letters). -->
+<input id="a" list="dl" autocomplete="off" spellcheck="false" autofocus>
+<datalist id="dl"></datalist>
+<input id="b" autocomplete="off" spellcheck="false">
+<script>
+const sugg = ['google.com', 'gmail.com', 'github.com', 'nguyen.dev', 'duolingo.com', 'vietnamnet.vn',
+  'window.dev', 'facebook.com', 'youtube.com', 'thanhnien.vn', 'khuyenmai.vn', 'tuoitre.vn',
+  'express.dev', 'cover.dev', 'address.dev', 'microsoft.com', 'quora.com', 'hoanghamobile.com',
+  'mail.google.com', 'dantri.com.vn', 'baomoi.com', 'shopee.vn', 'lazada.vn', 'cellphones.com.vn'];
+const a = document.getElementById('a'), b = document.getElementById('b');
+const dl = document.getElementById('dl');
+for (const s of sugg) { const o = document.createElement('option'); o.value = s; dl.appendChild(o); }
+const enc = s => s.replace(/ /g, '·');
+function shown(el) {
+  const v = el.value;
+  // The selected completion is not text the user typed.
+  if (el === b && el.selectionStart < el.selectionEnd && el.selectionEnd === v.length) {
+    return v.slice(0, el.selectionStart);
+  }
+  return v;
+}
+function pub() {
+  const f = document.activeElement === a ? 'a' : document.activeElement === b ? 'b' : '-';
+  const t = '<<' + enc(shown(a)) + '>><<' + enc(shown(b)) + '>><<' + f + '>>';
+  if (document.title !== t) document.title = t;
+}
+b.addEventListener('input', e => {
+  if (e.inputType && e.inputType.startsWith('insert') && b.selectionStart === b.value.length) {
+    const v = b.value, tok = v.slice(v.lastIndexOf(' ') + 1).toLowerCase();
+    if (tok) {
+      const s = sugg.find(s => s.startsWith(tok) && s.length > tok.length);
+      if (s) {
+        b.value = v + s.slice(tok.length);
+        b.setSelectionRange(v.length, b.value.length, 'backward');
+      }
+    }
+  }
+  pub();
+});
+// F8 empties the focused field (the test's own key).
+document.addEventListener('keydown', e => {
+  if (e.key === 'F8') {
+    e.preventDefault();
+    const el = document.activeElement;
+    if (el === a || el === b) el.value = '';
+    pub();
+  }
+}, true);
+for (const name of ['input', 'keyup', 'focusin', 'focusout', 'selectionchange']) {
+  document.addEventListener(name, pub, true);
+}
+setInterval(pub, 60);
+pub();
+</script>
+</body>
+</html>
