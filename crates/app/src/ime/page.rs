@@ -656,7 +656,7 @@ impl Render for TypingPage {
             switching.extend(self.app_rows(cx));
         }
         let mut abbreviations = vec![row(
-            Icon::FtText,
+            Icon::Rename,
             "Abbreviations",
             "Type the short word; it becomes the full text when the word ends",
             self.switch("ime-abbr", o.abbreviations_on, |o, on| o.abbreviations_on = on, cx),
