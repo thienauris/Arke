@@ -18,7 +18,7 @@
 //! [`mode_changed`]; none needs a GPUI `App` or reads the settings file.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use parking_lot::Mutex;
 
@@ -30,6 +30,59 @@ use super::settings::Shortcut;
 
 /// A modifier tap longer than this is not the switch.
 pub(crate) const TAP_MS: u32 = 500;
+
+/// After a click, Tab or Enter in a browser, the page's focus is asked about this much later.
+const WEB_SETTLE_MS: u32 = 120;
+/// While typing in a browser the answer is asked again when it is older than this.
+const WEB_FRESH_MS: u32 = 1000;
+
+/// A hook procedure slower than this is logged: Windows drops hooks that are slow.
+pub(crate) const SLOW_MS: u32 = 20;
+/// Input this much newer than the last event the hooks saw means Windows dropped them.
+pub(crate) const DEAD_MS: u32 = 2000;
+
+/// The hooks no longer hear the input: `last_input` (GetLastInputInfo) is more than
+/// [`DEAD_MS`] after `last_seen`, the last event a hook procedure got. Both are tick counts
+/// that wrap; input older than the last event is no sign of anything.
+pub(crate) fn hooks_look_dead(last_input: u32, last_seen: u32) -> bool {
+    let ahead = last_input.wrapping_sub(last_seen);
+    ahead > DEAD_MS && ahead < u32::MAX / 2
+}
+
+/// What the watch counted, for the self-test and the log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Health {
+    /// Times the hooks were installed again because they had gone deaf.
+    pub reinstalls: u32,
+    /// Keyboard hook calls that took longer than [`SLOW_MS`].
+    pub slow_calls: u32,
+    /// The slowest keyboard hook call, in microseconds.
+    pub slowest_us: u32,
+}
+
+static REINSTALLS: AtomicU32 = AtomicU32::new(0);
+static SLOW_CALLS: AtomicU32 = AtomicU32::new(0);
+static SLOWEST_US: AtomicU32 = AtomicU32::new(0);
+/// Tick count of the last event a hook procedure got.
+static LAST_SEEN: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn health() -> Health {
+    Health {
+        reinstalls: REINSTALLS.load(Ordering::Relaxed),
+        slow_calls: SLOW_CALLS.load(Ordering::Relaxed),
+        slowest_us: SLOWEST_US.load(Ordering::Relaxed),
+    }
+}
+
+/// Books one keyboard hook call; `true` when it was slow enough to say so.
+fn book_call(micros: u32) -> bool {
+    SLOWEST_US.fetch_max(micros, Ordering::Relaxed);
+    let slow = micros > SLOW_MS * 1000;
+    if slow {
+        SLOW_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+    slow
+}
 
 /// What a key press means for the word being typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +404,10 @@ struct Env {
     foreground: fn() -> isize,
     info: fn(isize) -> Arc<Foreground>,
     focus: fn(isize) -> Option<(isize, bool)>,
+    /// The last answer about the focused element of a web page, and the request for a new one
+    /// in so many milliseconds (answered on another thread).
+    web_password: fn() -> bool,
+    ask_web_password: fn(u32),
 }
 
 impl Env {
@@ -361,6 +418,8 @@ impl Env {
             foreground: apps::foreground_window,
             info: apps::info_of,
             focus: apps::focus,
+            web_password: apps::web_password,
+            ask_web_password: apps::ask_web_password,
         }
     }
 }
@@ -381,6 +440,10 @@ struct State {
     password: bool,
     /// The mode at the last key: a change ends the word.
     vietnamese: bool,
+    /// The page's focused element was a password field at the last key, and when that was
+    /// last asked (the event clock).
+    web_password: bool,
+    web_asked: u32,
 }
 
 impl State {
@@ -396,6 +459,8 @@ impl State {
             focus: 0,
             password: false,
             vietnamese: (env.mode)(),
+            web_password: false,
+            web_asked: 0,
         }
     }
 
@@ -424,9 +489,12 @@ impl State {
         self.password = false;
         self.typist.reset();
         self.typist.app_changed(&self.app);
+        apps::clear_web_password();
+        self.web_password = false;
         if self.app.blocked {
             return;
         }
+        self.ask_web(WEB_SETTLE_MS);
         if CARRY.swap(false, Ordering::Relaxed) {
             apps::remember(&self.app.exe, (self.env.mode)());
         } else if let Some(on) = apps::remembered(&self.app.exe) {
@@ -456,6 +524,32 @@ impl State {
             self.typist.reset();
         }
         self.password = password;
+    }
+
+    /// In a browser: ask again, in `wait` ms, whether the page's focused element is a password
+    /// field. The focus moves a moment after the click or key that moves it.
+    fn ask_web(&mut self, wait: u32) {
+        if self.app.kind == apps::AppKind::Browser {
+            (self.env.ask_web_password)(wait);
+        }
+    }
+
+    /// The page's password fields, from the last answer. Asked again when the answer is old:
+    /// a page can move the focus by itself.
+    fn in_web_password(&mut self, time: u32) -> bool {
+        if self.app.kind != apps::AppKind::Browser {
+            return false;
+        }
+        if time.wrapping_sub(self.web_asked) > WEB_FRESH_MS {
+            self.web_asked = time;
+            (self.env.ask_web_password)(0);
+        }
+        let password = (self.env.web_password)();
+        if password != self.web_password {
+            self.web_password = password;
+            self.typist.reset();
+        }
+        password
     }
 
     /// A key event; `true` to swallow it. `mods` is asked only when the answer matters.
@@ -498,7 +592,7 @@ impl State {
             return false;
         }
         self.sync_focus();
-        if self.password {
+        if self.password || self.in_web_password(time) {
             return false;
         }
         match map_vk(vk, mods()) {
@@ -507,7 +601,14 @@ impl State {
                 self.typist.reset();
                 false
             }
-            Mapped::Key(key) => self.typist.key(key, raw),
+            Mapped::Key(key) => {
+                // Tab and Enter move the focus in a page (the next field, the next step of a
+                // sign-in).
+                if matches!(key, KeyIn::Break | KeyIn::Enter) {
+                    self.ask_web(WEB_SETTLE_MS);
+                }
+                self.typist.key(key, raw)
+            }
         }
     }
 
@@ -515,6 +616,7 @@ impl State {
     fn on_click(&mut self) {
         self.tap.cancel();
         self.typist.reset();
+        self.ask_web(WEB_SETTLE_MS);
     }
 
     /// The hooks were away (a game was in front): nothing from before still holds.
@@ -535,11 +637,15 @@ mod win {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::mpsc;
     use std::thread::JoinHandle;
-    use std::time::Duration;
+    use std::mem::size_of;
+    use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::SystemInformation::GetTickCount;
     use windows::Win32::System::Threading::GetCurrentThreadId;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, GetKeyState, GetLastInputInfo, LASTINPUTINFO,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, HHOOK, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
         SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
@@ -638,6 +744,7 @@ mod win {
                 // SAFETY: as above.
                 self.mouse = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0) }.ok();
             }
+            seen(); // nothing was missed before now
         }
 
         fn remove(&mut self) {
@@ -649,6 +756,29 @@ mod win {
 
         fn installed(&self) -> bool {
             self.keyboard.is_some()
+        }
+
+        /// Windows drops a low-level hook whose thread answered too late, without a word: the
+        /// handle stays, the calls stop. When input arrives that no hook procedure saw, both
+        /// hooks are put in again.
+        fn revive_if_deaf(&mut self) {
+            if !self.installed() {
+                return;
+            }
+            let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+            // SAFETY: the struct has its size set and outlives the call.
+            if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+                return;
+            }
+            if !hooks_look_dead(info.dwTime, LAST_SEEN.load(Ordering::Relaxed)) {
+                return;
+            }
+            self.remove();
+            self.install();
+            seen();
+            with_state((), |st| st.forget());
+            let n = REINSTALLS.fetch_add(1, Ordering::Relaxed) + 1;
+            log::warn!("typing: the keyboard hook had stopped hearing keys; installed again ({n})");
         }
     }
 
@@ -666,6 +796,7 @@ mod win {
         watch(&mut hooks);
         // SAFETY: a thread timer (no window); it dies with the thread.
         unsafe { SetTimer(None, 0, 500, None) };
+        let mut ticks = 0u32;
         loop {
             // SAFETY: a valid out pointer. The hook procedures are called from inside this call.
             let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
@@ -674,6 +805,10 @@ mod win {
             }
             if msg.hwnd.0.is_null() && msg.message == WM_TIMER {
                 watch(&mut hooks);
+                ticks = ticks.wrapping_add(1);
+                if ticks % 4 == 0 {
+                    hooks.revive_if_deaf(); // every 2 s
+                }
             }
         }
         hooks.remove();
@@ -711,6 +846,12 @@ mod win {
         catch_unwind(run).ok().flatten().unwrap_or(fallback)
     }
 
+    /// A hook procedure got an event now.
+    fn seen() {
+        // SAFETY: no arguments.
+        LAST_SEEN.store(unsafe { GetTickCount() }, Ordering::Relaxed);
+    }
+
     fn down(vk: u32) -> bool {
         // SAFETY: reads the keyboard state.
         unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
@@ -733,20 +874,27 @@ mod win {
         if code != HC_ACTION || l.0 == 0 {
             return pass();
         }
+        seen();
         // SAFETY: for HC_ACTION Windows passes a KBDLLHOOKSTRUCT that lives for this call.
         let k = unsafe { &*(l.0 as *const KbdLlHook) };
         if k.extra == send::TAG {
             return pass(); // Typing's own backspaces and letters
         }
+        let began = Instant::now();
         let message = w.0 as u32;
         let is_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let raw = Raw { vk: k.vk, scan: k.scan, extended: k.flags & LLKHF_EXTENDED != 0 };
         let eaten = with_state(false, |st| st.on_key(raw, is_down, k.time, mods));
+        let micros = began.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        if book_call(micros) {
+            log::warn!("typing: a key took {} ms in the hook (vk {:#x})", micros / 1000, k.vk);
+        }
         if eaten { LRESULT(1) } else { pass() }
     }
 
     unsafe extern "system" fn mouse_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if code == HC_ACTION && l.0 != 0 {
+            seen();
             let message = w.0 as u32;
             if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
                 // SAFETY: for HC_ACTION Windows passes an MSLLHOOKSTRUCT that lives for this call.
@@ -1066,12 +1214,16 @@ mod tests {
     static FG: AtomicIsize = AtomicIsize::new(0);
     static FOCUS: AtomicIsize = AtomicIsize::new(0);
     static PASSWORD: AtomicBool = AtomicBool::new(false);
+    static WEB_PASSWORD: AtomicBool = AtomicBool::new(false);
+    /// The waits of the questions asked about the page's focused element.
+    static WEB_ASKS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-    /// Windows 1 and 2 are editors, 3 is the game.
+    /// Windows 1 and 2 are editors, 4 is a browser, 3 is the game.
     fn info(hwnd: isize) -> Arc<Foreground> {
         let exe = match hwnd {
             1 => "hook-test-one.exe",
             2 => "hook-test-two.exe",
+            4 => "chrome.exe",
             _ => "league of legends.exe",
         };
         Arc::new(apps::describe(hwnd, exe, "", &apps::Gate::default()))
@@ -1090,6 +1242,8 @@ mod tests {
                 0 => None,
                 focus => Some((focus, PASSWORD.load(Ordering::Relaxed))),
             },
+            web_password: || WEB_PASSWORD.load(Ordering::Relaxed),
+            ask_web_password: |wait| WEB_ASKS.lock().push(wait),
         }
     }
 
@@ -1099,6 +1253,7 @@ mod tests {
         FG.store(1, Ordering::Relaxed);
         FOCUS.store(10, Ordering::Relaxed);
         PASSWORD.store(false, Ordering::Relaxed);
+        WEB_PASSWORD.store(false, Ordering::Relaxed);
         CARRY.store(false, Ordering::Relaxed);
         *NEW_OPTS.lock() = None;
         OPTS_WAITING.store(false, Ordering::Release);
@@ -1112,6 +1267,7 @@ mod tests {
         st.sync_app(1);
         st.sync_focus();
         *log.lock() = Log::default();
+        WEB_ASKS.lock().clear();
         (st, log)
     }
 
@@ -1316,5 +1472,85 @@ mod tests {
         assert!(st.on_key(key(KEY_Z), true, 1000, || Mods { alt: true, ..PLAIN }));
         assert!(!MODE.load(Ordering::Relaxed));
         assert!(NEW_OPTS.lock().is_none());
+    }
+
+    #[test]
+    fn web_password_field_gets_nothing_and_is_asked_about_off_the_hook() {
+        let _turn = TURN.lock();
+        let (mut st, log) = state(CTRL_SHIFT, Some(KeyIn::Char('s')));
+        // An editor never asks.
+        st.on_key(key(KEY_A), true, 5000, || PLAIN);
+        st.on_click();
+        assert!(WEB_ASKS.lock().is_empty());
+        *log.lock() = Log::default();
+
+        // The browser comes to the front: asked once the focus has settled, and again (at once)
+        // because nothing was asked for a while.
+        FG.store(4, Ordering::Relaxed);
+        FOCUS.store(40, Ordering::Relaxed);
+        assert!(!st.on_key(key(KEY_A), true, 10_000, || PLAIN));
+        assert_eq!(*WEB_ASKS.lock(), [WEB_SETTLE_MS, 0]);
+        // Typing on: no question per key.
+        assert!(st.on_key(key(0x53), true, 10_100, || PLAIN));
+        assert_eq!(WEB_ASKS.lock().len(), 2);
+        // A second later the answer is old.
+        st.on_key(key(KEY_A), true, 11_200, || PLAIN);
+        assert_eq!(*WEB_ASKS.lock(), [WEB_SETTLE_MS, 0, 0]);
+        // A click, Tab and Enter move the focus: asked after a moment.
+        st.on_click();
+        st.on_key(key(0x09), true, 11_300, || PLAIN);
+        st.on_key(key(0x0D), true, 11_400, || PLAIN);
+        assert_eq!(WEB_ASKS.lock()[3..], [WEB_SETTLE_MS; 3]);
+
+        // The answer comes: a password field. Keys pass, the word is dropped once.
+        let before = counts(&log);
+        WEB_PASSWORD.store(true, Ordering::Relaxed);
+        assert!(!st.on_key(key(0x53), true, 11_500, || panic!("modifiers read in a password field")));
+        assert!(!st.on_key(key(0x53), true, 11_600, || panic!("modifiers read in a password field")));
+        assert_eq!(counts(&log), (before.0, before.1 + 1));
+        // Out of it: typing again.
+        WEB_PASSWORD.store(false, Ordering::Relaxed);
+        assert!(st.on_key(key(0x53), true, 11_700, || PLAIN));
+        assert_eq!(counts(&log), (before.0 + 1, before.1 + 2));
+
+        // The same answer means nothing in an app that is not a browser.
+        WEB_PASSWORD.store(true, Ordering::Relaxed);
+        FG.store(1, Ordering::Relaxed);
+        FOCUS.store(10, Ordering::Relaxed);
+        assert!(st.on_key(key(0x53), true, 12_000, || PLAIN));
+        WEB_PASSWORD.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn deaf_hooks_are_told_from_idle_ones() {
+        // Every input passes a hook first: the two clocks agree.
+        assert!(!hooks_look_dead(10_000, 10_000));
+        assert!(!hooks_look_dead(10_015, 10_000));
+        assert!(!hooks_look_dead(10_000 + DEAD_MS, 10_000));
+        // Keys keep coming and no hook hears them.
+        assert!(hooks_look_dead(10_001 + DEAD_MS, 10_000));
+        assert!(hooks_look_dead(900_000, 10_000));
+        // Nobody at the keyboard: the last input is older than the last event seen (a key of
+        // Typing's own, or the stamp set when the hooks went in).
+        assert!(!hooks_look_dead(10_000, 50_000));
+        assert!(!hooks_look_dead(10_000, 10_000 + 3 * DEAD_MS));
+        // The tick count wraps after 49 days.
+        assert!(hooks_look_dead(DEAD_MS + 5, u32::MAX - 5));
+        assert!(!hooks_look_dead(5, u32::MAX - 5));
+        assert!(!hooks_look_dead(u32::MAX - 5, 5));
+    }
+
+    #[test]
+    fn slow_hook_calls_are_counted() {
+        let before = health();
+        assert!(!book_call(300));
+        assert!(!book_call(SLOW_MS * 1000));
+        assert_eq!(health().slow_calls, before.slow_calls);
+        assert!(book_call(SLOW_MS * 1000 + 1));
+        assert!(book_call(45_000));
+        let after = health();
+        assert_eq!(after.slow_calls, before.slow_calls + 2);
+        assert!(after.slowest_us >= 45_000);
+        assert_eq!(after.reinstalls, before.reinstalls);
     }
 }
