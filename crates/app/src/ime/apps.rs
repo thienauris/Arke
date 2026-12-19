@@ -499,6 +499,9 @@ mod tests {
     fn kinds_by_exe_and_class() {
         assert_eq!(kind_of("chrome.exe", "Chrome_WidgetWin_1"), AppKind::Browser);
         assert_eq!(kind_of("MSEDGE.EXE", ""), AppKind::Browser);
+        for exe in ["thorium.exe", "Thorium.exe", "vivaldi.exe", "opera.exe"] {
+            assert_eq!(kind_of(exe, "Chrome_WidgetWin_1"), AppKind::Browser, "{exe}");
+        }
         assert_eq!(kind_of("firefox.exe", "MozillaWindowClass"), AppKind::Browser);
         assert_eq!(kind_of("WindowsTerminal.exe", "CASCADIA_HOSTING_WINDOW_CLASS"), AppKind::Console);
         // A console window belongs to whatever runs in it.

@@ -824,6 +824,10 @@ mod tests {
         for exe in ["chrome.exe", "msedge.exe", "brave.exe", "browser.exe", "CHROME.EXE", "coccoc"] {
             assert_eq!(strategy(exe), Strategy::SelectLeft, "{exe}");
         }
+        // The owner's browser (Thorium) and the other Chromium ones by name.
+        for exe in ["thorium.exe", "Thorium.exe", "vivaldi.exe", "opera.exe", "opera_gx.exe", "chromium.exe"] {
+            assert_eq!(strategy(exe), Strategy::SelectLeft, "{exe}");
+        }
         for exe in ["firefox.exe", "zen.exe", "EXCEL.EXE"] {
             assert_eq!(strategy(exe), Strategy::EmptyChar, "{exe}");
         }
