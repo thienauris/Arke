@@ -173,8 +173,10 @@ pub(crate) fn run(dir: Option<String>) -> ExitCode {
     let mut text = report.head.join("\n");
     text.push('\n');
     text.push_str(&report.lines.join("\n"));
-    println!("{text}");
     let _ = std::fs::write(dir.join("report.txt"), &text);
+    // Not println!: after the console target stdout may be gone, and println! panics then.
+    let _ = std::io::Write::write_all(&mut std::io::stdout(), (text + "
+").as_bytes());
     let report_only = std::env::var_os("ARKE_IME_SELFTEST_REPORT_ONLY").is_some();
     if report.failed && !report_only { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }

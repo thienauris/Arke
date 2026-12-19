@@ -210,9 +210,6 @@ jobs:
       - name: ime selftest
         if: always()
         shell: pwsh
-        env:
-          # Until the hook and the sender are in: report, do not fail the run.
-          ARKE_IME_SELFTEST_REPORT_ONLY: "1"
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'ime-report'
           New-Item -ItemType Directory -Force $out | Out-Null
