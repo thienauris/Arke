@@ -762,9 +762,25 @@ fn open_real_browser(dir: &Path, stage: &mut Stage, which: Browser, port: u16) {
             ("browser.urlbar.suggest.quicksuggest.sponsored", "false".into()),
             ("app.update.auto", "false".into()),
             ("accessibility.force_disabled", "0".into()),
+            // The first-run "Welcome to Firefox / terms of use" dialog covers the window.
+            ("termsofuse.bypassNotification", "true".into()),
+            ("termsofuse.acceptedVersion", "99".into()),
+            ("termsofuse.acceptedDate", "\"1765000000000\"".into()),
+            ("browser.preonboarding.enabled", "false".into()),
+            ("trailhead.firstrun.didSeeAboutWelcome", "true".into()),
         ];
         let text: String = prefs.iter().map(|(k, v)| format!("user_pref(\"{k}\", {v});\n")).collect();
         let _ = std::fs::write(profile.join("user.js"), text);
+        // The same by policy, on a CI runner only (it writes next to Firefox itself).
+        if std::env::var_os("CI").is_some()
+            && let Some(folder) = exe.parent()
+        {
+            let _ = std::fs::create_dir_all(folder.join("distribution"));
+            let _ = std::fs::write(
+                folder.join("distribution").join("policies.json"),
+                r#"{"policies":{"SkipTermsOfUse":true,"DontCheckDefaultBrowser":true,"OverrideFirstRunPage":"","OverridePostUpdatePage":"","UserMessaging":{"SkipOnboarding":true}}}"#,
+            );
+        }
         command.arg("-profile").arg(&profile).args(["-no-remote", "-new-instance", "-width", "820", "-height", "520"]).arg(&url);
     } else {
         command
