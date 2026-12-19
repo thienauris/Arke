@@ -205,6 +205,29 @@ jobs:
           name: phone-shots
           path: ${{ runner.temp }}/phone-shots
           retention-days: 14
+      # Pictures of Settings > Typing, dark and light.
+      - name: ime shots
+        if: always()
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'ime-shots'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $p = Start-Process target/release/arke.exe -ArgumentList '--ime-shots', $out -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Output '::error::ime shots hung'; exit 1 }
+          $report = Join-Path $out 'report.txt'
+          if (Test-Path $report) {
+            Get-Content $report -Encoding utf8 | ForEach-Object {
+              Write-Output $_
+              if ($_ -match 'FAIL') { Write-Output "::error::$_" } else { Write-Output "::notice::$_" }
+            }
+          }
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ime-shots
+          path: ${{ runner.temp }}/ime-shots
+          retention-days: 14
       - name: test launcher tools
         run: cargo test --release -p arke-launcher-tools -- --test-threads=1
       - name: test arke-convert

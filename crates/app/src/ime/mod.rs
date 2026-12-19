@@ -12,9 +12,11 @@
 pub mod apps;
 pub mod engine;
 pub mod hook;
+pub mod indicator;
 pub mod page;
 pub mod send;
 pub mod settings;
+pub mod shots;
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -101,9 +103,28 @@ impl ImeService {
         self.notify();
     }
 
-    /// The settings in use.
+    /// The settings in use; while running, `vietnamese` is the mode now.
     pub fn opts(&self) -> ImeOpts {
-        self.state.lock().opts.clone()
+        let st = self.state.lock();
+        let mut opts = st.opts.clone();
+        if st.running {
+            opts.vietnamese = is_vietnamese();
+        }
+        opts
+    }
+
+    /// The hook learned an app's language (the user switched while it was in front): kept in
+    /// the settings in use, shown in Settings > Typing and saved shortly after. The hook keeps
+    /// its own copy and is not told again. Callable from the hook thread.
+    pub fn remember_app(&self, exe: &str, vietnamese: bool) {
+        let exe = exe.to_ascii_lowercase();
+        if exe.is_empty() {
+            return;
+        }
+        let changed = self.state.lock().opts.app_modes.insert(exe, vietnamese) != Some(vietnamese);
+        if changed {
+            self.notify();
+        }
     }
 
     /// Switches Vietnamese (true) or English. Callable from any thread, the hook's included:
@@ -142,6 +163,82 @@ impl ImeService {
     }
 }
 
+/// Typing was started in this process by [`init`]: Settings applies changes to the service.
+static LIVE: AtomicBool = AtomicBool::new(false);
+/// What the settings file holds, so it is only written when something changed.
+static SAVED: Mutex<Option<ImeOpts>> = Mutex::new(None);
+
+/// Starts Typing in the resident Arke: reads the settings and, when the user has turned
+/// Vietnamese typing on, installs the hook. Once per process, UI thread.
+pub(crate) fn init(cx: &mut gpui::App) {
+    if LIVE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let opts = ImeOpts::load();
+    *SAVED.lock() = Some(opts.clone());
+    let service = ImeService::global();
+    service.set_opts(&opts);
+    let changes = service.subscribe();
+    std::thread::Builder::new().name("ime-settings".into()).spawn(move || saver(&changes)).ok();
+    indicator::start();
+    if opts.enabled {
+        match service.start(&opts) {
+            Ok(()) => log::info!("typing: started ({:?})", opts.method),
+            Err(e) => log::warn!("typing: could not start: {e}"),
+        }
+    }
+    // Quitting removes the hook and the icon, so no ghost icon lingers until hovered.
+    cx.on_app_quit(|_| async {
+        ImeService::global().stop();
+        indicator::remove();
+    })
+    .detach();
+}
+
+/// Saves what the hook changed (the mode, an app's language) a moment after the last change.
+fn saver(changes: &flume::Receiver<()>) {
+    while changes.recv().is_ok() {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = changes.drain().count();
+        let opts = ImeService::global().opts();
+        let mut saved = SAVED.lock();
+        if saved.as_ref() != Some(&opts) {
+            match opts.save() {
+                Ok(()) => *saved = Some(opts),
+                Err(e) => log::warn!("typing: could not save the settings: {e}"),
+            }
+        }
+    }
+}
+
+/// The settings Settings > Typing shows: the service's once [`init`] ran, the file's otherwise.
+pub(crate) fn current_opts() -> ImeOpts {
+    if LIVE.load(Ordering::Relaxed) { ImeService::global().opts() } else { ImeOpts::load() }
+}
+
+/// Saves `opts` and applies them: the hook starts, takes the new settings, or stops. In a
+/// process that never ran [`init`] (the pictures) they are only saved.
+pub(crate) fn apply(opts: &ImeOpts) -> Result<(), String> {
+    let saved = opts.save().map_err(|e| format!("Couldn't save the Typing settings: {e}"));
+    if !LIVE.load(Ordering::Relaxed) {
+        return saved;
+    }
+    if saved.is_ok() {
+        *SAVED.lock() = Some(opts.clone());
+    }
+    let service = ImeService::global();
+    if opts.enabled {
+        service
+            .start(opts)
+            .map_err(|e| format!("Couldn't start Vietnamese typing: {e}"))?;
+        service.set_vietnamese(opts.vietnamese);
+    } else {
+        service.stop();
+        service.set_opts(opts);
+    }
+    saved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +262,14 @@ mod tests {
         let opts = ImeOpts { quick_telex: true, ..ImeOpts::default() };
         service.set_opts(&opts);
         assert!(service.opts().quick_telex && rx.try_recv().is_ok());
+        service.set_opts(&ImeOpts::default());
+        // An app's language learned by the hook is kept, under its lower-case name.
+        let _ = rx.try_recv();
+        service.remember_app("Chrome.EXE", true);
+        assert_eq!(service.opts().app_modes.get("chrome.exe"), Some(&true));
+        assert!(rx.try_recv().is_ok());
+        service.remember_app("chrome.exe", true);
+        assert!(rx.try_recv().is_err());
         service.set_opts(&ImeOpts::default());
         // A dropped receiver is forgotten at the next change.
         let before = service.subs.lock().len();
