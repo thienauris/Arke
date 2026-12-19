@@ -81,7 +81,9 @@ pub(crate) struct Stage {
     /// What was seen while opening (is inline completion on), for the report.
     pub(crate) notes: Vec<String>,
     children: Vec<Child>,
-    kill: Vec<u32>,
+    /// Windows whose process is ended at the close. Not process ids kept from the start: a
+    /// launcher's id is free again minutes later and may then be anyone's (it was the runner's).
+    kill: Vec<isize>,
     console: bool,
 }
 
@@ -213,24 +215,28 @@ thread_local! {
 }
 
 /// The first element under `top` (breadth first, web documents not entered) that `pick` takes.
-fn find_element(top: isize, pick: impl Fn(&IUIAutomationElement) -> bool) -> Option<IUIAutomationElement> {
+fn find_element(
+    top: isize,
+    skip_documents: bool,
+    pick: impl Fn(&IUIAutomationElement) -> bool,
+) -> Option<IUIAutomationElement> {
     UIA.with(|uia| {
         let uia = uia.as_ref()?;
         // SAFETY: COM is initialised on this thread; every pointer is an interface just returned.
         unsafe {
-            let walker = uia.ControlViewWalker().ok()?;
+            let walker = uia.RawViewWalker().ok()?;
             let root = uia.ElementFromHandle(hwnd(top)).ok()?;
             let mut queue = std::collections::VecDeque::from([root]);
             let mut seen = 0;
             while let Some(el) = queue.pop_front() {
                 seen += 1;
-                if seen > 3000 {
+                if seen > 6000 {
                     break;
                 }
                 if pick(&el) {
                     return Some(el);
                 }
-                if el.CurrentControlType().is_ok_and(|t| t == UIA_DocumentControlTypeId) {
+                if skip_documents && el.CurrentControlType().is_ok_and(|t| t == UIA_DocumentControlTypeId) {
                     continue;
                 }
                 let mut child = walker.GetFirstChildElement(&el).ok();
@@ -254,19 +260,42 @@ fn name_of(el: &IUIAutomationElement) -> String {
     unsafe { el.CurrentName() }.map(|b| b.to_string()).unwrap_or_default()
 }
 
-/// A browser's address bar: the edit named for addresses (Firefox also gives it an id), else
-/// the first edit outside the page.
-fn find_bar(top: isize) -> Option<IUIAutomationElement> {
-    find_element(top, |el| {
+/// A browser's address bar: the edit named for addresses (Firefox also gives it an id). In
+/// Chromium the page is not entered and the first edit outside it will do; Firefox shows its
+/// own window as a document, so everything is searched and only the named edit is taken.
+fn find_bar(top: isize, firefox: bool) -> Option<IUIAutomationElement> {
+    let named = |el: &IUIAutomationElement| {
+        // SAFETY: a property of a live element.
+        let id = unsafe { el.CurrentAutomationId() }.map(|b| b.to_string()).unwrap_or_default();
+        id == "urlbar-input" || (is_edit(el) && name_of(el).to_lowercase().contains("address"))
+    };
+    if firefox {
+        return find_element(top, false, named);
+    }
+    find_element(top, true, named).or_else(|| find_element(top, true, is_edit))
+}
+
+/// The first elements of a window as UI Automation shows them, for a report of what is missing.
+fn tree_sample(top: isize) -> String {
+    let seen = std::cell::RefCell::new(Vec::new());
+    let _ = find_element(top, false, |el| {
+        let mut seen = seen.borrow_mut();
+        // SAFETY: properties of a live element.
+        let kind = unsafe { el.CurrentControlType() }.map_or(0, |t| t.0);
         // SAFETY: as above.
         let id = unsafe { el.CurrentAutomationId() }.map(|b| b.to_string()).unwrap_or_default();
-        is_edit(el) && (id == "urlbar-input" || name_of(el).to_lowercase().contains("address"))
-    })
-    .or_else(|| find_element(top, is_edit))
+        let interesting = seen.len() < 12 || kind == UIA_EditControlTypeId.0 || !id.is_empty();
+        if interesting && seen.len() < 60 {
+            let name: String = name_of(el).chars().take(24).collect();
+            seen.push(format!("{kind}:{id}:{name}"));
+        }
+        false
+    });
+    seen.into_inner().join(" | ")
 }
 
 fn find_terminal(top: isize) -> Option<IUIAutomationElement> {
-    find_element(top, |el| {
+    find_element(top, true, |el| {
         // SAFETY: as above.
         unsafe { el.CurrentClassName() }.is_ok_and(|b| b.to_string() == "TermControl")
     })
@@ -527,7 +556,7 @@ fn open_notepad(stage: &mut Stage) {
         stage.missing.push("Notepad: no window in 20 s".into());
         return;
     };
-    stage.kill.push(pid_of(hwnd(top)));
+    stage.kill.push(top);
     let ctl = wait_for(10, || {
         child_windows(top).into_iter().find(|&c| matches!(class_of(hwnd(c)).as_str(), "Edit" | "RichEditD2DPT"))
     });
@@ -587,7 +616,6 @@ fn open_browser(dir: &Path, stage: &mut Stage) {
         .spawn();
     match spawned {
         Ok(child) => {
-            stage.kill.push(child.id());
             stage.children.push(child);
         }
         Err(err) => {
@@ -607,7 +635,7 @@ fn open_browser(dir: &Path, stage: &mut Stage) {
         stage.missing.push(format!("browser: the page's window did not appear in 45 s (browser windows: {chrome:?})"));
         return;
     };
-    stage.kill.push(pid_of(hwnd(top)));
+    stage.kill.push(top);
     let name = exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
     let (plain, bar) = if name == "msedge" { ("Edge input", "Edge address-bar") } else { ("Chrome input", "Chrome address-bar") };
     for (name, field) in [(plain, 0), (bar, 1)] {
@@ -620,7 +648,6 @@ fn open_console(stage: &mut Stage) {
     // conhost by name: the classic console, whatever the default terminal is.
     match Command::new("conhost.exe").args(["cmd.exe", "/q", "/k", "prompt $G"]).spawn() {
         Ok(child) => {
-            stage.kill.push(child.id());
             stage.children.push(child);
         }
         Err(err) => {
@@ -637,7 +664,7 @@ fn open_console(stage: &mut Stage) {
     };
     // A console window answers with the process using it (cmd), which is what AttachConsole wants.
     let pid = pid_of(hwnd(top));
-    stage.kill.push(pid);
+    stage.kill.push(top);
     // SAFETY: lets go of a console this process may hold; failing without one is fine.
     let _ = unsafe { FreeConsole() };
     // SAFETY: a process id; failure is reported.
@@ -755,7 +782,6 @@ fn open_real_browser(dir: &Path, stage: &mut Stage, which: Browser, port: u16) {
     }
     match command.spawn() {
         Ok(child) => {
-            stage.kill.push(child.id());
             stage.children.push(child);
         }
         Err(err) => {
@@ -771,10 +797,23 @@ fn open_real_browser(dir: &Path, stage: &mut Stage, which: Browser, port: u16) {
         stage.missing.push(format!("{bar_name}: the page's window did not appear in 60 s (new windows: {new:?})"));
         return;
     };
-    stage.kill.push(pid_of(hwnd(top)));
+    stage.kill.push(top);
     sleep(1500);
-    let Some(element) = wait_for(15, || find_bar(top)) else {
-        stage.missing.push(format!("{bar_name}: UI Automation shows no address bar"));
+    if which == Browser::Firefox {
+        stage.targets.push(Target {
+            name: "Firefox input",
+            kind: Kind::Web(0),
+            gate: false,
+            must_120: true,
+            uia: None,
+            top,
+            ctl: top,
+            batch: 8,
+            still_ms: 350,
+        });
+    }
+    let Some(element) = wait_for(20, || find_bar(top, which == Browser::Firefox)) else {
+        stage.missing.push(format!("{bar_name}: UI Automation shows no address bar (it shows: {})", tree_sample(top)));
         return;
     };
     let bar = Target {
@@ -789,20 +828,9 @@ fn open_real_browser(dir: &Path, stage: &mut Stage, which: Browser, port: u16) {
         still_ms: 400,
     };
     stage.notes.push(format!("{bar_name} (UIA name {:?}) {}", name_of(&element), seed_bar(&bar, port)));
-    stage.targets.push(bar);
-    if which == Browser::Firefox {
-        stage.targets.push(Target {
-            name: "Firefox input",
-            kind: Kind::Web(0),
-            gate: false,
-            must_120: true,
-            uia: None,
-            top,
-            ctl: top,
-            batch: 8,
-            still_ms: 350,
-        });
-    }
+    // Before the page's input, which shares the window.
+    let at = stage.targets.iter().position(|t| t.name == "Firefox input").unwrap_or(stage.targets.len());
+    stage.targets.insert(at, bar);
 }
 
 fn open_terminal(stage: &mut Stage) {
@@ -823,7 +851,7 @@ fn open_terminal(stage: &mut Stage) {
         stage.missing.push("Windows Terminal: no window in 30 s".into());
         return;
     };
-    stage.kill.push(pid_of(hwnd(top)));
+    stage.kill.push(top);
     let Some(element) = wait_for(15, || find_terminal(top)) else {
         stage.missing.push("Windows Terminal: UI Automation shows no terminal control".into());
         return;
@@ -870,7 +898,8 @@ impl Stage {
             let _ = unsafe { FreeConsole() };
             self.console = false;
         }
-        for pid in self.kill.drain(..).filter(|&p| p != 0 && p != std::process::id()) {
+        let pids: Vec<u32> = self.kill.drain(..).map(|h| pid_of(hwnd(h))).collect();
+        for pid in pids.into_iter().filter(|&p| p != 0 && p != std::process::id()) {
             let _ = Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).output();
         }
         for mut child in self.children.drain(..) {
