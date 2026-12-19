@@ -1,0 +1,32 @@
+# keys	renders	why
+rows	rớ	English word whose rendering is a real Vietnamese syllable and is not on the auto-restore list; Escape restores it (prd.md §6.3)
+msa	msa	Tone key typed before any vowel, intended "má" (prd.md §5.2); needs syllable validation, deferred
+theme	thêm	English word whose repeated vowel reaches back to a real Vietnamese word (circumflex reach-back); the Vietnamese reading wins, Escape restores it, and theeme gives theme
+congo	công	English word whose repeated vowel reaches back to a real Vietnamese word (circumflex reach-back); the Vietnamese reading wins, Escape restores it
+laura	lẩu	English word whose repeated vowel reaches back to a real Vietnamese word (circumflex reach-back); the Vietnamese reading wins, Escape restores it
+maya	mây	English word whose repeated vowel reaches back to a real Vietnamese word (circumflex reach-back); the Vietnamese reading wins, Escape restores it
+mama	mâm	English word whose repeated vowel reaches back to a real Vietnamese word (circumflex reach-back); the Vietnamese reading wins, Escape restores it
+honor	hổn	English word whose repeated vowel reaches back to a real Vietnamese word (circumflex reach-back); the Vietnamese reading wins, Escape restores it
+motors	mốt	English word whose repeated vowel reaches back to a real Vietnamese word (circumflex reach-back); the Vietnamese reading wins, Escape restores it
+dessert	desert	A doubled tone key undone at word end when only the spelling without it is a common English word; 78 of Gõ Nhanh's 100k (canvass, basses), none in the top 10,000; Escape restores and learns it
+did	did	Free-order spelling of đi; the common English word wins at word end (late-d stroke). ddi gives đi
+dad	dad	Free-order spelling of đa; the common English word wins at word end (late-d stroke). dda gives đa
+deed	deed	Free-order spelling of đê; the common English word wins at word end (late-d stroke). ddee gives đê
+deeds	deeds	Free-order spelling of đế; the common English word wins at word end (late-d stroke). ddees gives đế
+defend	defend	Free-order spelling of đền; the common English word wins at word end (late-d stroke). ddeefn gives đền
+mann	mang	With Quick Telex on, an English word ending in nn renders a real syllable ending in ng, so it stays Vietnamese; Escape restores it
+conn	cong	With Quick Telex on, an English word ending in nn renders a real syllable ending in ng, so it stays Vietnamese; Escape restores it
+ann	ang	With Quick Telex on, an English word ending in nn renders a real syllable ending in ng, so it stays Vietnamese; Escape restores it
+dunn	dung	With Quick Telex on, an English word ending in nn renders a real syllable ending in ng, so it stays Vietnamese; Escape restores it
+hag	hang	With Quick consonants on, an English word ending in a vowel and g renders a real syllable ending in ng, so it stays Vietnamese; Escape restores it
+jam	giam	With Quick consonants on, an English word starting with w, f or j renders a real syllable (qu, ph, gi), so it stays Vietnamese; Escape restores and learns it, and `was` is also how quá is typed
+bug	bung	With Quick consonants on, an English word outside the common 10,000 renders a real syllable, so it stays Vietnamese; Escape restores and learns it
+hug	hung	With Quick consonants on, an English word outside the common 10,000 renders a real syllable, so it stays Vietnamese; Escape restores and learns it
+we	que	With Quick consonants on, two keys are the shortcut's own word, so English we stays que; Escape restores and learns it
+fee	fee	With Quick consonants on, the common English word wins over the shortcut for phê; phee gives phê
+way	way	With Quick consonants on, the common English word wins over the shortcut for quay; quay gives quay
+was	was	With Quick consonants on, the common English word wins over the shortcut for quá; quas gives quá
+ash	ash	With Quick consonants on, the common English word wins over the shortcut for ánh; anhs gives ánh
+caraway	cẩy	English word whose later a or w switches ă and â (Telex mark switch) into a real Vietnamese word; the Vietnamese reading wins, Escape restores it
+macaws	mắc	English word whose later a or w switches ă and â (Telex mark switch) into a real Vietnamese word; the Vietnamese reading wins, Escape restores it
+aways	ấy	English word whose later a or w switches ă and â (Telex mark switch) into a real Vietnamese word; the Vietnamese reading wins, Escape restores it

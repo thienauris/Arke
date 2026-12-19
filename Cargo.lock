@@ -322,6 +322,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "rust-i18n",
+ "rustkey-engine",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -6317,6 +6318,10 @@ dependencies = [
  "linux-raw-sys",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "rustkey-engine"
+version = "0.1.0"
 
 [[package]]
 name = "rustversion"

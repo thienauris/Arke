@@ -1,0 +1,20 @@
+# A syllable ending in c, ch, p or t takes only sắc or nặng, so huyền, hỏi and
+# ngã keys there are typed as plain characters.
+# method	keys	on screen	at the word's end
+vni	EC2	EC2	EC2
+vni	ec2	ec2	ec2
+vni	hoc2	hoc2	hoc2
+vni	mat3	mat3	mat3
+vni	hoc4	hoc4	hoc4
+vni	sach2	sach2	sach2
+vni	ec1	éc	éc
+vni	hoc5	học	học
+vni	ec12	éc2	ec12
+telex	ECF	ECF	ECF
+telex	hocf	hocf	hocf
+telex	matr	matr	matr
+telex	hopx	hopx	hopx
+telex	sachf	sachf	sachf
+telex	hocj	học	học
+telex	mats	mát	mát
+telex	hocsf	hócf	hocsf

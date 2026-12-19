@@ -59,6 +59,12 @@ jobs:
           path: target/release/arke.exe
           if-no-files-found: error
           retention-days: 7
+      # Typing: Rustkey's own tests on the vendored engine (its corpora), then Arke's session,
+      # settings and service over it.
+      - name: test rustkey-engine
+        run: cargo test --release -p rustkey-engine
+      - name: test ime
+        run: 'cargo test --release -p arke-app --lib ime:: -- --test-threads=1'
       - name: test phone
         run: 'cargo test --release -p arke-app --lib phone:: -- --test-threads=1'
       # Phone: the server on 127.0.0.1 — key, listing, downloads, ranges, ZIPs, uploads, confinement.

@@ -1,0 +1,14 @@
+# ac	keys	expected
+AC-001	VIEETJ	VIỆT
+AC-001	DDUWOWNGF	ĐƯỜNG
+AC-001	NAM	NAM
+AC-001	HOAF	HÒA
+AC-002	Vieetj	Việt
+AC-002	Ddaf	Đà
+AC-002	Nooij	Nội
+AC-002	VieEtJ	Việt
+AC-002	Hoaf	Hòa
+AC-002	Dduwowngf	Đường
+KEEP	Text	Text
+KEEP	BUILD	BUILD
+KEEP	CERT	CERT

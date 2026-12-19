@@ -1,0 +1,21 @@
+# ac	keys	expected
+AC-001	tawsta	tất
+AC-001	tawta	tât
+AC-001	tawa	tâ
+AC-001	ddawngfa	đầng
+AC-001	Tawsta	Tất
+AC-002	taawst	tắt
+AC-002	taastw	tắt
+AC-002	laamw	lăm
+AC-003	towo	tô
+AC-003	towso	tố
+AC-003	cowio	côi
+AC-004	coow	cơ
+AC-004	cooiw	cơi
+AC-004	toostw	tớt
+KEEP	away	away
+KEEP	towel	towel
+KEEP	coward	coward
+KEEP	lower	lower
+KEEP	power	power
+KEEP	awoken	awoken

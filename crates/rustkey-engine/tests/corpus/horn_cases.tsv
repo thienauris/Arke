@@ -1,0 +1,23 @@
+# ac	keys	expected
+AC-001	oiw	ơi
+AC-001	nguoiw	ngươi
+AC-001	nguoiwf	người
+AC-001	tuoiw	tươi
+AC-001	ruouwj	rượu
+AC-001	truongw	trương
+AC-001	honw	hơn
+AC-001	anw	ăn
+AC-001	ungw	ưng
+AC-001	xoanw	xoăn
+AC-001	cuuws	cứu
+AC-001	muaw	mưa
+AC-002	dduowcj	được
+AC-002	nguowif	người
+AC-002	tuowng	tương
+AC-002	huowu	hươu
+KEEP	huow	huơ
+KEEP	thuowr	thuở
+KEEP	quow	quơ
+KEEP	dduwowcj	được
+KEEP	hoawcj	hoặc
+KEEP	aiw	aiw

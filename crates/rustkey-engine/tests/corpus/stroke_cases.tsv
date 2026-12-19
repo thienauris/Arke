@@ -1,0 +1,18 @@
+# ac	keys	expected (after the word ends)
+AC-001	dadjm	đạm
+AC-001	doand	đoan
+AC-001	datdws	đắt
+AC-001	dandgw	đăng
+AC-001	dongdfo	đồng
+AC-001	duongdfw	đường
+AC-001	dieemd	điêm
+AC-001	Dinhdj	Định
+AC-001	diadj	địa
+KEEP	demand	demand
+KEEP	dated	dated
+KEEP	divided	divided
+KEEP	dead	dead
+KEEP	added	added
+KEEP	daddy	daddy
+KEEP	ddi	đi
+KEEP	dddi	dddi

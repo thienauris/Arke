@@ -10,6 +10,7 @@ members = [
     "crates/notes",
     "crates/platform",
     "crates/remote",
+    "crates/rustkey-engine",
     "crates/ui",
     "tools/genfiles",
     "tools/genicon",
@@ -36,6 +37,8 @@ arke-notes = { path = "crates/notes" }
 arke-platform = { path = "crates/platform" }
 arke-remote = { path = "crates/remote" }
 arke-ui = { path = "crates/ui" }
+# Typing: the Vietnamese input engine of Rustkey, vendored (GPL-3.0; see THIRD_PARTY_NOTICES.md)
+rustkey-engine = { path = "crates/rustkey-engine" }
 
 # The official `gpui` on crates.io stopped at 0.2.2; `gpui-pre` is a weekly snapshot of Zed
 # (0.3.14 = zed@f126950). The API changes between snapshots, so the version is pinned.

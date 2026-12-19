@@ -1,0 +1,13 @@
+# Vendored from https://github.com/bigin-guild/rustkey (rust/engine) at commit c8bfea8,
+# GPL-3.0; see LICENSE and VENDORED.md. Kept as upstream wrote it: no workspace lints.
+[package]
+name = "rustkey-engine"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]

@@ -70,6 +70,7 @@ mod child_hosts;
 mod cli;
 mod clip;
 mod gesture;
+pub mod ime;
 mod cloud_places;
 mod commands;
 mod converter;

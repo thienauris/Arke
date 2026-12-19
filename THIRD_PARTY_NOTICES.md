@@ -206,3 +206,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Rustkey engine (GPL-3.0)
+
+Arke's Typing feature (`crates/app/src/ime`, Vietnamese Telex and VNI) uses the input engine of
+[Rustkey](https://github.com/bigin-guild/rustkey), vendored unmodified as `crates/rustkey-engine`
+from `rust/engine` at commit `c8bfea8`, under the GNU General Public License v3.0. The license
+text is in `crates/rustkey-engine/LICENSE`; `crates/rustkey-engine/VENDORED.md` lists what was
+left out. `crates/app/src/ime/engine.rs` follows how Rustkey's own shell bridge
+(`rust/ffi/src/lib.rs`) drives the engine. Copyright (c) the Rustkey authors.
+
+[vnkey](https://github.com/marixdev/vnkey) (GPL-3.0) and OpenKey (GPL-3.0) were read for how a
+Windows keyboard hook replaces the word being typed; Arke's hook and sender are its own.

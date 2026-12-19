@@ -1,0 +1,34 @@
+# ac	setting	keys	expected
+# setting: quick (Quick Telex on), off (the default), vni-quick (VNI with Quick Telex on).
+# AC-001 and AC-003 rows check the word as shown before it ends; AC-002 rows end the word.
+AC-001	quick	ccos	chó
+AC-001	quick	ggaf	già
+AC-001	quick	kkoong	không
+AC-001	quick	lannf	làng
+AC-001	quick	ppos	phó
+AC-001	quick	qqaf	quà
+AC-001	quick	ttooi	thôi
+AC-001	quick	saccj	sạch
+AC-001	quick	nnuwowcs	ngước
+AC-001	quick	CCOS	CHÓ
+AC-001	quick	Ccos	Chó
+AC-001	quick	Ttooi	Thôi
+AC-001	quick	ccc	cc
+AC-001	quick	tttooi	ttôi
+AC-001	quick	nng	ngg
+AC-001	quick	CCc	Cc
+AC-001	quick	ggfga	gga
+AC-002	quick	apple	apple
+AC-002	quick	attack	attack
+AC-002	quick	letter	letter
+AC-002	quick	happy	happy
+AC-002	quick	connect	connect
+AC-002	quick	ccos	chó
+AC-002	quick	kkoong	không
+AC-002	quick	ccc	ccc
+AC-002	quick	tttooi	tttooi
+AC-003	off	ccos	ccó
+AC-003	off	ttooi	ttôi
+AC-003	off	apple	apple
+AC-003	vni-quick	cco1	ccó
+AC-003	vni-quick	tto6i	ttôi
