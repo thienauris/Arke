@@ -1,30 +1,1320 @@
-//! The keyboard hook: a `WH_KEYBOARD_LL` hook on a thread of its own feeds keys to an
-//! [`engine::Session`](super::engine::Session) and replaces the word through
-//! [`send::replace`](super::send::replace).
+//! The system-wide keyboard hook of Typing: every key press is turned into what the engine
+//! session wants to hear ([`KeyIn`]) and handed to a [`Typist`]; when the typist replaced the
+//! word itself the key is swallowed, otherwise it goes on to the app untouched.
+//! vnkey and OpenKey (GPL-3.0) were read for the Windows side: the modifiers are asked with
+//! GetAsyncKeyState, Caps Lock with GetKeyState, and the replacement is sent from inside the
+//! hook procedure.
 //!
-//! Stub: filled in by the hook work (branch `hd/ime-hook`). The contract [`ImeService`] relies
-//! on is these four functions; none of them needs a GPUI `App`, reads the settings file, or
-//! blocks the caller for longer than starting or joining the thread.
+//! The hook runs on its own thread with a message loop, and everything it keeps is touched only
+//! there. The typist is called inside the hook procedure, so that the keys it sends are queued
+//! before the next key the user presses: it is quick (the engine and one SendInput).
+//! Events carrying [`send::TAG`] are Typing's own and pass straight through; keys injected by
+//! anything else (remote desktops, remappers, the self-test) are typed keys like any other.
 //!
-//! [`ImeService`]: super::ImeService
+//! While a game or another full-screen app is in front the hooks are removed outright (watched
+//! every 500 ms, see `apps::hook_off`), so its keys never pass through this process.
+//!
+//! [`ImeService`](super::ImeService) calls [`start`], [`stop`], [`set_opts`] and
+//! [`mode_changed`]; none needs a GPUI `App` or reads the settings file.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use parking_lot::Mutex;
 
 use super::ImeOpts;
+use super::apps::{self, Foreground};
+use super::engine::{KeyIn, Session};
+use super::send::{self, AppProfile};
+use super::settings::Shortcut;
 
-/// Installs the hook and starts typing with `opts`. A second call only applies `opts`.
-pub(crate) fn start(opts: &ImeOpts) -> std::io::Result<()> {
-    let _ = opts;
-    Ok(())
+/// A modifier tap longer than this is not the switch.
+pub(crate) const TAP_MS: u32 = 500;
+
+/// What a key press means for the word being typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mapped {
+    /// Goes to the session: a character, an editing key, `Break` for Tab and the numeric
+    /// keypad, `Other` for arrows, Home/End, Delete and function keys.
+    Key(KeyIn),
+    /// Pressed with Ctrl, Alt or Win (AltGr too): the word is dropped, the key passes.
+    Shortcut,
+    /// Changes nothing: the modifiers themselves, lock keys, volume and media keys.
+    Ignore,
 }
 
-/// Removes the hook and ends its thread. Safe when not started.
-pub(crate) fn stop() {}
+/// The modifiers held when a key goes down.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Mods {
+    pub shift: bool,
+    pub caps: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub win: bool,
+}
+
+/// The key as the hook got it, for sending it again after a replacement.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Raw {
+    pub vk: u32,
+    pub scan: u32,
+    /// `LLKHF_EXTENDED`.
+    pub extended: bool,
+}
+
+/// The receiver of the keys. All of it runs on the hook thread, inside the hook procedure.
+pub(crate) trait Typist: Send + 'static {
+    /// A key was pressed. `true` when the typist put the result into the app itself, so the key
+    /// must not reach it; `false` to let the key through as typed.
+    fn key(&mut self, key: KeyIn, raw: Raw) -> bool;
+    /// The word is over and nothing is known about what is before the caret: a click, another
+    /// window or control, a shortcut, a switch of language.
+    fn reset(&mut self);
+    /// Another app came to the front (also the first one). `reset` was already called.
+    fn app_changed(&mut self, _app: &Foreground) {}
+    /// New settings. The word is dropped.
+    fn set_opts(&mut self, _opts: &ImeOpts) {}
+}
+
+/// The real typist: the engine session, and the sender for the app in front.
+struct EngineTypist {
+    session: Session,
+    profile: AppProfile,
+}
+
+impl Typist for EngineTypist {
+    fn key(&mut self, key: KeyIn, raw: Raw) -> bool {
+        let out = self.session.key(key);
+        if out.is_plain() {
+            // Nothing to send: the key passes, or (a key the engine took in without a visible
+            // change) is dropped.
+            return !out.passthrough;
+        }
+        // The key itself follows a restored English word or an expanded shortcut, in the same
+        // batch, so that no later key can land in between.
+        let again =
+            out.passthrough.then_some(send::Again { vk: raw.vk as u16, scan: raw.scan as u16, extended: raw.extended });
+        if send::replace_then(out.backspaces, &out.insert, &self.profile, again) {
+            return true;
+        }
+        // Nothing could be injected (an elevated window): the key passes as typed and the word
+        // is no longer what the session thinks.
+        self.session.reset();
+        false
+    }
+
+    fn reset(&mut self) {
+        self.session.reset();
+    }
+
+    fn app_changed(&mut self, app: &Foreground) {
+        self.profile = app.profile;
+    }
+
+    fn set_opts(&mut self, opts: &ImeOpts) {
+        self.session.set_options(opts.engine_options());
+    }
+}
+
+// ---- virtual keys (the ones that matter here) ----
+
+const VK_BACK: u32 = 0x08;
+const VK_TAB: u32 = 0x09;
+const VK_RETURN: u32 = 0x0D;
+const VK_SHIFT: u32 = 0x10;
+const VK_CONTROL: u32 = 0x11;
+const VK_MENU: u32 = 0x12;
+const VK_PAUSE: u32 = 0x13;
+const VK_CAPITAL: u32 = 0x14;
+const VK_ESCAPE: u32 = 0x1B;
+const VK_SPACE: u32 = 0x20;
+const VK_SNAPSHOT: u32 = 0x2C;
+const VK_LWIN: u32 = 0x5B;
+const VK_RWIN: u32 = 0x5C;
+const VK_NUMLOCK: u32 = 0x90;
+const VK_SCROLL: u32 = 0x91;
+const VK_LSHIFT: u32 = 0xA0;
+const VK_RSHIFT: u32 = 0xA1;
+const VK_LCONTROL: u32 = 0xA2;
+const VK_RCONTROL: u32 = 0xA3;
+const VK_LMENU: u32 = 0xA4;
+const VK_RMENU: u32 = 0xA5;
+
+/// Shift, Ctrl, Alt, Win: on their own they neither type nor end a word.
+pub(crate) fn is_modifier(vk: u32) -> bool {
+    matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN | VK_LSHIFT..=VK_RMENU)
+}
+
+/// The punctuation keys of the US layout: (virtual key, plain, with Shift).
+const OEM: [(u32, char, char); 11] = [
+    (0xBA, ';', ':'),
+    (0xBB, '=', '+'),
+    (0xBC, ',', '<'),
+    (0xBD, '-', '_'),
+    (0xBE, '.', '>'),
+    (0xBF, '/', '?'),
+    (0xC0, '`', '~'),
+    (0xDB, '[', '{'),
+    (0xDC, '\\', '|'),
+    (0xDD, ']', '}'),
+    (0xDE, '\'', '"'),
+];
+
+const SHIFTED_DIGITS: [char; 10] = [')', '!', '@', '#', '$', '%', '^', '&', '*', '('];
+
+/// A key going down, as the session should hear it. The US layout is assumed for digits and
+/// punctuation; letters follow the virtual key, which is the letter on every Latin layout.
+pub(crate) fn map_vk(vk: u32, m: Mods) -> Mapped {
+    if is_modifier(vk) {
+        return Mapped::Ignore;
+    }
+    match vk {
+        // Lock keys, Pause, Print Screen, browser/volume/media/launch keys, F13-F24, and the
+        // "no key" codes some drivers send.
+        VK_CAPITAL | VK_NUMLOCK | VK_SCROLL | VK_PAUSE | VK_SNAPSHOT | 0 | 0xFF | 0xA6..=0xB7 | 0x7C..=0x87 => {
+            return Mapped::Ignore;
+        }
+        _ => {}
+    }
+    // A shortcut, or AltGr (Ctrl+Alt): not typing.
+    if m.ctrl || m.alt || m.win {
+        return Mapped::Shortcut;
+    }
+    Mapped::Key(match vk {
+        0x41..=0x5A => {
+            let lower = (vk as u8 + 32) as char;
+            KeyIn::Char(if m.shift != m.caps { lower.to_ascii_uppercase() } else { lower })
+        }
+        0x30..=0x39 => {
+            let n = (vk - 0x30) as usize;
+            KeyIn::Char(if m.shift { SHIFTED_DIGITS[n] } else { (b'0' + n as u8) as char })
+        }
+        VK_SPACE => KeyIn::Space,
+        VK_RETURN => KeyIn::Enter,
+        VK_BACK => KeyIn::Backspace,
+        VK_ESCAPE => KeyIn::Escape,
+        // Tab and the numeric keypad type something that is not part of a word.
+        VK_TAB | 0x60..=0x6F => KeyIn::Break,
+        _ => match OEM.iter().find(|(code, _, _)| *code == vk) {
+            Some(&(_, plain, shifted)) => KeyIn::Char(if m.shift { shifted } else { plain }),
+            // Arrows, Home/End, Page Up/Down, Insert/Delete, F1-F12, the menu key, another
+            // IME's keys (VK_PROCESSKEY), someone else's Unicode packets.
+            None => KeyIn::Other,
+        },
+    })
+}
+
+// ---- the switch: a tap of modifier keys ----
+
+const L_SHIFT: u8 = 1;
+const R_SHIFT: u8 = 2;
+const L_CTRL: u8 = 4;
+const R_CTRL: u8 = 8;
+const L_ALT: u8 = 16;
+const R_ALT: u8 = 32;
+const L_WIN: u8 = 64;
+const R_WIN: u8 = 128;
+
+fn mod_bit(vk: u32) -> u8 {
+    match vk {
+        VK_LSHIFT | VK_SHIFT => L_SHIFT,
+        VK_RSHIFT => R_SHIFT,
+        VK_LCONTROL | VK_CONTROL => L_CTRL,
+        VK_RCONTROL => R_CTRL,
+        VK_LMENU | VK_MENU => L_ALT,
+        VK_RMENU => R_ALT,
+        VK_LWIN => L_WIN,
+        VK_RWIN => R_WIN,
+        _ => 0,
+    }
+}
+
+/// The modifiers of a shortcut without a key, each as "its left or its right key"; empty for a
+/// shortcut with a key, or none at all.
+fn tap_groups(s: &Shortcut) -> Vec<u8> {
+    if s.vk != 0 {
+        return Vec::new();
+    }
+    [(s.ctrl, L_CTRL | R_CTRL), (s.shift, L_SHIFT | R_SHIFT), (s.alt, L_ALT | R_ALT), (s.win, L_WIN | R_WIN)]
+        .into_iter()
+        .filter_map(|(on, keys)| on.then_some(keys))
+        .collect()
+}
+
+/// Recognizes the switch: its keys go down and all come up again within [`TAP_MS`], and nothing
+/// else happens meanwhile (no other key down or up, no click). Ctrl+Shift+T is not a tap.
+#[derive(Debug, Default)]
+pub(crate) struct TapDetector {
+    /// Every group needs one of its keys down at some point of the tap.
+    groups: Vec<u8>,
+    /// The wanted keys that are down.
+    held: u8,
+    start: u32,
+    /// Every group had a key down.
+    complete: bool,
+    /// Something else happened since the first key went down.
+    spoiled: bool,
+    /// Another key may still be down from before: when it was last heard of.
+    other_at: Option<u32>,
+}
+
+impl TapDetector {
+    pub fn new(shortcut: &Shortcut) -> Self {
+        TapDetector { groups: tap_groups(shortcut), ..Default::default() }
+    }
+
+    /// Forget everything (the hook was away and missed keys).
+    pub fn clear(&mut self) {
+        *self = TapDetector { groups: std::mem::take(&mut self.groups), ..Default::default() };
+    }
+
+    /// A click, or anything else that is not a key: the tap in progress no longer counts.
+    pub fn cancel(&mut self) {
+        if self.held != 0 {
+            self.spoiled = true;
+        }
+    }
+
+    /// Feed every key event (`time` in milliseconds, may wrap). `true` on the release that
+    /// completes a tap.
+    pub fn feed(&mut self, vk: u32, down: bool, time: u32) -> bool {
+        if self.groups.is_empty() {
+            return false;
+        }
+        let bit = mod_bit(vk);
+        if !self.groups.iter().any(|g| g & bit != 0) {
+            // Any other key, down or up.
+            self.spoiled = true;
+            self.other_at = down.then_some(time);
+            return false;
+        }
+        if down {
+            if self.held & bit != 0 {
+                return false; // auto-repeat
+            }
+            if self.held == 0 {
+                self.start = time;
+                self.complete = false;
+                // A key that went down before and is still held repeats at least twice a second.
+                self.spoiled = self.other_at.is_some_and(|t| time.wrapping_sub(t) < 1500);
+            }
+            self.held |= bit;
+            if self.groups.iter().all(|g| self.held & g != 0) {
+                self.complete = true;
+            }
+            return false;
+        }
+        if self.held & bit == 0 {
+            return false; // its press was never seen
+        }
+        self.held &= !bit;
+        if self.held != 0 {
+            return false;
+        }
+        let tapped = self.complete && !self.spoiled && time.wrapping_sub(self.start) <= TAP_MS;
+        self.complete = false;
+        self.spoiled = false;
+        tapped
+    }
+}
+
+// ---- what ImeService says to the hook thread ----
+
+/// The mode was set from outside the hook (the indicator, Settings): the app typed in next
+/// takes it over instead of bringing back what it remembered.
+static CARRY: AtomicBool = AtomicBool::new(false);
+/// Settings waiting for the hook thread, which takes them at its next key or watch.
+static NEW_OPTS: Mutex<Option<ImeOpts>> = Mutex::new(None);
+static OPTS_WAITING: AtomicBool = AtomicBool::new(false);
 
 /// New settings for a running hook (engine options, shortcut, per-app modes, blacklist,
 /// full screen); the word in progress is dropped.
 pub(crate) fn set_opts(opts: &ImeOpts) {
-    let _ = opts;
+    apps::set_opts(opts);
+    *NEW_OPTS.lock() = Some(opts.clone());
+    OPTS_WAITING.store(true, Ordering::Release);
 }
 
-/// The mode changed from outside the hook (the indicator, Settings): drop the word in progress.
-/// The hook reads the mode itself with [`super::is_vietnamese`], an atomic.
-pub(crate) fn mode_changed() {}
+/// The mode changed (the indicator, Settings, or the hook's own switch). The hook thread reads
+/// the mode at every key and drops the word when it differs from the key before, so nothing
+/// is done to it from here: this may be called on the hook thread itself.
+pub(crate) fn mode_changed() {
+    CARRY.store(true, Ordering::Relaxed);
+}
+
+/// What the hook thread asks of the rest: the mode (the service) and the window in front
+/// (`apps`). Stand-ins under test.
+#[derive(Clone, Copy)]
+struct Env {
+    mode: fn() -> bool,
+    set_mode: fn(bool),
+    foreground: fn() -> isize,
+    info: fn(isize) -> Arc<Foreground>,
+    focus: fn(isize) -> Option<(isize, bool)>,
+}
+
+impl Env {
+    fn real() -> Self {
+        Env {
+            mode: super::is_vietnamese,
+            set_mode: |on| super::ImeService::global().set_vietnamese(on),
+            foreground: apps::foreground_window,
+            info: apps::info_of,
+            focus: apps::focus,
+        }
+    }
+}
+
+/// What the hook thread keeps between keys.
+struct State {
+    typist: Box<dyn Typist>,
+    env: Env,
+    shortcut: Shortcut,
+    tap: TapDetector,
+    /// The key of a shortcut with a key is down (it repeats while held).
+    combo_down: bool,
+    /// The foreground window the word belongs to, and what is known about it.
+    fg: isize,
+    app: Arc<Foreground>,
+    /// The control with the focus there, and whether it is a password box.
+    focus: isize,
+    password: bool,
+    /// The mode at the last key: a change ends the word.
+    vietnamese: bool,
+}
+
+impl State {
+    fn new(typist: Box<dyn Typist>, opts: &ImeOpts, env: Env) -> Self {
+        State {
+            typist,
+            env,
+            shortcut: opts.shortcut,
+            tap: TapDetector::new(&opts.shortcut),
+            combo_down: false,
+            fg: 0,
+            app: Default::default(),
+            focus: 0,
+            password: false,
+            vietnamese: (env.mode)(),
+        }
+    }
+
+    /// Takes the settings `set_opts` left, if any. One atomic read when there are none.
+    fn take_opts(&mut self) {
+        if !OPTS_WAITING.load(Ordering::Relaxed) || !OPTS_WAITING.swap(false, Ordering::Acquire) {
+            return;
+        }
+        let Some(opts) = NEW_OPTS.lock().take() else { return };
+        self.shortcut = opts.shortcut;
+        self.tap = TapDetector::new(&opts.shortcut);
+        self.combo_down = false;
+        self.typist.set_opts(&opts);
+        // The blacklist may have changed: look at the app in front again.
+        self.fg = 0;
+    }
+
+    /// Another window in front ends the word and brings its own Vietnamese/English.
+    fn sync_app(&mut self, fg: isize) {
+        if fg == 0 || fg == self.fg {
+            return;
+        }
+        self.fg = fg;
+        self.app = (self.env.info)(fg);
+        self.focus = 0;
+        self.password = false;
+        self.typist.reset();
+        self.typist.app_changed(&self.app);
+        if self.app.blocked {
+            return;
+        }
+        if CARRY.swap(false, Ordering::Relaxed) {
+            apps::remember(&self.app.exe, (self.env.mode)());
+        } else if let Some(on) = apps::remembered(&self.app.exe) {
+            self.switch_to(on);
+        }
+    }
+
+    /// Switches the mode from the hook thread.
+    fn switch_to(&mut self, on: bool) {
+        (self.env.set_mode)(on);
+        CARRY.store(false, Ordering::Relaxed); // it was the hook's own change
+    }
+
+    /// The user pressed the switch.
+    fn toggle(&mut self) {
+        let on = !(self.env.mode)();
+        self.switch_to(on);
+        apps::remember(&self.app.exe, on);
+    }
+
+    /// Another control ends the word too. A failed lookup changes nothing: it must not end
+    /// words at random.
+    fn sync_focus(&mut self) {
+        let Some((focus, password)) = (self.env.focus)(self.fg) else { return };
+        if focus != self.focus {
+            self.focus = focus;
+            self.typist.reset();
+        }
+        self.password = password;
+    }
+
+    /// A key event; `true` to swallow it. `mods` is asked only when the answer matters.
+    fn on_key(&mut self, raw: Raw, down: bool, time: u32, mods: impl Fn() -> Mods) -> bool {
+        let vk = raw.vk;
+        self.take_opts();
+        if down {
+            self.sync_app((self.env.foreground)());
+        }
+        if self.app.blocked {
+            return false;
+        }
+        if self.tap.feed(vk, down, time) {
+            self.toggle();
+        }
+        // A shortcut with a key (Alt+Z): the key is swallowed, held or not.
+        if self.shortcut.vk != 0 && vk == self.shortcut.vk {
+            if !down {
+                self.combo_down = false;
+                return false;
+            }
+            let m = mods();
+            let s = self.shortcut;
+            if (m.ctrl, m.shift, m.alt, m.win) == (s.ctrl, s.shift, s.alt, s.win) {
+                if !std::mem::replace(&mut self.combo_down, true) {
+                    self.toggle();
+                }
+                return true;
+            }
+        }
+        if !down {
+            return false;
+        }
+        let on = (self.env.mode)();
+        if on != self.vietnamese {
+            self.vietnamese = on;
+            self.typist.reset();
+        }
+        if !on || is_modifier(vk) {
+            return false;
+        }
+        self.sync_focus();
+        if self.password {
+            return false;
+        }
+        match map_vk(vk, mods()) {
+            Mapped::Ignore => false,
+            Mapped::Shortcut => {
+                self.typist.reset();
+                false
+            }
+            Mapped::Key(key) => self.typist.key(key, raw),
+        }
+    }
+
+    /// A mouse button went down: the caret may be anywhere now.
+    fn on_click(&mut self) {
+        self.tap.cancel();
+        self.typist.reset();
+    }
+
+    /// The hooks were away (a game was in front): nothing from before still holds.
+    fn forget(&mut self) {
+        self.tap.clear();
+        self.combo_down = false;
+        self.typist.reset();
+    }
+}
+
+#[cfg(windows)]
+pub(crate) use win::{start, stop};
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::cell::RefCell;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::mpsc;
+    use std::thread::JoinHandle;
+    use std::time::Duration;
+
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, GetMessageW, HHOOK, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
+        SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    };
+
+    const HC_ACTION: i32 = 0;
+    const LLKHF_EXTENDED: u32 = 0x01;
+    const WM_QUIT: u32 = 0x12;
+    const WM_TIMER: u32 = 0x113;
+    const WM_KEYDOWN: u32 = 0x100;
+    const WM_SYSKEYDOWN: u32 = 0x104;
+    const WM_LBUTTONDOWN: u32 = 0x201;
+    const WM_RBUTTONDOWN: u32 = 0x204;
+    const WM_MBUTTONDOWN: u32 = 0x207;
+    const WM_XBUTTONDOWN: u32 = 0x20B;
+
+    #[repr(C)]
+    struct KbdLlHook {
+        vk: u32,
+        scan: u32,
+        flags: u32,
+        time: u32,
+        extra: usize,
+    }
+
+    #[repr(C)]
+    struct MsLlHook {
+        x: i32,
+        y: i32,
+        mouse_data: u32,
+        flags: u32,
+        time: u32,
+        extra: usize,
+    }
+
+    struct Running {
+        thread_id: u32,
+        thread: JoinHandle<()>,
+    }
+
+    static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+
+    thread_local! {
+        static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    }
+
+    /// Installs the hook and starts typing with `opts`. A second call only applies `opts`.
+    pub(crate) fn start(opts: &ImeOpts) -> std::io::Result<()> {
+        let mut running = RUNNING.lock();
+        if running.is_some() {
+            set_opts(opts);
+            return Ok(());
+        }
+        apps::set_opts(opts);
+        *NEW_OPTS.lock() = None;
+        OPTS_WAITING.store(false, Ordering::Release);
+        CARRY.store(false, Ordering::Relaxed);
+        let typist =
+            Box::new(EngineTypist { session: Session::new(opts.engine_options()), profile: AppProfile::default() });
+        let state = State::new(typist, opts, Env::real());
+        let (id_tx, id_rx) = mpsc::channel::<u32>();
+        let thread = std::thread::Builder::new().name("ime-hook".into()).spawn(move || hook_thread(state, id_tx))?;
+        // The thread answers as soon as it has a message queue, before it installs anything.
+        let thread_id = id_rx
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| std::io::Error::other("the typing hook thread did not start"))?;
+        *running = Some(Running { thread_id, thread });
+        Ok(())
+    }
+
+    /// Removes the hooks and ends the thread; returns when it is gone. Safe when not started.
+    pub(crate) fn stop() {
+        let Some(running) = RUNNING.lock().take() else { return };
+        // SAFETY: posts to a thread id; a dead thread just makes it fail.
+        let posted = unsafe { PostThreadMessageW(running.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        if posted.is_ok() {
+            let _ = running.thread.join();
+        }
+    }
+
+    struct Hooks {
+        keyboard: Option<HHOOK>,
+        mouse: Option<HHOOK>,
+    }
+
+    impl Hooks {
+        fn install(&mut self) {
+            if self.keyboard.is_none() {
+                // SAFETY: a low-level hook needs no module; the procedure lives as long as the program.
+                self.keyboard = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0) }.ok();
+                if self.keyboard.is_none() {
+                    log::warn!("typing: could not install the keyboard hook");
+                }
+            }
+            if self.keyboard.is_some() && self.mouse.is_none() {
+                // SAFETY: as above.
+                self.mouse = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0) }.ok();
+            }
+        }
+
+        fn remove(&mut self) {
+            for hook in [self.keyboard.take(), self.mouse.take()].into_iter().flatten() {
+                // SAFETY: a hook this thread installed, removed once.
+                let _ = unsafe { UnhookWindowsHookEx(hook) };
+            }
+        }
+
+        fn installed(&self) -> bool {
+            self.keyboard.is_some()
+        }
+    }
+
+    fn hook_thread(state: State, id_tx: mpsc::Sender<u32>) {
+        let mut msg = MSG::default();
+        // SAFETY: a valid out pointer; the call gives this thread its message queue, so that
+        // `stop` can post to it from now on.
+        let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) };
+        // SAFETY: no arguments.
+        if id_tx.send(unsafe { GetCurrentThreadId() }).is_err() {
+            return;
+        }
+        STATE.with(|s| *s.borrow_mut() = Some(state));
+        let mut hooks = Hooks { keyboard: None, mouse: None };
+        watch(&mut hooks);
+        // SAFETY: a thread timer (no window); it dies with the thread.
+        unsafe { SetTimer(None, 0, 500, None) };
+        loop {
+            // SAFETY: a valid out pointer. The hook procedures are called from inside this call.
+            let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+            if got.0 <= 0 {
+                break;
+            }
+            if msg.hwnd.0.is_null() && msg.message == WM_TIMER {
+                watch(&mut hooks);
+            }
+        }
+        hooks.remove();
+        STATE.with(|s| *s.borrow_mut() = None);
+    }
+
+    /// Every 500 ms: the hooks come out while a game or full-screen app is in front and go back
+    /// in after; meanwhile a switch of app is noticed without waiting for a key (the indicator).
+    fn watch(hooks: &mut Hooks) {
+        with_state((), |st| st.take_opts());
+        let fg = apps::foreground_window();
+        if apps::hook_off(fg) {
+            if hooks.installed() {
+                hooks.remove();
+                with_state((), |st| st.forget());
+            }
+            return;
+        }
+        if !hooks.installed() {
+            with_state((), |st| st.forget());
+            hooks.install();
+        }
+        with_state((), |st| st.sync_app(fg));
+    }
+
+    /// Runs `f` on the thread's state. A panic or a re-entrant call gives `fallback`: neither
+    /// may cross into Windows.
+    fn with_state<R>(fallback: R, f: impl FnOnce(&mut State) -> R) -> R {
+        let run = AssertUnwindSafe(|| {
+            STATE.with(|s| {
+                let Ok(mut st) = s.try_borrow_mut() else { return None };
+                st.as_mut().map(f)
+            })
+        });
+        catch_unwind(run).ok().flatten().unwrap_or(fallback)
+    }
+
+    fn down(vk: u32) -> bool {
+        // SAFETY: reads the keyboard state.
+        unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+    }
+
+    fn mods() -> Mods {
+        Mods {
+            shift: down(VK_SHIFT),
+            // SAFETY: reads the keyboard state; the low bit is the toggle.
+            caps: unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0,
+            ctrl: down(VK_CONTROL),
+            alt: down(VK_MENU),
+            win: down(VK_LWIN) || down(VK_RWIN),
+        }
+    }
+
+    unsafe extern "system" fn keyboard_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        // SAFETY: the arguments are passed on as they came.
+        let pass = || unsafe { CallNextHookEx(None, code, w, l) };
+        if code != HC_ACTION || l.0 == 0 {
+            return pass();
+        }
+        // SAFETY: for HC_ACTION Windows passes a KBDLLHOOKSTRUCT that lives for this call.
+        let k = unsafe { &*(l.0 as *const KbdLlHook) };
+        if k.extra == send::TAG {
+            return pass(); // Typing's own backspaces and letters
+        }
+        let message = w.0 as u32;
+        let is_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        let raw = Raw { vk: k.vk, scan: k.scan, extended: k.flags & LLKHF_EXTENDED != 0 };
+        let eaten = with_state(false, |st| st.on_key(raw, is_down, k.time, mods));
+        if eaten { LRESULT(1) } else { pass() }
+    }
+
+    unsafe extern "system" fn mouse_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if code == HC_ACTION && l.0 != 0 {
+            let message = w.0 as u32;
+            if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
+                // SAFETY: for HC_ACTION Windows passes an MSLLHOOKSTRUCT that lives for this call.
+                let m = unsafe { &*(l.0 as *const MsLlHook) };
+                if m.extra != send::TAG {
+                    with_state((), |st| st.on_click());
+                }
+            }
+        }
+        // SAFETY: the arguments are passed on as they came. The mouse is never swallowed.
+        unsafe { CallNextHookEx(None, code, w, l) }
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn start(_: &ImeOpts) -> std::io::Result<()> {
+    Ok(())
+}
+#[cfg(not(windows))]
+pub(crate) fn stop() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicIsize;
+
+    const PLAIN: Mods = Mods { shift: false, caps: false, ctrl: false, alt: false, win: false };
+    const SHIFT: Mods = Mods { shift: true, ..PLAIN };
+    const CAPS: Mods = Mods { caps: true, ..PLAIN };
+
+    fn ch(c: char) -> Mapped {
+        Mapped::Key(KeyIn::Char(c))
+    }
+
+    #[test]
+    fn letters_follow_shift_and_caps_lock() {
+        assert_eq!(map_vk(0x41, PLAIN), ch('a'));
+        assert_eq!(map_vk(0x5A, PLAIN), ch('z'));
+        assert_eq!(map_vk(0x41, SHIFT), ch('A'));
+        assert_eq!(map_vk(0x57, CAPS), ch('W'));
+        // Shift undoes Caps Lock.
+        assert_eq!(map_vk(0x57, Mods { shift: true, caps: true, ..PLAIN }), ch('w'));
+        for vk in 0x41..=0x5Au32 {
+            let Mapped::Key(KeyIn::Char(c)) = map_vk(vk, PLAIN) else { panic!("vk {vk:#x}") };
+            assert_eq!(c as u32, vk + 32);
+        }
+    }
+
+    #[test]
+    fn digits_and_punctuation_are_the_us_layout() {
+        assert_eq!(map_vk(0x31, PLAIN), ch('1'));
+        assert_eq!(map_vk(0x31, SHIFT), ch('!'));
+        assert_eq!(map_vk(0x32, SHIFT), ch('@'));
+        assert_eq!(map_vk(0x30, SHIFT), ch(')'));
+        assert_eq!(map_vk(0x39, SHIFT), ch('('));
+        // Caps Lock does not shift digits or punctuation.
+        assert_eq!(map_vk(0x31, CAPS), ch('1'));
+        assert_eq!(map_vk(0xDB, CAPS), ch('['));
+        assert_eq!(map_vk(0xDB, PLAIN), ch('['));
+        assert_eq!(map_vk(0xDD, PLAIN), ch(']'));
+        assert_eq!(map_vk(0xDB, SHIFT), ch('{'));
+        assert_eq!(map_vk(0xDD, SHIFT), ch('}'));
+        assert_eq!(map_vk(0xBA, PLAIN), ch(';'));
+        assert_eq!(map_vk(0xBA, SHIFT), ch(':'));
+        assert_eq!(map_vk(0xBC, PLAIN), ch(','));
+        assert_eq!(map_vk(0xBE, PLAIN), ch('.'));
+        assert_eq!(map_vk(0xBF, SHIFT), ch('?'));
+        assert_eq!(map_vk(0xDE, PLAIN), ch('\''));
+        assert_eq!(map_vk(0xDE, SHIFT), ch('"'));
+        assert_eq!(map_vk(0xBD, PLAIN), ch('-'));
+        assert_eq!(map_vk(0xBB, SHIFT), ch('+'));
+        assert_eq!(map_vk(0xC0, PLAIN), ch('`'));
+        assert_eq!(map_vk(0xDC, SHIFT), ch('|'));
+    }
+
+    #[test]
+    fn editing_keys_go_to_the_session() {
+        assert_eq!(map_vk(0x08, PLAIN), Mapped::Key(KeyIn::Backspace));
+        assert_eq!(map_vk(0x08, SHIFT), Mapped::Key(KeyIn::Backspace));
+        assert_eq!(map_vk(0x20, PLAIN), Mapped::Key(KeyIn::Space));
+        assert_eq!(map_vk(0x20, SHIFT), Mapped::Key(KeyIn::Space));
+        assert_eq!(map_vk(0x0D, PLAIN), Mapped::Key(KeyIn::Enter));
+        assert_eq!(map_vk(0x0D, SHIFT), Mapped::Key(KeyIn::Enter));
+        assert_eq!(map_vk(0x1B, PLAIN), Mapped::Key(KeyIn::Escape));
+    }
+
+    #[test]
+    fn tab_and_keypad_end_the_word_navigation_drops_it() {
+        assert_eq!(map_vk(0x09, PLAIN), Mapped::Key(KeyIn::Break));
+        // The numeric keypad: digits and operators.
+        for vk in 0x60..=0x6F {
+            assert_eq!(map_vk(vk, PLAIN), Mapped::Key(KeyIn::Break), "vk {vk:#x}");
+        }
+        // Left, Up, Right, Down, Page Up/Down, End, Home, Insert, Delete.
+        for vk in [0x25, 0x26, 0x27, 0x28, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x2E] {
+            assert_eq!(map_vk(vk, PLAIN), Mapped::Key(KeyIn::Other), "vk {vk:#x}");
+            assert_eq!(map_vk(vk, SHIFT), Mapped::Key(KeyIn::Other), "vk {vk:#x}");
+        }
+        // F1-F12, the menu key, VK_PROCESSKEY, VK_PACKET.
+        for vk in (0x70..=0x7B).chain([0x5D, 0xE5, 0xE7]) {
+            assert_eq!(map_vk(vk, PLAIN), Mapped::Key(KeyIn::Other), "vk {vk:#x}");
+        }
+    }
+
+    #[test]
+    fn shortcuts_pass_and_end_the_word() {
+        let ctrl = Mods { ctrl: true, ..PLAIN };
+        let alt = Mods { alt: true, ..PLAIN };
+        let win = Mods { win: true, ..PLAIN };
+        let alt_gr = Mods { ctrl: true, alt: true, ..PLAIN };
+        for m in [ctrl, alt, win, alt_gr, Mods { shift: true, ..ctrl }] {
+            assert_eq!(map_vk(0x41, m), Mapped::Shortcut); // Ctrl+A
+            assert_eq!(map_vk(0x56, m), Mapped::Shortcut); // Ctrl+V
+            assert_eq!(map_vk(0x08, m), Mapped::Shortcut); // Ctrl+Backspace
+            assert_eq!(map_vk(0x20, m), Mapped::Shortcut);
+            assert_eq!(map_vk(0xDB, m), Mapped::Shortcut);
+            assert_eq!(map_vk(0x25, m), Mapped::Shortcut); // Ctrl+Left
+        }
+    }
+
+    #[test]
+    fn modifiers_and_locks_change_nothing() {
+        for vk in [0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5] {
+            assert!(is_modifier(vk));
+            assert_eq!(map_vk(vk, PLAIN), Mapped::Ignore, "vk {vk:#x}");
+            // Also while another modifier is down (Ctrl then Shift).
+            assert_eq!(map_vk(vk, Mods { ctrl: true, ..PLAIN }), Mapped::Ignore, "vk {vk:#x}");
+        }
+        // Caps Lock, Num Lock, Scroll Lock, Pause, Print Screen, volume keys, play/pause, F13, no key.
+        for vk in [0x14, 0x90, 0x91, 0x13, 0x2C, 0xAD, 0xAE, 0xAF, 0xB3, 0x7C, 0x00, 0xFF] {
+            assert!(!is_modifier(vk));
+            assert_eq!(map_vk(vk, PLAIN), Mapped::Ignore, "vk {vk:#x}");
+            assert_eq!(map_vk(vk, Mods { ctrl: true, ..PLAIN }), Mapped::Ignore, "vk {vk:#x}");
+        }
+    }
+
+    // ---- the tap ----
+
+    const LCTRL: u32 = 0xA2;
+    const RCTRL: u32 = 0xA3;
+    const LSHIFT: u32 = 0xA0;
+    const RSHIFT: u32 = 0xA1;
+    const LALT: u32 = 0xA4;
+    const KEY_A: u32 = 0x41;
+    const KEY_Z: u32 = 0x5A;
+
+    const NO_KEYS: Shortcut = Shortcut { ctrl: false, shift: false, alt: false, win: false, vk: 0 };
+    const CTRL_SHIFT: Shortcut = Shortcut { ctrl: true, shift: true, ..NO_KEYS };
+    const SHIFT_ALONE: Shortcut = Shortcut { shift: true, ..NO_KEYS };
+    const ALT_Z: Shortcut = Shortcut { alt: true, vk: KEY_Z, ..NO_KEYS };
+
+    /// Feeds (vk, down, time) and says at which events the tap fired.
+    fn run(shortcut: Shortcut, events: &[(u32, bool, u32)]) -> Vec<usize> {
+        let mut tap = TapDetector::new(&shortcut);
+        events.iter().enumerate().filter(|(_, e)| tap.feed(e.0, e.1, e.2)).map(|(i, _)| i).collect()
+    }
+
+    #[test]
+    fn the_default_shortcut_is_a_ctrl_shift_tap() {
+        assert_eq!(Shortcut::default(), CTRL_SHIFT);
+        assert_eq!(tap_groups(&CTRL_SHIFT), [L_CTRL | R_CTRL, L_SHIFT | R_SHIFT]);
+        assert!(tap_groups(&ALT_Z).is_empty());
+        assert!(tap_groups(&NO_KEYS).is_empty());
+    }
+
+    #[test]
+    fn ctrl_shift_tap_switches() {
+        let k = CTRL_SHIFT;
+        assert_eq!(run(k, &[(LCTRL, true, 0), (LSHIFT, true, 40), (LSHIFT, false, 120), (LCTRL, false, 130)]), [3]);
+        // Either order, either side.
+        assert_eq!(run(k, &[(RSHIFT, true, 0), (RCTRL, true, 40), (RSHIFT, false, 120), (RCTRL, false, 130)]), [3]);
+        // Ctrl repeats while it is held.
+        assert_eq!(
+            run(k, &[(LCTRL, true, 0), (LCTRL, true, 30), (LCTRL, true, 60), (LSHIFT, true, 90), (LCTRL, false, 100), (LSHIFT, false, 110)]),
+            [5]
+        );
+        // Twice in a row switches twice.
+        let twice = [
+            (LCTRL, true, 0),
+            (LSHIFT, true, 10),
+            (LSHIFT, false, 20),
+            (LCTRL, false, 30),
+            (LCTRL, true, 300),
+            (LSHIFT, true, 310),
+            (LCTRL, false, 320),
+            (LSHIFT, false, 330),
+        ];
+        assert_eq!(run(k, &twice), [3, 7]);
+    }
+
+    #[test]
+    fn one_key_of_two_is_not_a_tap() {
+        let k = CTRL_SHIFT;
+        assert!(run(k, &[(LCTRL, true, 0), (LCTRL, false, 50)]).is_empty());
+        assert!(run(k, &[(LSHIFT, true, 0), (LSHIFT, false, 50)]).is_empty());
+        // One after the other, never down together.
+        assert!(run(k, &[(LCTRL, true, 0), (LCTRL, false, 50), (LSHIFT, true, 60), (LSHIFT, false, 90)]).is_empty());
+    }
+
+    #[test]
+    fn slow_tap_does_not_switch() {
+        let k = CTRL_SHIFT;
+        assert!(run(k, &[(LCTRL, true, 0), (LSHIFT, true, 100), (LSHIFT, false, 400), (LCTRL, false, 501)]).is_empty());
+        assert_eq!(run(k, &[(LCTRL, true, 0), (LSHIFT, true, 100), (LSHIFT, false, 400), (LCTRL, false, 500)]), [3]);
+        // The clock wraps.
+        let t = u32::MAX - 20;
+        assert_eq!(
+            run(k, &[(LCTRL, true, t), (LSHIFT, true, t.wrapping_add(10)), (LSHIFT, false, t.wrapping_add(60)), (LCTRL, false, t.wrapping_add(80))]),
+            [3]
+        );
+    }
+
+    #[test]
+    fn shortcut_is_not_a_tap() {
+        let k = CTRL_SHIFT;
+        // Ctrl+Shift+A
+        let shortcut =
+            [(LCTRL, true, 0), (LSHIFT, true, 10), (KEY_A, true, 20), (KEY_A, false, 60), (LSHIFT, false, 70), (LCTRL, false, 80)];
+        assert!(run(k, &shortcut).is_empty());
+        // Another modifier joins: Ctrl+Shift+Alt.
+        assert!(
+            run(k, &[(LCTRL, true, 0), (LSHIFT, true, 10), (LALT, true, 20), (LALT, false, 30), (LSHIFT, false, 40), (LCTRL, false, 50)])
+                .is_empty()
+        );
+        // The next clean tap works again.
+        let mut again = shortcut.to_vec();
+        again.extend([(LCTRL, true, 2000), (LSHIFT, true, 2010), (LSHIFT, false, 2020), (LCTRL, false, 2030)]);
+        assert_eq!(run(k, &again), [9]);
+    }
+
+    #[test]
+    fn typing_capitals_is_not_a_shift_tap() {
+        let k = SHIFT_ALONE;
+        assert_eq!(run(k, &[(RSHIFT, true, 0), (RSHIFT, false, 80)]), [1]);
+        assert_eq!(run(k, &[(LSHIFT, true, 0), (LSHIFT, false, 80)]), [1]);
+        // Shift+A
+        assert!(run(k, &[(RSHIFT, true, 0), (KEY_A, true, 30), (KEY_A, false, 60), (RSHIFT, false, 90)]).is_empty());
+        // Fast typing: the letter before is still down when Shift goes down, and comes up during it.
+        assert!(run(k, &[(KEY_A, true, 0), (RSHIFT, true, 20), (KEY_A, false, 40), (RSHIFT, false, 70)]).is_empty());
+        // ... or only after it.
+        assert!(run(k, &[(KEY_A, true, 0), (RSHIFT, true, 20), (RSHIFT, false, 70), (KEY_A, false, 90)]).is_empty());
+        // A letter typed and released well before does not matter.
+        assert_eq!(run(k, &[(KEY_A, true, 0), (KEY_A, false, 40), (RSHIFT, true, 60), (RSHIFT, false, 120)]), [3]);
+        // Ctrl+Shift is not a tap of Shift alone.
+        assert!(run(k, &[(RSHIFT, true, 0), (LCTRL, true, 20), (LCTRL, false, 40), (RSHIFT, false, 60)]).is_empty());
+    }
+
+    #[test]
+    fn click_cancels_and_no_shortcut_never_fires() {
+        let mut tap = TapDetector::new(&CTRL_SHIFT);
+        tap.feed(LCTRL, true, 0);
+        tap.feed(LSHIFT, true, 10);
+        tap.cancel(); // Ctrl+Shift+click
+        assert!(!tap.feed(LSHIFT, false, 20));
+        assert!(!tap.feed(LCTRL, false, 30));
+        // A click with nothing held spoils nothing.
+        tap.cancel();
+        tap.feed(LCTRL, true, 100);
+        tap.feed(LSHIFT, true, 110);
+        assert!(!tap.feed(LCTRL, false, 120));
+        assert!(tap.feed(LSHIFT, false, 130));
+
+        let tap_events = [(LCTRL, true, 0), (LSHIFT, true, 10), (LSHIFT, false, 20), (LCTRL, false, 30)];
+        assert!(run(NO_KEYS, &tap_events).is_empty());
+        // A shortcut with a key is not a tap of its modifiers.
+        assert!(run(Shortcut { vk: KEY_Z, ..CTRL_SHIFT }, &tap_events).is_empty());
+    }
+
+    #[test]
+    fn releases_without_presses_are_ignored() {
+        // The hook came back while the keys were down.
+        assert!(run(CTRL_SHIFT, &[(LSHIFT, false, 0), (LCTRL, false, 10)]).is_empty());
+        let mut tap = TapDetector::new(&CTRL_SHIFT);
+        tap.feed(LCTRL, true, 0);
+        tap.feed(LSHIFT, true, 5);
+        tap.clear();
+        assert!(!tap.feed(LSHIFT, false, 10));
+        assert!(!tap.feed(LCTRL, false, 15));
+        // And it still works after.
+        tap.feed(LCTRL, true, 100);
+        tap.feed(LSHIFT, true, 110);
+        tap.feed(LSHIFT, false, 120);
+        assert!(tap.feed(LCTRL, false, 130));
+    }
+
+    // ---- the key flow, with a typist that records and a made-up desktop ----
+
+    #[derive(Default)]
+    struct Log {
+        keys: Vec<KeyIn>,
+        resets: usize,
+        apps: Vec<String>,
+    }
+
+    struct Recorder {
+        log: Arc<Mutex<Log>>,
+        /// Swallows this key (as if the session replaced the word).
+        eat: Option<KeyIn>,
+    }
+
+    impl Typist for Recorder {
+        fn key(&mut self, key: KeyIn, _: Raw) -> bool {
+            self.log.lock().keys.push(key);
+            self.eat == Some(key)
+        }
+        fn reset(&mut self) {
+            self.log.lock().resets += 1;
+        }
+        fn app_changed(&mut self, app: &Foreground) {
+            self.log.lock().apps.push(app.exe.clone());
+        }
+    }
+
+    /// The made-up desktop is one for the whole process: these tests take turns.
+    static TURN: Mutex<()> = Mutex::new(());
+    static MODE: AtomicBool = AtomicBool::new(false);
+    static FG: AtomicIsize = AtomicIsize::new(0);
+    static FOCUS: AtomicIsize = AtomicIsize::new(0);
+    static PASSWORD: AtomicBool = AtomicBool::new(false);
+
+    /// Windows 1 and 2 are editors, 3 is the game.
+    fn info(hwnd: isize) -> Arc<Foreground> {
+        let exe = match hwnd {
+            1 => "hook-test-one.exe",
+            2 => "hook-test-two.exe",
+            _ => "league of legends.exe",
+        };
+        Arc::new(apps::describe(hwnd, exe, "", &apps::Gate::default()))
+    }
+
+    fn env() -> Env {
+        Env {
+            mode: || MODE.load(Ordering::Relaxed),
+            set_mode: |on| {
+                MODE.store(on, Ordering::Relaxed);
+                mode_changed(); // as the service does
+            },
+            foreground: || FG.load(Ordering::Relaxed),
+            info,
+            focus: |_| match FOCUS.load(Ordering::Relaxed) {
+                0 => None,
+                focus => Some((focus, PASSWORD.load(Ordering::Relaxed))),
+            },
+        }
+    }
+
+    /// A state in Vietnamese with window 1 in front and nothing typed yet.
+    fn state(shortcut: Shortcut, eat: Option<KeyIn>) -> (State, Arc<Mutex<Log>>) {
+        MODE.store(true, Ordering::Relaxed);
+        FG.store(1, Ordering::Relaxed);
+        FOCUS.store(10, Ordering::Relaxed);
+        PASSWORD.store(false, Ordering::Relaxed);
+        CARRY.store(false, Ordering::Relaxed);
+        *NEW_OPTS.lock() = None;
+        OPTS_WAITING.store(false, Ordering::Release);
+        for exe in ["hook-test-one.exe", "hook-test-two.exe"] {
+            apps::forget(exe);
+        }
+        let log = Arc::new(Mutex::new(Log::default()));
+        let opts = ImeOpts { shortcut, ..ImeOpts::default() };
+        let mut st = State::new(Box::new(Recorder { log: log.clone(), eat }), &opts, env());
+        // Meeting the app and its control ends "the word" once each: done before the test starts.
+        st.sync_app(1);
+        st.sync_focus();
+        *log.lock() = Log::default();
+        (st, log)
+    }
+
+    /// (keys given to the typist, resets)
+    fn counts(log: &Mutex<Log>) -> (usize, usize) {
+        let log = log.lock();
+        (log.keys.len(), log.resets)
+    }
+
+    fn key(vk: u32) -> Raw {
+        Raw { vk, scan: 0, extended: false }
+    }
+
+    fn tap_ctrl_shift(st: &mut State, t: u32) {
+        for (vk, down, dt) in [(LCTRL, true, 0), (LSHIFT, true, 10), (LSHIFT, false, 50), (LCTRL, false, 60)] {
+            assert!(!st.on_key(key(vk), down, t + dt, || panic!("modifiers read for a modifier key")));
+        }
+    }
+
+    #[test]
+    fn keys_reach_the_typist_only_in_vietnamese() {
+        let _turn = TURN.lock();
+        let (mut st, log) = state(CTRL_SHIFT, Some(KeyIn::Char('s')));
+        assert!(!st.on_key(key(0x41), true, 0, || PLAIN));
+        assert!(!st.on_key(key(0x41), false, 10, || PLAIN));
+        // The typist replaced the word: the key is swallowed, its release is not.
+        assert!(st.on_key(key(0x53), true, 20, || PLAIN));
+        assert!(!st.on_key(key(0x53), false, 30, || PLAIN));
+        assert!(!st.on_key(key(0x41), true, 40, || SHIFT));
+        // Rollover: the next key goes down before the one before comes up.
+        assert!(!st.on_key(key(0x42), true, 45, || PLAIN));
+        assert!(!st.on_key(key(0x41), false, 50, || PLAIN));
+        assert_eq!(log.lock().keys, [KeyIn::Char('a'), KeyIn::Char('s'), KeyIn::Char('A'), KeyIn::Char('b')]);
+        assert_eq!(log.lock().resets, 0);
+        // An arrow goes to the session, which drops the word.
+        assert!(!st.on_key(key(0x25), true, 60, || PLAIN));
+        assert_eq!(log.lock().keys.last(), Some(&KeyIn::Other));
+        // Ctrl+S is a shortcut even though the typist would have swallowed s.
+        assert!(!st.on_key(key(0x53), true, 70, || Mods { ctrl: true, ..PLAIN }));
+        assert_eq!(counts(&log), (5, 1));
+
+        // English: nothing is asked (not even the modifiers), one reset for the change.
+        MODE.store(false, Ordering::Relaxed);
+        assert!(!st.on_key(key(0x53), true, 80, || panic!("modifiers read in English mode")));
+        assert!(!st.on_key(key(0x41), true, 90, || panic!("modifiers read in English mode")));
+        assert_eq!(counts(&log), (5, 2));
+    }
+
+    #[test]
+    fn tap_switches_the_mode_and_ends_the_word() {
+        let _turn = TURN.lock();
+        let (mut st, log) = state(CTRL_SHIFT, None);
+        st.on_key(key(KEY_A), true, 0, || PLAIN);
+        st.on_key(key(KEY_A), false, 5, || PLAIN);
+        tap_ctrl_shift(&mut st, 100);
+        assert!(!MODE.load(Ordering::Relaxed));
+        // Remembered for this app; the hook's own switch is not carried to the next app.
+        assert_eq!(apps::remembered("hook-test-one.exe"), Some(false));
+        assert!(!CARRY.load(Ordering::Relaxed));
+        st.on_key(key(KEY_A), true, 200, || PLAIN);
+        st.on_key(key(KEY_A), false, 205, || PLAIN);
+        assert_eq!(counts(&log), (1, 1));
+        tap_ctrl_shift(&mut st, 2000);
+        assert!(MODE.load(Ordering::Relaxed));
+        st.on_key(key(0x42), true, 2400, || PLAIN);
+        assert_eq!(log.lock().keys, [KeyIn::Char('a'), KeyIn::Char('b')]);
+        assert_eq!(log.lock().resets, 2);
+        // Ctrl+Shift+A is not the switch.
+        st.on_key(key(0x42), false, 2405, || PLAIN);
+        st.on_key(key(LCTRL), true, 4000, || PLAIN);
+        st.on_key(key(LSHIFT), true, 4010, || PLAIN);
+        st.on_key(key(KEY_A), true, 4020, || Mods { ctrl: true, shift: true, ..PLAIN });
+        st.on_key(key(KEY_A), false, 4030, || PLAIN);
+        st.on_key(key(LSHIFT), false, 4040, || PLAIN);
+        st.on_key(key(LCTRL), false, 4050, || PLAIN);
+        assert!(MODE.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn shortcut_with_a_key_switches_once_and_is_swallowed() {
+        let _turn = TURN.lock();
+        let (mut st, log) = state(ALT_Z, None);
+        let alt = Mods { alt: true, ..PLAIN };
+        assert!(st.on_key(key(KEY_Z), true, 0, || alt));
+        assert!(!MODE.load(Ordering::Relaxed));
+        // Held: it repeats, swallowed, without switching back.
+        assert!(st.on_key(key(KEY_Z), true, 300, || alt));
+        assert!(!MODE.load(Ordering::Relaxed));
+        assert!(!st.on_key(key(KEY_Z), false, 320, || alt));
+        assert!(st.on_key(key(KEY_Z), true, 600, || alt));
+        assert!(MODE.load(Ordering::Relaxed));
+        st.on_key(key(KEY_Z), false, 620, || alt);
+        // A plain z is a letter; Ctrl+Alt+Z is another shortcut.
+        assert!(!st.on_key(key(KEY_Z), true, 700, || PLAIN));
+        assert_eq!(log.lock().keys, [KeyIn::Char('z')]);
+        assert!(!st.on_key(key(KEY_Z), true, 800, || Mods { ctrl: true, ..alt }));
+        assert!(MODE.load(Ordering::Relaxed));
+        // The modifier tap is off with such a shortcut.
+        st.on_key(key(KEY_Z), false, 810, || PLAIN);
+        for (vk, down, t) in [(LCTRL, true, 3000), (LSHIFT, true, 3010), (LSHIFT, false, 3050), (LCTRL, false, 3060)] {
+            st.on_key(key(vk), down, t, || PLAIN);
+        }
+        assert!(MODE.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn another_app_ends_the_word_and_brings_its_mode() {
+        let _turn = TURN.lock();
+        let (mut st, log) = state(CTRL_SHIFT, None);
+        st.on_key(key(KEY_A), true, 0, || PLAIN);
+        st.on_key(key(KEY_A), false, 5, || PLAIN);
+        // English in window 1.
+        tap_ctrl_shift(&mut st, 100);
+        apps::remember("hook-test-two.exe", true);
+        // Window 2 comes to the front: its Vietnamese is back before the key is typed.
+        FG.store(2, Ordering::Relaxed);
+        FOCUS.store(20, Ordering::Relaxed);
+        assert!(!st.on_key(key(0x42), true, 1000, || PLAIN));
+        assert!(MODE.load(Ordering::Relaxed));
+        assert_eq!(log.lock().apps, ["hook-test-two.exe"]);
+        assert_eq!(log.lock().keys, [KeyIn::Char('a'), KeyIn::Char('b')]);
+        // Back in window 1: English again, nothing reaches the typist.
+        FG.store(1, Ordering::Relaxed);
+        FOCUS.store(10, Ordering::Relaxed);
+        st.on_key(key(0x43), true, 2000, || panic!("modifiers read in English mode"));
+        assert!(!MODE.load(Ordering::Relaxed));
+        assert_eq!(log.lock().keys.len(), 2);
+
+        // Switched from outside (the indicator): the app typed in next keeps the new mode.
+        (env().set_mode)(true);
+        assert!(CARRY.load(Ordering::Relaxed));
+        FG.store(2, Ordering::Relaxed);
+        st.on_key(key(0x44), true, 3000, || PLAIN);
+        FG.store(1, Ordering::Relaxed);
+        apps::remember("hook-test-one.exe", false);
+        (env().set_mode)(false);
+        (env().set_mode)(true);
+        st.on_key(key(0x45), true, 4000, || PLAIN);
+        assert!(MODE.load(Ordering::Relaxed));
+        assert_eq!(apps::remembered("hook-test-one.exe"), Some(true));
+    }
+
+    #[test]
+    fn another_control_ends_the_word_and_a_failed_lookup_does_not() {
+        let _turn = TURN.lock();
+        let (mut st, log) = state(CTRL_SHIFT, None);
+        st.on_key(key(KEY_A), true, 0, || PLAIN);
+        assert_eq!(log.lock().resets, 0);
+        FOCUS.store(11, Ordering::Relaxed);
+        st.on_key(key(KEY_A), true, 10, || PLAIN);
+        assert_eq!(log.lock().resets, 1);
+        // The lookup fails for a moment: the word goes on.
+        FOCUS.store(0, Ordering::Relaxed);
+        st.on_key(key(KEY_A), true, 20, || PLAIN);
+        FOCUS.store(11, Ordering::Relaxed);
+        st.on_key(key(KEY_A), true, 30, || PLAIN);
+        assert_eq!(counts(&log), (4, 1));
+    }
+
+    #[test]
+    fn game_and_password_box_get_nothing() {
+        let _turn = TURN.lock();
+        let (mut st, log) = state(CTRL_SHIFT, Some(KeyIn::Char('a')));
+        FOCUS.store(12, Ordering::Relaxed);
+        PASSWORD.store(true, Ordering::Relaxed);
+        assert!(!st.on_key(key(KEY_A), true, 0, || panic!("modifiers read in a password box")));
+        assert!(log.lock().keys.is_empty());
+        // Out of the password box it types again.
+        FOCUS.store(10, Ordering::Relaxed);
+        PASSWORD.store(false, Ordering::Relaxed);
+        assert!(st.on_key(key(KEY_A), true, 10, || PLAIN));
+        st.on_key(key(KEY_A), false, 15, || PLAIN);
+
+        // The game in front: no key is looked at, not even the switch.
+        FG.store(3, Ordering::Relaxed);
+        assert!(!st.on_key(key(KEY_A), true, 100, || panic!("modifiers read in a game")));
+        st.on_key(key(KEY_A), false, 105, || PLAIN);
+        for (vk, down, t) in [(LCTRL, true, 1000), (LSHIFT, true, 1010), (LSHIFT, false, 1050), (LCTRL, false, 1060)] {
+            assert!(!st.on_key(key(vk), down, t, || panic!("modifiers read in a game")));
+        }
+        assert!(MODE.load(Ordering::Relaxed));
+        assert_eq!(log.lock().keys, [KeyIn::Char('a')]);
+        assert_eq!(apps::remembered("league of legends.exe"), None);
+    }
+
+    #[test]
+    fn click_ends_the_word_and_new_settings_change_the_shortcut() {
+        let _turn = TURN.lock();
+        let (mut st, log) = state(CTRL_SHIFT, None);
+        st.on_click();
+        assert_eq!(log.lock().resets, 1);
+        // Ctrl+Shift+click is not the switch.
+        st.on_key(key(LCTRL), true, 0, || PLAIN);
+        st.on_key(key(LSHIFT), true, 10, || PLAIN);
+        st.on_click();
+        st.on_key(key(LSHIFT), false, 20, || PLAIN);
+        st.on_key(key(LCTRL), false, 30, || PLAIN);
+        assert!(MODE.load(Ordering::Relaxed));
+
+        *NEW_OPTS.lock() = Some(ImeOpts { shortcut: ALT_Z, ..ImeOpts::default() });
+        OPTS_WAITING.store(true, Ordering::Release);
+        assert!(st.on_key(key(KEY_Z), true, 1000, || Mods { alt: true, ..PLAIN }));
+        assert!(!MODE.load(Ordering::Relaxed));
+        assert!(NEW_OPTS.lock().is_none());
+    }
+}
