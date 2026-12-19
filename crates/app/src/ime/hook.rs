@@ -29,7 +29,7 @@ use super::send::{self, AppProfile};
 use super::settings::Shortcut;
 
 /// A modifier tap longer than this is not the switch.
-pub(crate) const TAP_MS: u32 = 500;
+pub(crate) const TAP_MS: u32 = 1000;
 
 /// After a click, Tab or Enter in a browser, the page's focus is asked about this much later.
 const WEB_SETTLE_MS: u32 = 120;
@@ -58,9 +58,12 @@ pub(crate) struct Health {
     pub slow_calls: u32,
     /// The slowest keyboard hook call, in microseconds.
     pub slowest_us: u32,
+    /// Times the shortcut switched Vietnamese/English.
+    pub switches: u32,
 }
 
 static REINSTALLS: AtomicU32 = AtomicU32::new(0);
+static SWITCHES: AtomicU32 = AtomicU32::new(0);
 static SLOW_CALLS: AtomicU32 = AtomicU32::new(0);
 static SLOWEST_US: AtomicU32 = AtomicU32::new(0);
 /// Tick count of the last event a hook procedure got.
@@ -71,6 +74,7 @@ pub(crate) fn health() -> Health {
         reinstalls: REINSTALLS.load(Ordering::Relaxed),
         slow_calls: SLOW_CALLS.load(Ordering::Relaxed),
         slowest_us: SLOWEST_US.load(Ordering::Relaxed),
+        switches: SWITCHES.load(Ordering::Relaxed),
     }
 }
 
@@ -187,6 +191,8 @@ const VK_RWIN: u32 = 0x5C;
 const VK_NUMLOCK: u32 = 0x90;
 const VK_SCROLL: u32 = 0x91;
 const VK_LSHIFT: u32 = 0xA0;
+/// Unassigned; injected as the key that makes a lone Alt or Win do nothing.
+const VK_MASK: u32 = 0xE8;
 const VK_RSHIFT: u32 = 0xA1;
 const VK_LCONTROL: u32 = 0xA2;
 const VK_RCONTROL: u32 = 0xA3;
@@ -224,7 +230,7 @@ pub(crate) fn map_vk(vk: u32, m: Mods) -> Mapped {
     match vk {
         // Lock keys, Pause, Print Screen, browser/volume/media/launch keys, F13-F24, and the
         // "no key" codes some drivers send.
-        VK_CAPITAL | VK_NUMLOCK | VK_SCROLL | VK_PAUSE | VK_SNAPSHOT | 0 | 0xFF | 0xA6..=0xB7 | 0x7C..=0x87 => {
+        VK_CAPITAL | VK_NUMLOCK | VK_SCROLL | VK_PAUSE | VK_SNAPSHOT | 0 | 0xFF | VK_MASK | 0xA6..=0xB7 | 0x7C..=0x87 => {
             return Mapped::Ignore;
         }
         _ => {}
@@ -294,8 +300,30 @@ fn tap_groups(s: &Shortcut) -> Vec<u8> {
         .collect()
 }
 
-/// Recognizes the switch: its keys go down and all come up again within [`TAP_MS`], and nothing
-/// else happens meanwhile (no other key down or up, no click). Ctrl+Shift+T is not a tap.
+/// The keys to ask about for each bit of [`mod_bit`], lowest bit first: the key of that side,
+/// and the plain code an injected key may have been sent as.
+const MOD_KEYS: [(u32, u32); 8] = [
+    (VK_LSHIFT, VK_SHIFT),
+    (VK_RSHIFT, VK_SHIFT),
+    (VK_LCONTROL, VK_CONTROL),
+    (VK_RCONTROL, VK_CONTROL),
+    (VK_LMENU, VK_MENU),
+    (VK_RMENU, VK_MENU),
+    (VK_LWIN, VK_LWIN),
+    (VK_RWIN, VK_RWIN),
+];
+
+/// Codes that are no key at all: what some keyboards and drivers send for Fn and the like, and
+/// the "mask" key programs inject so that a lone Alt or Win does nothing. They never spoil a tap.
+fn is_no_key(vk: u32) -> bool {
+    matches!(vk, 0 | 0xFF | VK_MASK)
+}
+
+/// Recognizes the switch: only its keys go down, in any order, and all come up again, in any
+/// order, within [`TAP_MS`] of the first press; no other key goes down and no mouse button is
+/// pressed meanwhile. It fires on the last release. Ctrl+Shift+T is not a tap; neither is
+/// Ctrl+Shift held for long. The keys repeating while held change nothing, and a key from
+/// before that comes up during the tap (fast typing) does not spoil it.
 #[derive(Debug, Default)]
 pub(crate) struct TapDetector {
     /// Every group needs one of its keys down at some point of the tap.
@@ -305,10 +333,8 @@ pub(crate) struct TapDetector {
     start: u32,
     /// Every group had a key down.
     complete: bool,
-    /// Something else happened since the first key went down.
+    /// Another key or a mouse button went down since the first key did.
     spoiled: bool,
-    /// Another key may still be down from before: when it was last heard of.
-    other_at: Option<u32>,
 }
 
 impl TapDetector {
@@ -321,24 +347,49 @@ impl TapDetector {
         *self = TapDetector { groups: std::mem::take(&mut self.groups), ..Default::default() };
     }
 
-    /// A click, or anything else that is not a key: the tap in progress no longer counts.
+    /// A mouse button went down: the tap in progress no longer counts.
     pub fn cancel(&mut self) {
         if self.held != 0 {
             self.spoiled = true;
         }
     }
 
+    fn wants(&self, bit: u8) -> bool {
+        self.groups.iter().any(|g| g & bit != 0)
+    }
+
+    /// Call before feeding a key going down. A release the hook never saw (the keys went to an
+    /// elevated window, the lock screen, Ctrl+Shift+Esc) would leave its key "held" for good
+    /// and no tap would ever end: when a wanted key goes down while others are thought held,
+    /// the keyboard is asked, and the ones that are not down are let go.
+    pub fn drop_stale(&mut self, vk: u32, is_down: impl Fn(u32) -> bool) {
+        if self.held == 0 || !self.wants(mod_bit(vk)) {
+            return;
+        }
+        for (i, (side, plain)) in MOD_KEYS.iter().enumerate() {
+            let bit = 1u8 << i;
+            if self.held & bit != 0 && !is_down(*side) && !is_down(*plain) {
+                self.held &= !bit;
+            }
+        }
+        if self.held == 0 {
+            self.complete = false;
+            self.spoiled = false;
+        }
+    }
+
     /// Feed every key event (`time` in milliseconds, may wrap). `true` on the release that
     /// completes a tap.
     pub fn feed(&mut self, vk: u32, down: bool, time: u32) -> bool {
-        if self.groups.is_empty() {
+        if self.groups.is_empty() || is_no_key(vk) {
             return false;
         }
         let bit = mod_bit(vk);
-        if !self.groups.iter().any(|g| g & bit != 0) {
-            // Any other key, down or up.
-            self.spoiled = true;
-            self.other_at = down.then_some(time);
+        if !self.wants(bit) {
+            // Another key going down. Its release says nothing: it may be a key from before.
+            if down && self.held != 0 {
+                self.spoiled = true;
+            }
             return false;
         }
         if down {
@@ -348,8 +399,7 @@ impl TapDetector {
             if self.held == 0 {
                 self.start = time;
                 self.complete = false;
-                // A key that went down before and is still held repeats at least twice a second.
-                self.spoiled = self.other_at.is_some_and(|t| time.wrapping_sub(t) < 1500);
+                self.spoiled = false;
             }
             self.held |= bit;
             if self.groups.iter().all(|g| self.held & g != 0) {
@@ -408,6 +458,10 @@ struct Env {
     /// in so many milliseconds (answered on another thread).
     web_password: fn() -> bool,
     ask_web_password: fn(u32),
+    /// The key is down now, as the keyboard says.
+    key_down: fn(u32) -> bool,
+    /// Injects the mask key, so that the Alt or Win of a swallowed shortcut does not open a menu.
+    mask: fn(),
 }
 
 impl Env {
@@ -420,6 +474,8 @@ impl Env {
             focus: apps::focus,
             web_password: apps::web_password,
             ask_web_password: apps::ask_web_password,
+            key_down,
+            mask: send_mask,
         }
     }
 }
@@ -513,6 +569,8 @@ impl State {
         let on = !(self.env.mode)();
         self.switch_to(on);
         apps::remember(&self.app.exe, on);
+        SWITCHES.fetch_add(1, Ordering::Relaxed);
+        log::info!("typing: the shortcut switched to {}", if on { "Vietnamese" } else { "English" });
     }
 
     /// Another control ends the word too. A failed lookup changes nothing: it must not end
@@ -562,6 +620,9 @@ impl State {
         if self.app.blocked {
             return false;
         }
+        if down {
+            self.tap.drop_stale(vk, self.env.key_down);
+        }
         if self.tap.feed(vk, down, time) {
             self.toggle();
         }
@@ -576,6 +637,9 @@ impl State {
             if (m.ctrl, m.shift, m.alt, m.win) == (s.ctrl, s.shift, s.alt, s.win) {
                 if !std::mem::replace(&mut self.combo_down, true) {
                     self.toggle();
+                    if s.alt || s.win {
+                        (self.env.mask)();
+                    }
                 }
                 return true;
             }
@@ -644,7 +708,7 @@ mod win {
     use windows::Win32::System::SystemInformation::GetTickCount;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, GetKeyState, GetLastInputInfo, LASTINPUTINFO,
+        GetKeyState, GetLastInputInfo, LASTINPUTINFO,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, HHOOK, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
@@ -853,8 +917,7 @@ mod win {
     }
 
     fn down(vk: u32) -> bool {
-        // SAFETY: reads the keyboard state.
-        unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+        key_down(vk)
     }
 
     fn mods() -> Mods {
@@ -908,6 +971,35 @@ mod win {
         unsafe { CallNextHookEx(None, code, w, l) }
     }
 }
+
+#[cfg(windows)]
+fn key_down(vk: u32) -> bool {
+    // SAFETY: reads the keyboard state.
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+#[cfg(windows)]
+fn send_mask() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+    };
+    let event = |flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(VK_MASK as u16), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: send::TAG },
+        },
+    };
+    let events = [event(KEYBD_EVENT_FLAGS(0)), event(KEYEVENTF_KEYUP)];
+    // SAFETY: whole INPUT structs and their size.
+    unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
+}
+
+#[cfg(not(windows))]
+fn key_down(_: u32) -> bool {
+    false
+}
+#[cfg(not(windows))]
+fn send_mask() {}
 
 #[cfg(not(windows))]
 pub(crate) fn start(_: &ImeOpts) -> std::io::Result<()> {
@@ -1024,7 +1116,7 @@ mod tests {
             assert_eq!(map_vk(vk, Mods { ctrl: true, ..PLAIN }), Mapped::Ignore, "vk {vk:#x}");
         }
         // Caps Lock, Num Lock, Scroll Lock, Pause, Print Screen, volume keys, play/pause, F13, no key.
-        for vk in [0x14, 0x90, 0x91, 0x13, 0x2C, 0xAD, 0xAE, 0xAF, 0xB3, 0x7C, 0x00, 0xFF] {
+        for vk in [0x14, 0x90, 0x91, 0x13, 0x2C, 0xAD, 0xAE, 0xAF, 0xB3, 0x7C, 0x00, 0xFF, 0xE8] {
             assert!(!is_modifier(vk));
             assert_eq!(map_vk(vk, PLAIN), Mapped::Ignore, "vk {vk:#x}");
             assert_eq!(map_vk(vk, Mods { ctrl: true, ..PLAIN }), Mapped::Ignore, "vk {vk:#x}");
@@ -1095,10 +1187,109 @@ mod tests {
     }
 
     #[test]
+    fn every_order_and_side_of_ctrl_shift_is_a_tap() {
+        // Ctrl and Shift as the low-level hook names them (left, right), and the plain codes an
+        // injected key may carry.
+        for ctrl in [LCTRL, RCTRL, 0x11] {
+            for shift in [LSHIFT, RSHIFT, 0x10] {
+                let orders = [
+                    [(ctrl, true), (shift, true), (shift, false), (ctrl, false)],
+                    [(ctrl, true), (shift, true), (ctrl, false), (shift, false)],
+                    [(shift, true), (ctrl, true), (ctrl, false), (shift, false)],
+                    [(shift, true), (ctrl, true), (shift, false), (ctrl, false)],
+                ];
+                for order in orders {
+                    // Quick, relaxed, and slow but still a tap.
+                    for step in [15, 120, 260] {
+                        let events: Vec<(u32, bool, u32)> =
+                            order.iter().enumerate().map(|(i, (vk, down))| (*vk, *down, 5000 + i as u32 * step)).collect();
+                        assert_eq!(run(CTRL_SHIFT, &events), [3], "{events:x?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keys_repeating_while_held_are_still_a_tap() {
+        // Ctrl repeats until Shift goes down, then Shift repeats (only the last key repeats).
+        let mut events = vec![(LCTRL, true, 0)];
+        events.extend((1..=10).map(|i| (LCTRL, true, 250 + i * 33)));
+        events.push((LSHIFT, true, 600));
+        events.extend((1..=5).map(|i| (LSHIFT, true, 600 + i * 33)));
+        events.push((LSHIFT, false, 800));
+        events.push((LCTRL, false, 830));
+        let last = events.len() - 1;
+        assert_eq!(run(CTRL_SHIFT, &events), [last]);
+    }
+
+    #[test]
+    fn what_is_not_a_key_does_not_spoil_a_tap() {
+        let k = CTRL_SHIFT;
+        // Codes with no key behind them, between the presses.
+        for vk in [0xFF, 0x00, 0xE8] {
+            let events =
+                [(LCTRL, true, 0), (vk, true, 5), (vk, false, 6), (LSHIFT, true, 40), (LSHIFT, false, 120), (LCTRL, false, 130)];
+            assert_eq!(run(k, &events), [5], "vk {vk:#x}");
+        }
+        // The last letter of the word comes up after Ctrl went down (fast typing).
+        assert_eq!(
+            run(k, &[(KEY_A, true, 0), (LCTRL, true, 30), (KEY_A, false, 50), (LSHIFT, true, 80), (LSHIFT, false, 150), (LCTRL, false, 170)]),
+            [5]
+        );
+        // A letter going down is another matter.
+        assert!(
+            run(k, &[(LCTRL, true, 0), (LSHIFT, true, 40), (KEY_A, true, 60), (LSHIFT, false, 150), (LCTRL, false, 170), (KEY_A, false, 200)])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_release_the_hook_missed_does_not_break_the_switch() {
+        // Ctrl+Shift+Esc: Task Manager (elevated) takes the keyboard, the releases never come.
+        let mut tap = TapDetector::new(&CTRL_SHIFT);
+        tap.feed(RCTRL, true, 0);
+        tap.feed(RSHIFT, true, 20);
+        tap.feed(0x1B, true, 40);
+        // Later, a tap with the left keys. Without asking the keyboard the right keys would
+        // count as held for ever and no tap would end.
+        let events = [(LCTRL, true, 60_000), (LSHIFT, true, 60_050), (LSHIFT, false, 60_150), (LCTRL, false, 60_200)];
+        let mut fired = Vec::new();
+        for (i, (vk, down, time)) in events.into_iter().enumerate() {
+            if down {
+                // The keys of this tap that already went down are down; the old ones are not.
+                let pressed: Vec<u32> = events[..i].iter().filter(|e| e.1).map(|e| e.0).collect();
+                tap.drop_stale(vk, |k| pressed.contains(&k));
+            }
+            if tap.feed(vk, down, time) {
+                fired.push(i);
+            }
+        }
+        assert_eq!(fired, [3]);
+
+        // Keys really held are kept: Ctrl held, Shift repeating, is one tap.
+        let mut tap = TapDetector::new(&CTRL_SHIFT);
+        tap.feed(LCTRL, true, 0);
+        tap.drop_stale(LSHIFT, |k| k == LCTRL);
+        tap.feed(LSHIFT, true, 100);
+        tap.drop_stale(LSHIFT, |k| k == LCTRL || k == LSHIFT);
+        tap.feed(LSHIFT, true, 400);
+        assert!(!tap.feed(LSHIFT, false, 500));
+        assert!(tap.feed(LCTRL, false, 520));
+        // A key that is not the shortcut's asks nothing.
+        tap.feed(LCTRL, true, 1000);
+        tap.drop_stale(KEY_A, |_| panic!("the keyboard was asked for a letter"));
+        tap.clear();
+        tap.drop_stale(LCTRL, |_| panic!("the keyboard was asked with nothing held"));
+    }
+
+    #[test]
     fn slow_tap_does_not_switch() {
         let k = CTRL_SHIFT;
-        assert!(run(k, &[(LCTRL, true, 0), (LSHIFT, true, 100), (LSHIFT, false, 400), (LCTRL, false, 501)]).is_empty());
-        assert_eq!(run(k, &[(LCTRL, true, 0), (LSHIFT, true, 100), (LSHIFT, false, 400), (LCTRL, false, 500)]), [3]);
+        assert!(run(k, &[(LCTRL, true, 0), (LSHIFT, true, 100), (LSHIFT, false, 400), (LCTRL, false, 1001)]).is_empty());
+        assert_eq!(run(k, &[(LCTRL, true, 0), (LSHIFT, true, 100), (LSHIFT, false, 400), (LCTRL, false, 1000)]), [3]);
+        // A relaxed press: 800 ms from the first key down to the last key up.
+        assert_eq!(run(k, &[(LCTRL, true, 0), (LSHIFT, true, 300), (LSHIFT, false, 700), (LCTRL, false, 800)]), [3]);
         // The clock wraps.
         let t = u32::MAX - 20;
         assert_eq!(
@@ -1132,10 +1323,11 @@ mod tests {
         assert_eq!(run(k, &[(LSHIFT, true, 0), (LSHIFT, false, 80)]), [1]);
         // Shift+A
         assert!(run(k, &[(RSHIFT, true, 0), (KEY_A, true, 30), (KEY_A, false, 60), (RSHIFT, false, 90)]).is_empty());
-        // Fast typing: the letter before is still down when Shift goes down, and comes up during it.
-        assert!(run(k, &[(KEY_A, true, 0), (RSHIFT, true, 20), (KEY_A, false, 40), (RSHIFT, false, 70)]).is_empty());
-        // ... or only after it.
-        assert!(run(k, &[(KEY_A, true, 0), (RSHIFT, true, 20), (RSHIFT, false, 70), (KEY_A, false, 90)]).is_empty());
+        // Two capitals in a row.
+        assert!(
+            run(k, &[(RSHIFT, true, 0), (KEY_A, true, 30), (KEY_A, false, 60), (KEY_Z, true, 90), (KEY_Z, false, 120), (RSHIFT, false, 150)])
+                .is_empty()
+        );
         // A letter typed and released well before does not matter.
         assert_eq!(run(k, &[(KEY_A, true, 0), (KEY_A, false, 40), (RSHIFT, true, 60), (RSHIFT, false, 120)]), [3]);
         // Ctrl+Shift is not a tap of Shift alone.
@@ -1215,6 +1407,9 @@ mod tests {
     static FOCUS: AtomicIsize = AtomicIsize::new(0);
     static PASSWORD: AtomicBool = AtomicBool::new(false);
     static WEB_PASSWORD: AtomicBool = AtomicBool::new(false);
+    /// The keys the made-up keyboard says are down, and the mask keys sent.
+    static KEYS_DOWN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    static MASKS: AtomicU32 = AtomicU32::new(0);
     /// The waits of the questions asked about the page's focused element.
     static WEB_ASKS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
@@ -1244,6 +1439,10 @@ mod tests {
             },
             web_password: || WEB_PASSWORD.load(Ordering::Relaxed),
             ask_web_password: |wait| WEB_ASKS.lock().push(wait),
+            key_down: |vk| KEYS_DOWN.lock().contains(&vk),
+            mask: || {
+                MASKS.fetch_add(1, Ordering::Relaxed);
+            },
         }
     }
 
@@ -1254,6 +1453,7 @@ mod tests {
         FOCUS.store(10, Ordering::Relaxed);
         PASSWORD.store(false, Ordering::Relaxed);
         WEB_PASSWORD.store(false, Ordering::Relaxed);
+        KEYS_DOWN.lock().clear();
         CARRY.store(false, Ordering::Relaxed);
         *NEW_OPTS.lock() = None;
         OPTS_WAITING.store(false, Ordering::Release);
@@ -1281,10 +1481,65 @@ mod tests {
         Raw { vk, scan: 0, extended: false }
     }
 
+    /// A key event through the hook's flow, with the made-up keyboard kept in step (as
+    /// GetAsyncKeyState is inside a hook: the state before the event).
+    fn press(st: &mut State, vk: u32, down: bool, t: u32) -> bool {
+        let eaten = st.on_key(key(vk), down, t, || panic!("modifiers read for a modifier key"));
+        let mut keys = KEYS_DOWN.lock();
+        keys.retain(|k| *k != vk);
+        if down {
+            keys.push(vk);
+        }
+        eaten
+    }
+
     fn tap_ctrl_shift(st: &mut State, t: u32) {
         for (vk, down, dt) in [(LCTRL, true, 0), (LSHIFT, true, 10), (LSHIFT, false, 50), (LCTRL, false, 60)] {
-            assert!(!st.on_key(key(vk), down, t + dt, || panic!("modifiers read for a modifier key")));
+            // The modifiers are never swallowed: apps see them.
+            assert!(!press(st, vk, down, t + dt));
         }
+    }
+
+    #[test]
+    fn the_switch_works_in_every_order_through_the_hook() {
+        let _turn = TURN.lock();
+        let (mut st, _log) = state(CTRL_SHIFT, None);
+        let before = health().switches;
+        let orders = [
+            [(LCTRL, true), (LSHIFT, true), (LSHIFT, false), (LCTRL, false)],
+            [(LCTRL, true), (LSHIFT, true), (LCTRL, false), (LSHIFT, false)],
+            [(RSHIFT, true), (RCTRL, true), (RCTRL, false), (RSHIFT, false)],
+            [(LSHIFT, true), (RCTRL, true), (LSHIFT, false), (RCTRL, false)],
+        ];
+        let mut t = 10_000;
+        let mut on = true;
+        for order in orders {
+            // Held 800 ms in all, with the first key repeating.
+            for (i, (vk, down)) in order.into_iter().enumerate() {
+                if i == 1 {
+                    for r in 1..=4 {
+                        assert!(!press(&mut st, order[0].0, true, t + r * 40));
+                    }
+                }
+                assert!(!press(&mut st, vk, down, t + [0, 300, 700, 800][i]));
+            }
+            on = !on;
+            assert_eq!(MODE.load(Ordering::Relaxed), on, "{order:x?}");
+            t += 5000;
+        }
+        assert_eq!(health().switches, before + 4);
+
+        // A release that never came (the keys went to an elevated window): the next tap works.
+        press(&mut st, RCTRL, true, t);
+        press(&mut st, RSHIFT, true, t + 20);
+        KEYS_DOWN.lock().clear();
+        tap_ctrl_shift(&mut st, t + 30_000);
+        assert_eq!(MODE.load(Ordering::Relaxed), !on);
+        // Longer than a second is not a tap.
+        for (vk, down, dt) in [(LCTRL, true, 0), (LSHIFT, true, 300), (LSHIFT, false, 900), (LCTRL, false, 1100)] {
+            press(&mut st, vk, down, t + 60_000 + dt);
+        }
+        assert_eq!(MODE.load(Ordering::Relaxed), !on);
     }
 
     #[test]
@@ -1351,8 +1606,11 @@ mod tests {
         let _turn = TURN.lock();
         let (mut st, log) = state(ALT_Z, None);
         let alt = Mods { alt: true, ..PLAIN };
+        let masks = MASKS.load(Ordering::Relaxed);
         assert!(st.on_key(key(KEY_Z), true, 0, || alt));
         assert!(!MODE.load(Ordering::Relaxed));
+        // The lone Alt the app is left with must not open its menu.
+        assert_eq!(MASKS.load(Ordering::Relaxed), masks + 1);
         // Held: it repeats, swallowed, without switching back.
         assert!(st.on_key(key(KEY_Z), true, 300, || alt));
         assert!(!MODE.load(Ordering::Relaxed));
