@@ -29,8 +29,8 @@ use windows::Win32::UI::Accessibility::{
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateWindowExW, DispatchMessageW, EnumChildWindows, EnumWindows, GetClassNameW,
     GetClientRect, GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindowVisible, MSG, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetCursorPos, SetForegroundWindow,
-    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT,
+    IsWindowVisible, MSG, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetCursorPos, SetForegroundWindow,
+    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT,
     WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use windows::core::{BOOL, PCWSTR, w};
@@ -84,6 +84,9 @@ pub(crate) struct Stage {
     /// Windows whose process is ended at the close. Not process ids kept from the start: a
     /// launcher's id is free again minutes later and may then be anyone's (it was the runner's).
     kill: Vec<isize>,
+    /// The Windows Terminal window: closed by typing `exit`, never killed. The terminal is one
+    /// process for all its windows, and on a runner one of them holds the job itself.
+    terminal: Option<isize>,
     console: bool,
 }
 
@@ -851,7 +854,7 @@ fn open_terminal(stage: &mut Stage) {
         stage.missing.push("Windows Terminal: no window in 30 s".into());
         return;
     };
-    stage.kill.push(top);
+    stage.terminal = Some(top);
     let Some(element) = wait_for(15, || find_terminal(top)) else {
         stage.missing.push("Windows Terminal: UI Automation shows no terminal control".into());
         return;
@@ -873,7 +876,7 @@ fn open_terminal(stage: &mut Stage) {
 impl Stage {
     /// Opens every target that can be opened here. Files go into `dir`.
     pub(crate) fn open(dir: &Path) -> Self {
-        let mut stage = Self { targets: Vec::new(), missing: Vec::new(), notes: Vec::new(), children: Vec::new(), kill: Vec::new(), console: false };
+        let mut stage = Self { targets: Vec::new(), missing: Vec::new(), notes: Vec::new(), children: Vec::new(), kill: Vec::new(), terminal: None, console: false };
         open_host(dir, &mut stage);
         open_notepad(&mut stage);
         open_browser(dir, &mut stage);
@@ -897,6 +900,18 @@ impl Stage {
             // SAFETY: lets go of cmd's console.
             let _ = unsafe { FreeConsole() };
             self.console = false;
+        }
+        if let Some(top) = self.terminal.take() {
+            if bring_front(top) {
+                typist::tap(typist::VK_ESCAPE);
+                if let Ok(strokes) = typist::strokes("exit") {
+                    typist::type_strokes(&strokes, typist::BURST);
+                }
+                typist::tap(typist::VK_RETURN);
+                sleep(500);
+            }
+            // SAFETY: only posts a message; a closed window makes it fail.
+            let _ = unsafe { PostMessageW(Some(hwnd(top)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
         let pids: Vec<u32> = self.kill.drain(..).map(|h| pid_of(hwnd(h))).collect();
         for pid in pids.into_iter().filter(|&p| p != 0 && p != std::process::id()) {
