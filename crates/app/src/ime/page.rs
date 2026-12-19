@@ -302,30 +302,26 @@ impl TypingPage {
                 )
                 .into_any_element();
         }
-        let preset = |id: &'static str, shortcut: Shortcut, cx: &mut Context<Self>| {
-            Button::new(id, shortcut.label()).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| this.set_shortcut(shortcut, cx),
-            ))
-        };
         let alt_z = Shortcut { ctrl: false, shift: false, alt: true, win: false, vk: 0x5A };
-        div()
-            .flex()
-            .items_center()
-            .gap(theme::s_8())
-            .child(
-                div()
-                    .text_size(theme::fs_12())
-                    .text_color(theme::text_subtle())
-                    .child("Press the keys, or pick:"),
-            )
-            .child(preset("ime-shortcut-ctrl-shift", Shortcut::default(), cx))
-            .child(preset("ime-shortcut-alt-z", alt_z, cx))
-            .child(Button::new("ime-shortcut-cancel", "Cancel").on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.recording = None;
-                    cx.notify();
-                },
-            )))
+        let mut bar = div().flex().items_center().gap(theme::s_8()).child(
+            div()
+                .text_size(theme::fs_12())
+                .text_color(theme::text_subtle())
+                .child("Press the keys, or pick:"),
+        );
+        for (id, shortcut) in
+            [("ime-shortcut-ctrl-shift", Shortcut::default()), ("ime-shortcut-alt-z", alt_z)]
+        {
+            bar = bar.child(Button::new(id, shortcut.label()).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| this.set_shortcut(shortcut, cx),
+            )));
+        }
+        bar.child(Button::new("ime-shortcut-cancel", "Cancel").on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.recording = None;
+                cx.notify();
+            },
+        )))
             .into_any_element()
     }
 
