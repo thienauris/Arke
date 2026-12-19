@@ -44,25 +44,25 @@ fn rows(text: &str) -> impl Iterator<Item = Vec<&str>> {
 /// Every key sequence of the corpora made of letters only (plus digits when `digits`).
 fn all_keys(digits: bool) -> Vec<(&'static str, &'static str)> {
     let mut out = Vec::new();
-    for (name, text, col) in CORPORA {
+    for &(name, text, col) in CORPORA {
         for row in rows(text) {
-            // Any column of letters is a fair key sequence; the keys column always is one.
+            // Any column of letters from the keys column on is a fair key sequence.
             for (i, field) in row.iter().enumerate() {
                 let field = field.trim();
                 let ok = !field.is_empty()
                     && field.chars().all(|c| {
                         c.is_ascii_alphabetic() || (digits && c.is_ascii_digit())
                     });
-                if ok && (i == *col || i > *col) {
-                    out.push((*name, field));
+                if ok && i >= col {
+                    out.push((name, field));
                 }
             }
         }
     }
     if digits {
         for row in rows(corpus!("vni_cases.tsv")) {
-            if let Some(keys) = row.get(2) {
-                if keys.chars().all(|c| c.is_ascii_alphanumeric()) {
+            if let Some(&keys) = row.get(2) {
+                if !keys.is_empty() && keys.chars().all(|c| c.is_ascii_alphanumeric()) {
                     out.push(("vni_cases", keys));
                 }
             }

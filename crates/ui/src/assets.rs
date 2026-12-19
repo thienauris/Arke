@@ -206,6 +206,8 @@ icons![
     Workspaces => "workspaces",
     Explorer => "explorer",
     WindowStart => "window-start",
+    // Typing (Vietnamese input)
+    Keyboard => "keyboard",
 ];
 
 impl Icon {

@@ -222,6 +222,10 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(gesture::shots::ARG) {
         return gesture::shots::run(args.get(2).cloned());
     }
+    // `arke.exe --ime-shots <folder>`: pictures of Settings > Typing (`ime/shots.rs`).
+    if args.get(1).map(String::as_str) == Some(ime::shots::ARG) {
+        return ime::shots::run(args.get(2).cloned());
+    }
     // `arke.exe --ime-selftest <folder>`: Typing's test on a CI runner's desktop, keys into real
     // apps (`ime/selftest.rs`); `--ime-selftest-host` is its window process.
     if args.get(1).map(String::as_str) == Some(ime::selftest::ARG) {
@@ -587,6 +591,8 @@ fn app_main(mut args: Args) {
             clip::init(cx, &services);
             // Gestures: the mouse hook (a button drawn as a stroke) and its actions.
             gesture::app::init(cx);
+            // Typing: Vietnamese Telex/VNI in every app, when turned on in Settings > Typing.
+            ime::init(cx);
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);

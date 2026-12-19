@@ -244,6 +244,11 @@ pub(crate) fn forget(exe: &str) {
     MODES.lock().remove(&exe.to_ascii_lowercase());
 }
 
+/// Takes the list as edited in Settings > Typing: apps removed there are forgotten.
+pub(crate) fn replace_app_modes(modes: &BTreeMap<String, bool>) {
+    *MODES.lock() = modes.iter().map(|(exe, on)| (exe.to_ascii_lowercase(), *on)).collect();
+}
+
 /// Everything remembered, in the shape of `ImeOpts::app_modes` (for saving).
 pub(crate) fn app_modes() -> BTreeMap<String, bool> {
     MODES.lock().clone()
