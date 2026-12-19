@@ -646,6 +646,17 @@ impl Render for TypingPage {
                 ),
             ),
             row(
+                Icon::Lock,
+                "Detect password boxes in browsers",
+                "Leaves password boxes of web pages alone. It asks the browser, which can slow it down",
+                self.switch(
+                    "ime-web-passwords",
+                    o.detect_web_passwords,
+                    |o, on| o.detect_web_passwords = on,
+                    cx,
+                ),
+            ),
+            row(
                 Icon::Window,
                 "Remember the language per app",
                 "Each app keeps the language you last switched to in it",

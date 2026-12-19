@@ -115,6 +115,9 @@ pub struct ImeOpts {
     pub blacklist: Vec<String>,
     /// English while a full-screen app (a game) is in front.
     pub off_in_fullscreen: bool,
+    /// Ask browsers (through UI Automation) whether the focused box of a web page is a password
+    /// box, and leave those alone. Off by default: asking can slow a browser down.
+    pub detect_web_passwords: bool,
     /// Expand the abbreviations.
     pub abbreviations_on: bool,
     pub abbreviations: Vec<Abbreviation>,
@@ -135,6 +138,7 @@ impl Default for ImeOpts {
             app_modes: BTreeMap::new(),
             blacklist: Vec::new(),
             off_in_fullscreen: true,
+            detect_web_passwords: false,
             abbreviations_on: false,
             abbreviations: Vec::new(),
         }
@@ -195,6 +199,7 @@ mod tests {
         let opts = ImeOpts::default();
         assert!(!opts.enabled);
         assert!(opts.vietnamese && opts.restore_english && opts.off_in_fullscreen);
+        assert!(!opts.detect_web_passwords);
         assert_eq!(opts.shortcut.label(), "Ctrl + Shift");
     }
 

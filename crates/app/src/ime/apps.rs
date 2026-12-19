@@ -213,6 +213,10 @@ pub(crate) fn gate() -> Arc<Gate> {
 /// and the modes saved with the settings are taken for apps not switched since.
 pub(crate) fn set_opts(opts: &ImeOpts) {
     *GATE.write() = Some(Arc::new(Gate::from(opts)));
+    WEB_PASSWORDS_ON.store(opts.detect_web_passwords, std::sync::atomic::Ordering::Relaxed);
+    if !opts.detect_web_passwords {
+        clear_web_password();
+    }
     CACHE.lock().clear();
     let mut modes = MODES.lock();
     for (exe, on) in &opts.app_modes {
@@ -296,6 +300,16 @@ fn cached(hwnd: isize, pid: u32, make: impl FnOnce() -> Foreground) -> Arc<Foreg
 /// The focused element of the browser in front is a password field, as last answered.
 static WEB_PASSWORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// "Detect password boxes in browsers" (`ImeOpts::detect_web_passwords`). Off: UI Automation is
+/// never asked and its thread is not started, since asking can switch a browser's accessibility
+/// mode on and slow it down.
+static WEB_PASSWORDS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether web pages' password boxes are looked for.
+pub(crate) fn web_passwords_on() -> bool {
+    WEB_PASSWORDS_ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The last answer; false when nothing is known (then Typing works as everywhere).
 pub(crate) fn web_password() -> bool {
     WEB_PASSWORD.load(std::sync::atomic::Ordering::Relaxed)
@@ -342,6 +356,9 @@ mod win {
     /// Asks, in `wait_ms`, whether the focused element is a password field; the answer is read
     /// with [`web_password`]. Never blocks: it only leaves a note for the thread that asks.
     pub(crate) fn ask_web_password(wait_ms: u32) {
+        if !web_passwords_on() {
+            return;
+        }
         use std::sync::OnceLock;
         use std::sync::mpsc::{Sender, channel};
         static ASK: OnceLock<Option<Sender<u32>>> = OnceLock::new();
