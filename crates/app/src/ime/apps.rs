@@ -239,6 +239,11 @@ pub(crate) fn remembered(exe: &str) -> Option<bool> {
     MODES.lock().get(&exe.to_ascii_lowercase()).copied()
 }
 
+#[cfg(test)]
+pub(crate) fn forget(exe: &str) {
+    MODES.lock().remove(&exe.to_ascii_lowercase());
+}
+
 /// Everything remembered, in the shape of `ImeOpts::app_modes` (for saving).
 pub(crate) fn app_modes() -> BTreeMap<String, bool> {
     MODES.lock().clone()
