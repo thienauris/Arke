@@ -407,6 +407,94 @@ mod desktop {
         type_batch(target, cadence, &batch, &want).map(|typed| typed.got == want)
     }
 
+    /// One press of two modifiers as a hand does it: `first` down, `second` down, both held for
+    /// `hold` ms, then let go (`first` first, or `second` first). With `repeats` the keyboard's
+    /// auto-repeat is sent too: the key last pressed goes down again and again while held.
+    fn chord(first: u16, second: u16, first_up_first: bool, hold: u64, repeats: bool) {
+        typist::down(first);
+        sleep(40);
+        if repeats {
+            for _ in 0..3 {
+                typist::down(first);
+                sleep(30);
+            }
+        }
+        typist::down(second);
+        if repeats {
+            for _ in 0..3 {
+                sleep(30);
+                typist::down(second);
+            }
+        }
+        sleep(hold);
+        let (a, b) = if first_up_first { (first, second) } else { (second, first) };
+        typist::up(a);
+        sleep(30);
+        typist::up(b);
+        sleep(250);
+    }
+
+    /// The switch shortcut, pressed as a keyboard sends it, must flip Vietnamese/English every
+    /// time: both orders of pressing and of letting go, left and right keys, a relaxed hold,
+    /// auto-repeat. Then a shortcut with a key (Alt+Z), set as the page's Change button sets it.
+    fn switch_taps(service: &ImeService, report: &mut Report) {
+        const CTRL: u16 = typist::VK_CONTROL;
+        const SHIFT: u16 = typist::VK_SHIFT;
+        const L_CTRL: u16 = 0xA2;
+        const R_CTRL: u16 = 0xA3;
+        const L_SHIFT: u16 = 0xA0;
+        const R_SHIFT: u16 = 0xA1;
+        let cases: [(&str, u16, u16, bool, u64, bool); 9] = [
+            ("Ctrl, Shift, Shift up, Ctrl up", CTRL, SHIFT, false, 60, false),
+            ("Ctrl, Shift, Ctrl up, Shift up", CTRL, SHIFT, true, 60, false),
+            ("Shift, Ctrl, Ctrl up, Shift up", SHIFT, CTRL, false, 60, false),
+            ("Shift, Ctrl, Shift up, Ctrl up", SHIFT, CTRL, true, 60, false),
+            ("left Ctrl, left Shift", L_CTRL, L_SHIFT, false, 60, false),
+            ("right Ctrl, right Shift", R_CTRL, R_SHIFT, false, 60, false),
+            ("left Shift, right Ctrl", L_SHIFT, R_CTRL, true, 60, false),
+            ("Ctrl, Shift held 600 ms", CTRL, SHIFT, false, 600, false),
+            ("Ctrl, Shift with auto-repeat", CTRL, SHIFT, false, 100, true),
+        ];
+        for (name, first, second, first_up_first, hold, repeats) in cases {
+            let before = service.is_vietnamese();
+            chord(first, second, first_up_first, hold, repeats);
+            let after = service.is_vietnamese();
+            report.verdict(after != before, format!("switch: {name} flips the mode (Vietnamese {before} -> {after})"));
+        }
+        // Ctrl and Shift held for long (selecting with the keyboard, waiting) is not the switch.
+        let before = service.is_vietnamese();
+        chord(CTRL, SHIFT, false, 1500, false);
+        let after = service.is_vietnamese();
+        report.verdict(after == before, format!("switch: Ctrl+Shift held 1.5 s does not flip the mode ({before} -> {after})"));
+
+        // A shortcut with a key, as "Change" records it.
+        let alt_z = crate::ime::settings::Shortcut { ctrl: false, shift: false, alt: true, win: false, vk: 0x5A };
+        service.set_opts(&crate::ime::ImeOpts { shortcut: alt_z, ..super::opts() });
+        sleep(700);
+        for round in 1..=2 {
+            let before = service.is_vietnamese();
+            typist::down(typist::VK_MENU);
+            sleep(40);
+            typist::tap(0x5A);
+            typist::up(typist::VK_MENU);
+            sleep(250);
+            let after = service.is_vietnamese();
+            report.verdict(after != before, format!("switch: Alt+Z, press {round}, flips the mode ({before} -> {after})"));
+        }
+        // With Alt+Z as the shortcut a Ctrl+Shift tap is no longer one.
+        let before = service.is_vietnamese();
+        chord(CTRL, SHIFT, false, 60, false);
+        report.verdict(service.is_vietnamese() == before, "switch: with Alt+Z set, Ctrl+Shift does not flip the mode");
+        service.set_opts(&super::opts());
+        sleep(700);
+        // Esc ends the menu mode a lone Alt may have started in the target.
+        typist::tap(typist::VK_ESCAPE);
+        if !service.is_vietnamese() {
+            service.set_vietnamese(true);
+            sleep(200);
+        }
+    }
+
     pub(super) fn run(dir: &Path, groups: &[Group], report: &mut Report) {
         let minutes: u64 = std::env::var("ARKE_IME_SELFTEST_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(24);
         let deadline = Instant::now() + Duration::from_secs(minutes * 60);
@@ -441,6 +529,7 @@ mod desktop {
         report.check(started.is_ok(), format!("ImeService starts ({started:?})"));
         // The hook is installed by a watch that looks every 500 ms.
         sleep(1500);
+        switch_taps(service, report);
         let mut results: Vec<String> = vec!["target\tcadence\twords\tright\tpercent\tgraded\tgraded right\tkeys per s\tsettle ms avg\tsettle ms max".into()];
         let mut misses: Vec<Miss> = Vec::new();
         let alive = usable.first().is_some_and(|first| {
