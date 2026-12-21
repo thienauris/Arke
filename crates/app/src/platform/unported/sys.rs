@@ -217,6 +217,11 @@ pub(crate) fn background_work_ok() -> bool {
     true
 }
 
+/// How long ago the computer was last used: not told here, so it counts as unused.
+pub(crate) fn since_last_input() -> std::time::Duration {
+    std::time::Duration::MAX
+}
+
 /// The current time, for date filters in global search. The local time zone isn't read here,
 /// so times are UTC.
 pub(crate) fn clock() -> arke_core::index_query::Clock {

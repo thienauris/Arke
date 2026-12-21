@@ -73,6 +73,18 @@ impl Fs for RoutingFs {
         self.local.watch_tree(path, on_event)
     }
 
+    fn watch_tree_reopening(
+        &self,
+        path: &Path,
+        on_event: WatchCallback,
+        on_reopened: arke_core::fs::ReopenedCallback,
+    ) -> io::Result<Box<dyn Send>> {
+        if RemoteUrl::from_path(path).is_some() {
+            return Err(unsupported());
+        }
+        self.local.watch_tree_reopening(path, on_event, on_reopened)
+    }
+
     fn watch_changes(&self, path: &Path, on_change: ChangeCallback) -> io::Result<Box<dyn Send>> {
         if RemoteUrl::from_path(path).is_some() {
             return Err(unsupported());

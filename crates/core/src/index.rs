@@ -52,6 +52,7 @@ pub use search::{Search, SearchResult};
 pub use sizes::IndexedDirSize;
 
 mod build;
+mod compare;
 mod merge;
 mod overlay;
 mod persist;

@@ -12,6 +12,9 @@
 //! - **Rebuild**: when too many changes arrive at once or watch events are lost (buffer overflow);
 //!   each one logs its [`Rebuild`] reason. Records already reflected in the new index are dropped
 //!   afterwards.
+//! - **Closed watch**: when something asked for a drive (a lock, an eject) and its watch was closed
+//!   for a moment, only that drive is compared with the index and the differences are recorded
+//!   (`catch_up.rs`).
 //! - **Queries**: [`IndexService::search`] is fast but still belongs on a background thread. When a
 //!   query extends the previous one (`car` -> `carg`), only the previous matches are searched.
 //!
@@ -45,6 +48,7 @@ pub use hot::RootStatus;
 use search::Narrows;
 
 mod cache;
+mod catch_up;
 mod changes;
 mod checkpoint;
 mod folders;
@@ -111,6 +115,19 @@ const REFOLLOW_WAITS: &[Duration] = &[
 ];
 #[cfg(test)]
 const REFOLLOW_WAITS: &[Duration] = &[Duration::from_millis(10), Duration::from_millis(20)];
+/// Longest an index past [`IndexOptions::refresh_after`] waits for the computer to be idle before
+/// it is walked again anyway (`Shared::may_refresh_now`).
+#[cfg(not(test))]
+const REFRESH_LATEST: Duration = Duration::from_hours(4);
+#[cfg(test)]
+const REFRESH_LATEST: Duration = Duration::from_secs(3);
+/// Even then not this soon after Arke started.
+#[cfg(not(test))]
+const REFRESH_SETTLE: Duration = Duration::from_mins(30);
+#[cfg(test)]
+const REFRESH_SETTLE: Duration = Duration::from_millis(100);
+/// This long past due it doesn't wait at all (Arke only ever runs for minutes).
+const REFRESH_OVERDUE: Duration = Duration::from_hours(24 * 6);
 /// How often to check whether the index is stale while running.
 const REFRESH_CHECK: Duration = Duration::from_mins(10);
 /// A root that couldn't be listed (offline share) is tried again after this.
@@ -183,6 +200,9 @@ pub const HOT_FOLDERS_MAX: usize = 5;
 
 /// Hook run at the start of each background thread.
 pub type ThreadInit = Arc<dyn Fn() + Send + Sync>;
+
+/// Whether nobody is using the computer now (see [`IndexService::start_when_idle`]).
+pub type Idle = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Configuration for [`IndexService::start`].
 pub struct IndexOptions {
@@ -385,6 +405,14 @@ struct Shared {
     root_counts: Mutex<Option<RootCounts>>,
     /// A thread is counting items per root.
     root_counting: AtomicBool,
+    /// Drives whose watcher was closed for a moment, to compare with the index.
+    catch_ups: Mutex<catch_up::CatchUps>,
+    /// Whether nobody is using the computer ([`IndexService::start_when_idle`]).
+    idle: Idle,
+    /// When this service started.
+    started: Instant,
+    /// The index is too old and its refresh waits for `idle`.
+    refresh_waits: AtomicBool,
     on_change: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -447,10 +475,22 @@ impl SkippedChanges {
 impl IndexService {
     /// Starts the service (cache loading, watching and rebuilding all happen in the background).
     /// Calls `on_change` on a background thread when status changes.
-    #[expect(clippy::too_many_lines, reason = "the startup steps, in order")]
     pub fn start(
         fs: Arc<dyn Fs>,
         opts: IndexOptions,
+        on_change: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self::start_when_idle(fs, opts, Arc::new(|| true), on_change)
+    }
+
+    /// Like [`Self::start`], but an index that is only too old ([`IndexOptions::refresh_after`])
+    /// is walked again once `idle` says nobody is using the computer, or it has waited long
+    /// enough. Other rebuilds don't wait.
+    #[expect(clippy::too_many_lines, reason = "the startup steps, in order")]
+    pub fn start_when_idle(
+        fs: Arc<dyn Fs>,
+        opts: IndexOptions,
+        idle: Idle,
         on_change: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let shared = Arc::new(Shared {
@@ -501,6 +541,10 @@ impl IndexService {
             root_changed: Mutex::new(Vec::new()),
             root_counts: Mutex::new(None),
             root_counting: AtomicBool::new(false),
+            catch_ups: Mutex::new(catch_up::CatchUps::default()),
+            idle,
+            started: Instant::now(),
+            refresh_waits: AtomicBool::new(false),
             on_change: Box::new(on_change),
         });
         let weak = Arc::downgrade(&shared);
@@ -523,14 +567,21 @@ impl IndexService {
                 match resume {
                     // Journal available and the saved position still connects: replay changes from
                     // while we were closed, no rewalk.
-                    Start::Resume(cursors) if !(shared.has_unjournaled() && shared.is_stale()) => {
+                    Start::Resume(cursors)
+                        if !(shared.has_unjournaled() && shared.is_stale())
+                            || shared.wait_to_refresh(Rebuild::Stale) =>
+                    {
                         shared.follow_all(&cursors);
                         shared.building.store(false, Ordering::Release);
                         (shared.on_change)();
                     }
                     Start::Resume(_) => shared.build(Rebuild::Stale),
                     Start::Build(reason) => shared.build(reason),
-                    Start::NoJournal if shared.is_stale() => shared.build(shared.stale_reason()),
+                    Start::NoJournal
+                        if shared.is_stale() && !shared.wait_to_refresh(shared.stale_reason()) =>
+                    {
+                        shared.build(shared.stale_reason());
+                    }
                     // Cheap to rewalk (only changed folders): catch up on what changed while Arke
                     // was closed, so the index is current again.
                     Start::NoJournal
@@ -565,14 +616,24 @@ impl IndexService {
                     }
                     if shared.deferred.load(Ordering::Relaxed) && (shared.opts.can_build)() {
                         let reason = shared.deferred_reason.lock().unwrap_or(Rebuild::Stale);
-                        shared.request_build(reason);
+                        if !shared.wait_to_refresh(reason) {
+                            shared.request_build(reason);
+                        }
                     }
                     shared.start_scheduled();
-                    if since_check >= REFRESH_CHECK {
+                    // A refresh that waits for the computer to be idle asks on every tick.
+                    if since_check >= REFRESH_CHECK || shared.refresh_waits.load(Ordering::Acquire)
+                    {
                         since_check = Duration::ZERO;
                         // No periodic rebuild needed if every root is journaled.
                         if shared.has_unjournaled() && shared.is_stale() {
-                            shared.request_build(shared.stale_reason());
+                            let reason = shared.stale_reason();
+                            if !shared.wait_to_refresh(reason) {
+                                shared.request_build(reason);
+                            }
+                        } else {
+                            // Rebuilt meanwhile for another reason.
+                            shared.refresh_waits.store(false, Ordering::Release);
                         }
                     }
                 }
@@ -609,6 +670,12 @@ impl IndexService {
     /// Rebuilds (walks or MFT listings, not merges) started so far.
     pub fn rebuilds(&self) -> u64 {
         self.shared.rebuilds.load(Ordering::Relaxed)
+    }
+
+    /// Times one drive was compared with the index because its watcher had been closed (something
+    /// asked for the drive), instead of rebuilding.
+    pub fn catch_ups(&self) -> u64 {
+        self.shared.catch_ups.lock().done
     }
 
     /// Why the last rebuild started; `None` if none ran (the saved index was used as is).

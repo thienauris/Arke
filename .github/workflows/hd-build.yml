@@ -65,6 +65,16 @@ jobs:
         run: cargo test --release -p rustkey-engine
       - name: test ime
         run: 'cargo test --release -p arke-app --lib ime:: -- --test-threads=1'
+      # The search index: builds, changes from the folder watch, drives whose watch was closed.
+      - name: test search index
+        shell: bash
+        run: |
+          rc=0
+          for f in index_service:: index:: watches:: fs::; do
+            cargo test --release -p arke-core --lib "$f" || { rc=1; echo "::error::tests failed: $f"; }
+          done
+          cargo test --release -p arke-app --lib global_search:: -- --test-threads=1 || rc=1
+          exit $rc
       - name: test phone
         run: 'cargo test --release -p arke-app --lib phone:: -- --test-threads=1'
       # Phone: the server on 127.0.0.1 — key, listing, downloads, ranges, ZIPs, uploads, confinement.

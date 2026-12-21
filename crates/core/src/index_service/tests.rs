@@ -8,6 +8,7 @@ use crate::journal::FakeJournal;
 
 mod build;
 mod cache;
+mod catch_up;
 mod changes;
 mod checkpoint;
 mod folders;

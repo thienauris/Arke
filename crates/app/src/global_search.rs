@@ -344,7 +344,7 @@ impl GlobalSearch {
                 skip_build_dirs,
                 excluded,
             );
-            let service = IndexService::start(fs, options, move || {
+            let service = IndexService::start_when_idle(fs, options, idle(real), move || {
                 let _ = changed_tx.send(());
             });
             // Receiver already gone (turned off again): the service drops here and stops.
@@ -931,7 +931,7 @@ pub(crate) fn local_index_options(
         threads,
         thread_init: Arc::new(crate::platform::sys::lower_io_priority),
         // An index under a day old is used as is, no rescan at startup (changes while closed wait
-        // for the scheduled rebuild).
+        // for the scheduled rebuild). An older one is walked again once the computer is idle.
         refresh_after: std::time::Duration::from_hours(24),
         journal,
         can_build,
@@ -956,6 +956,19 @@ pub(crate) fn without_skipped(roots: Vec<PathBuf>, skipped: &[PathBuf]) -> Vec<P
 fn can_build(real: bool) -> Arc<dyn Fn() -> bool + Send + Sync> {
     if real {
         Arc::new(crate::platform::sys::background_work_ok)
+    } else {
+        Arc::new(|| true)
+    }
+}
+
+/// Nobody has touched the computer for this long: walking every drive bothers no one.
+const IDLE_AFTER: std::time::Duration = std::time::Duration::from_mins(5);
+
+/// Whether nobody is using the computer, which the daily refresh of the local drives waits for;
+/// fake test drives never wait.
+fn idle(real: bool) -> arke_core::index_service::Idle {
+    if real {
+        Arc::new(|| crate::platform::sys::since_last_input() >= IDLE_AFTER)
     } else {
         Arc::new(|| true)
     }

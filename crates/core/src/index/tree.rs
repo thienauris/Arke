@@ -319,6 +319,11 @@ impl Index {
         self.children = Some(Children::of(&self.nodes));
     }
 
+    /// The items directly inside folder `id` (none without the children table).
+    pub(super) fn children_ids(&self, id: u32) -> &[u32] {
+        self.children.as_ref().map_or(&[], |c| c.of_folder(id))
+    }
+
     /// Whether [`Self::index_children`] ran.
     pub const fn has_children(&self) -> bool {
         self.children.is_some()

@@ -93,13 +93,13 @@ pub(crate) use super::unported::sys::{
     background_work_ok, clock, lower_io_priority, open_in_explorer, run_elevated, windows_version,
 };
 #[cfg(not(windows))]
-pub(crate) use super::unported::sys::{connection_metered, shutting_down};
+pub(crate) use super::unported::sys::{connection_metered, shutting_down, since_last_input};
 #[cfg(windows)]
 pub(crate) use super::windows::{
     background_work_ok, clock, lower_io_priority, open_in_explorer, run_elevated, windows_version,
 };
 #[cfg(windows)]
-pub(crate) use super::windows::{connection_metered, shutting_down};
+pub(crate) use super::windows::{connection_metered, shutting_down, since_last_input};
 
 // Drives
 #[cfg(not(windows))]

@@ -114,6 +114,24 @@ pub fn lower_io_priority() {
     }
 }
 
+/// How long ago the keyboard, the mouse or a pen was last used in this session; zero when Windows
+/// won't say. Cheap system query; any thread.
+pub fn since_last_input() -> std::time::Duration {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO {
+        cbSize: u32::try_from(size_of::<LASTINPUTINFO>()).unwrap_or(8),
+        dwTime: 0,
+    };
+    // SAFETY: the structure has its size set and outlives the call.
+    if !unsafe { GetLastInputInfo(&raw mut last) }.as_bool() {
+        return std::time::Duration::ZERO;
+    }
+    // SAFETY: no arguments. Both count milliseconds since Windows started and wrap together.
+    let now = unsafe { GetTickCount() };
+    std::time::Duration::from_millis(now.wrapping_sub(last.dwTime).into())
+}
+
 /// Whether heavy background work (rebuilding the search index) is OK now: memory isn't low and
 /// Windows isn't saving energy (`windows/power.rs`). Cheap system query; called from a background
 /// thread.

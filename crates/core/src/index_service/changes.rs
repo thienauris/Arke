@@ -27,13 +27,22 @@ impl Shared {
 
     pub(super) fn watch_roots_at(&self, weak: &Weak<Self>, which: &[usize]) {
         let mut all = true;
-        for root in which.iter().filter_map(|&i| self.opts.roots.get(i)) {
+        for (i, root) in which
+            .iter()
+            .filter_map(|&i| self.opts.roots.get(i).map(|root| (i, root)))
+        {
+            let reopened = Weak::clone(weak);
             let weak = Weak::clone(weak);
-            let watched = self.fs.watch_tree(
+            let watched = self.fs.watch_tree_reopening(
                 root,
                 Box::new(move |event| {
                     if let Some(shared) = weak.upgrade() {
                         shared.on_event(event);
+                    }
+                }),
+                Box::new(move || {
+                    if let Some(shared) = reopened.upgrade() {
+                        shared.on_reopened(i);
                     }
                 }),
             );
@@ -55,8 +64,12 @@ impl Shared {
     /// up, and the others were walked in this run while the folder watcher was working, which
     /// it still is. Not so for a saved index of a share loaded at startup (changes made while
     /// Arke was closed aren't in it), or once the watcher failed or lost events (until a walk
-    /// after watching again).
+    /// after watching again). Nor while changes made with a watcher closed are still looked for
+    /// (`catch_up.rs`).
     pub(super) fn is_current(&self) -> bool {
+        if !self.catch_ups.lock().is_done() {
+            return false;
+        }
         let journaled = self.journaled.lock().clone();
         let caught_up = self.caught_up.lock().clone();
         let watched =
@@ -87,11 +100,13 @@ impl Shared {
             WatchEvent::Rescan => match self.age() {
                 Some(age) if age < RESCAN_MIN_GAP => {
                     let wait = RESCAN_MIN_GAP.saturating_sub(age);
-                    log::info!(
-                        "global search: folder watch lost events, rebuilding in {} s",
-                        wait.as_secs()
-                    );
-                    self.schedule(Rebuild::WatchOverflow, Instant::now() + wait);
+                    // Said once: a busy drive reports it many times before the rebuild.
+                    if self.schedule(Rebuild::WatchOverflow, Instant::now() + wait) {
+                        log::info!(
+                            "global search: folder watch lost events, rebuilding in {} s",
+                            wait.as_secs()
+                        );
+                    }
                 }
                 _ => self.request_build(Rebuild::WatchOverflow),
             },
@@ -128,7 +143,7 @@ impl Shared {
 
     /// The folder the index skips that `path` is inside (a build folder, an exclusion), whose
     /// changes aren't recorded.
-    fn skipped_folder_of(&self, path: &Path) -> Option<PathBuf> {
+    pub(super) fn skipped_folder_of(&self, path: &Path) -> Option<PathBuf> {
         self.build_dir_of(path)
             .or_else(|| self.rules.excluded_folder_of(path).map(Path::to_path_buf))
     }

@@ -41,7 +41,8 @@ pub(crate) use arke_platform::windows::{
     animations_enabled, background_work_ok, connection_metered, dos_device, double_click_time,
     file_in_use, fixed_drive_roots, is_network_path, lower_io_priority, mouse_hover_time,
     network_drive_roots, os_str_to_wide, os_string_from_wide, raw_command_line, read_reg_dword,
-    read_reg_string, reg_subkeys, run_elevated, set_dark_frame, shutting_down, supports_mica,
+    read_reg_string, reg_subkeys, run_elevated, set_dark_frame, shutting_down, since_last_input,
+    supports_mica,
     system_accent, system_display_locale, text_locale, ui_locale, user_locale_name,
     webdav_transport, windows_front_to_back, windows_version,
 };

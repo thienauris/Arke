@@ -15,7 +15,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use crate::entry::{Entry, EntryKind};
-use crate::fs::{DirIter, Fs, WatchCallback, WatchEvent, is_ui_thread};
+use crate::fs::{DirIter, Fs, ReopenedCallback, WatchCallback, WatchEvent, is_ui_thread};
 
 #[derive(Default)]
 struct State {
@@ -26,6 +26,7 @@ struct State {
     contents: HashMap<PathBuf, Vec<u8>>,
     links: HashMap<PathBuf, PathBuf>,
     watchers: Vec<(PathBuf, Weak<WatchCallback>)>,
+    reopened: Vec<(PathBuf, Weak<ReopenedCallback>)>,
 }
 
 /// In-memory [`Fs`] with configurable delays, hangs and manual watch events.
@@ -187,6 +188,24 @@ impl FakeFs {
         }
     }
 
+    /// Tells every live tree watcher of `dir` that it was closed for a moment (something asked for
+    /// the drive): changes made before this call without an event were missed.
+    pub fn reopen(&self, dir: &Path) {
+        let callbacks: Vec<Arc<ReopenedCallback>> = {
+            let mut state = self.state.lock();
+            state.reopened.retain(|(_, w)| w.strong_count() > 0);
+            state
+                .reopened
+                .iter()
+                .filter(|(p, _)| p == dir)
+                .filter_map(|(_, w)| w.upgrade())
+                .collect()
+        };
+        for cb in callbacks {
+            cb();
+        }
+    }
+
     /// Number of live (not yet dropped) watchers on `dir`.
     pub fn watcher_count(&self, dir: &Path) -> usize {
         self.state
@@ -318,5 +337,20 @@ impl Fs for FakeFs {
             .watchers
             .push((path.to_path_buf(), Arc::downgrade(&cb)));
         Ok(Box::new(cb))
+    }
+
+    fn watch_tree_reopening(
+        &self,
+        path: &Path,
+        on_event: WatchCallback,
+        on_reopened: ReopenedCallback,
+    ) -> io::Result<Box<dyn Send>> {
+        let watch = self.watch_tree(path, on_event)?;
+        let cb = Arc::new(on_reopened);
+        self.state
+            .lock()
+            .reopened
+            .push((path.to_path_buf(), Arc::downgrade(&cb)));
+        Ok(Box::new((watch, cb)))
     }
 }

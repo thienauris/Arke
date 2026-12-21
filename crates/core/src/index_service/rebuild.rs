@@ -8,7 +8,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::cache::walked_path;
-use super::{FULL_WALK_EVERY, PROGRESS_TICK, ROOT_RETRY, Rebuild, Shared, spawn};
+use super::{
+    FULL_WALK_EVERY, PROGRESS_TICK, REFRESH_LATEST, REFRESH_OVERDUE, REFRESH_SETTLE, ROOT_RETRY,
+    Rebuild, Shared, spawn,
+};
 use crate::index::Index;
 use crate::journal::Cursor;
 
@@ -33,12 +36,42 @@ impl Shared {
     }
 
     /// Starts `reason` at `at` at the earliest (from the periodic check). Of two scheduled
-    /// rebuilds the earlier one stays: one rebuild covers both.
-    pub(super) fn schedule(&self, reason: Rebuild, at: Instant) {
+    /// rebuilds the earlier one stays: one rebuild covers both. Returns whether none was
+    /// scheduled before.
+    pub(super) fn schedule(&self, reason: Rebuild, at: Instant) -> bool {
         let mut scheduled = self.scheduled.lock();
+        let first = scheduled.is_none();
         if scheduled.is_none_or(|(_, when)| at < when) {
             *scheduled = Some((reason, at));
         }
+        first
+    }
+
+    /// Whether an index that is only old ([`Rebuild::Stale`]) may be walked again now: walking
+    /// every drive slows down what the user is doing, so it waits until nobody is at the
+    /// computer. Not forever: once [`REFRESH_LATEST`] past due it starts anyway, though not in
+    /// Arke's first [`REFRESH_SETTLE`] (Windows is still starting then), and at once when it is
+    /// [`REFRESH_OVERDUE`] past due. Until then search answers from the index there is, with
+    /// every change seen since.
+    fn may_refresh_now(&self) -> bool {
+        let Some(age) = self.age() else {
+            return true;
+        };
+        let due = self.opts.refresh_after;
+        (self.idle)()
+            || (age >= due + REFRESH_LATEST && self.started.elapsed() >= REFRESH_SETTLE)
+            || age >= due + REFRESH_OVERDUE
+    }
+
+    /// Whether a rebuild for `reason` has to wait for the computer to be idle
+    /// ([`Self::may_refresh_now`]); the periodic check asks again.
+    pub(super) fn wait_to_refresh(&self, reason: Rebuild) -> bool {
+        let wait = matches!(reason, Rebuild::Stale) && !self.may_refresh_now();
+        let waited = self.refresh_waits.swap(wait, Ordering::AcqRel);
+        if wait && !waited {
+            log::info!("global search: saved index too old, refreshing when the computer is idle");
+        }
+        wait
     }
 
     /// Starts the scheduled rebuild if it's due and none is running.

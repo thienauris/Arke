@@ -26,6 +26,8 @@ impl<T: io::Read + io::Seek + Send> ReadSeek for T {}
 const OPEN_IN_MEMORY_MAX: u64 = 64 * 1024 * 1024;
 /// Watch event handler; called on the watcher's background thread.
 pub type WatchCallback = Box<dyn Fn(WatchEvent) + Send + Sync>;
+/// Told that a watch was closed for a moment and is open again ([`Fs::watch_tree_reopening`]).
+pub type ReopenedCallback = Box<dyn Fn() + Send + Sync>;
 
 /// Change notification from [`Fs::watch`] / [`Fs::watch_tree`].
 #[derive(Debug, Clone)]
@@ -172,6 +174,19 @@ pub trait Fs: Send + Sync + 'static {
     /// watches one level, like [`Fs::watch`].
     fn watch_tree(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {
         self.watch(path, on_event)
+    }
+    /// Like [`Fs::watch_tree`], but told apart from lost events when the watch was closed because
+    /// something asked for the drive and didn't take it ([`crate::watches`]): `on_reopened` is
+    /// called then, once the watch is open again, instead of [`WatchEvent::Rescan`]. The default
+    /// never calls it.
+    fn watch_tree_reopening(
+        &self,
+        path: &Path,
+        on_event: WatchCallback,
+        on_reopened: ReopenedCallback,
+    ) -> io::Result<Box<dyn Send>> {
+        drop(on_reopened);
+        self.watch_tree(path, on_event)
     }
 }
 
@@ -331,6 +346,17 @@ impl Fs for RealFs {
         watch_with(path, notify::RecursiveMode::Recursive, on_event)
     }
 
+    fn watch_tree_reopening(
+        &self,
+        path: &Path,
+        on_event: WatchCallback,
+        on_reopened: ReopenedCallback,
+    ) -> io::Result<Box<dyn Send>> {
+        debug_assert_not_ui_thread("watch_tree", path);
+        let mode = notify::RecursiveMode::Recursive;
+        watch_reopening(path, mode, Arc::new(on_event), on_reopened)
+    }
+
     /// Asks for the extended change records (`ReadDirectoryChangesExW`) where the file system has
     /// them, so changed items needn't be stat'ed (see `winfs`).
     #[cfg(windows)]
@@ -360,12 +386,23 @@ fn watch_with(
     on_event: WatchCallback,
 ) -> io::Result<Box<dyn Send>> {
     let on_event: Arc<WatchCallback> = Arc::new(on_event);
-    let target = path.to_path_buf();
     let events = Arc::clone(&on_event);
+    let rescan = Box::new(move || on_event(WatchEvent::Rescan));
+    watch_reopening(path, mode, events, rescan)
+}
+
+/// [`watch_with`], with what to call when the watch was closed and is open again.
+fn watch_reopening(
+    path: &Path,
+    mode: notify::RecursiveMode,
+    on_event: Arc<WatchCallback>,
+    on_reopened: ReopenedCallback,
+) -> io::Result<Box<dyn Send>> {
+    let target = path.to_path_buf();
     let guard = crate::watches::registry().watch(
         path,
-        Box::new(move || arm_watcher(&target, mode, Arc::clone(&events))),
-        Box::new(move || on_event(WatchEvent::Rescan)),
+        Box::new(move || arm_watcher(&target, mode, Arc::clone(&on_event))),
+        on_reopened,
     )?;
     Ok(Box::new(guard))
 }
