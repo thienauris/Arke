@@ -404,7 +404,8 @@ mod desktop {
     fn plain_typing(target: &Target, cadence: Cadence, keys: &[&str]) -> Result<bool, String> {
         let batch: Vec<Case> = keys.iter().map(|k| Case { keys: (*k).into(), want: (*k).into() }).collect();
         let want = keys.join(" ") + " ";
-        type_batch(target, cadence, &batch, &want).map(|typed| typed.got == want)
+        let typed = type_batch(target, cadence, &batch, &want)?;
+        if typed.got == want { Ok(true) } else { Err(format!("typed {want:?}, arrived as {:?}", typed.got)) }
     }
 
     /// One press of two modifiers as a hand does it: `first` down, `second` down, both held for

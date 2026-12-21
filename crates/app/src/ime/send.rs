@@ -184,6 +184,7 @@ fn tap_unit(events: &mut Vec<Event>, unit: u16) {
 pub(crate) fn build(backspaces: usize, text: &str, strategy: Strategy, shift: Shift) -> Vec<Event> {
     let mut events = Vec::with_capacity(backspaces * 2 + text.len() * 2 + 8);
     let mut erase = backspaces;
+    let mut lifted = false;
     match strategy {
         Strategy::SelectLeft if erase > 0 => {
             // Shift is pressed only when it isn't already down: releasing it here would turn the
@@ -202,6 +203,11 @@ pub(crate) fn build(backspaces: usize, text: &str, strategy: Strategy, shift: Sh
             }
         }
         Strategy::EmptyChar if erase > 0 => {
+            // Firefox's address bar loses a Backspace pressed with Shift down ("VIEETJ" typed
+            // with Shift held gave "VIEỆT"): a held Shift is let go for the erasing and pressed
+            // again right after, inside this one batch, so no key of the user's falls between.
+            set_shift(&mut events, shift, true);
+            lifted = shift.any();
             tap_unit(&mut events, EMPTY);
             erase += 1;
         }
@@ -209,6 +215,9 @@ pub(crate) fn build(backspaces: usize, text: &str, strategy: Strategy, shift: Sh
     }
     for _ in 0..erase {
         tap(&mut events, VK_BACK);
+    }
+    if lifted {
+        set_shift(&mut events, shift, false);
     }
     if strategy == Strategy::Paste {
         if !text.is_empty() {
@@ -238,18 +247,18 @@ pub(crate) fn build(backspaces: usize, text: &str, strategy: Strategy, shift: Sh
 /// else, or nothing); the batch can't be interleaved with real keys, so the user's Shift ends
 /// exactly as it was.
 fn paste_chord(events: &mut Vec<Event>, shift: Shift) {
-    let held = [(shift.left, VK_LSHIFT), (shift.right, VK_RSHIFT)];
-    for (down, vk) in held {
-        if down {
-            events.push(Event::Key { vk, up: true });
-        }
-    }
+    set_shift(events, shift, true);
     events.push(Event::Key { vk: VK_LCONTROL, up: false });
     tap(events, VK_V);
     events.push(Event::Key { vk: VK_LCONTROL, up: true });
-    for (down, vk) in held {
-        if down {
-            events.push(Event::Key { vk, up: false });
+    set_shift(events, shift, false);
+}
+
+/// Lets go of (`up`) or presses again the Shift keys the user holds.
+fn set_shift(events: &mut Vec<Event>, shift: Shift, up: bool) {
+    for (held, vk) in [(shift.left, VK_LSHIFT), (shift.right, VK_RSHIFT)] {
+        if held {
+            events.push(Event::Key { vk, up });
         }
     }
 }
@@ -740,6 +749,20 @@ mod tests {
         assert_eq!(events, want);
         // Nothing to erase: nothing to fix.
         assert_eq!(build(0, "a", Strategy::EmptyChar, NONE), unit(u16::from(b'a')));
+    }
+
+    #[test]
+    fn firefox_erases_without_a_held_shift_and_puts_it_back() {
+        let events = build(1, "Ê", Strategy::EmptyChar, LEFT_HELD);
+        let mut want = vec![Event::Key { vk: VK_LSHIFT, up: true }];
+        want.extend(unit(EMPTY));
+        want.extend(key(VK_BACK));
+        want.extend(key(VK_BACK));
+        want.push(Event::Key { vk: VK_LSHIFT, up: false });
+        want.extend(unit(0x00CA));
+        assert_eq!(events, want);
+        // Nothing to erase: Shift is left alone.
+        assert_eq!(build(0, "A", Strategy::EmptyChar, LEFT_HELD), unit(u16::from(b'A')));
     }
 
     #[test]
