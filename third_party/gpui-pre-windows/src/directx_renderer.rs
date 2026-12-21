@@ -2635,6 +2635,8 @@ mod dxgi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Arke: not `gpui::test`, which the glob brings in too and which expands to itself.
+    use std::prelude::v1::test;
     use windows::Win32::Foundation::HMODULE;
 
     /// A software device, so the tests don't depend on this machine's GPU.

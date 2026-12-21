@@ -5,6 +5,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui::{AppContext as _, Context, IntoElement, Render, Window};
+
 use super::*;
 use crate::op_center::OpCenter;
 use crate::shell::OpOutcome;
@@ -181,6 +183,72 @@ fn closing_the_last_window_frees_thumbnails(cx: &mut TestAppContext) {
     assert!(!crate::resident::is_resident());
     // A window was asked for and none opened (#933).
     cx.cx.update(crate::resident::enter_without_window);
+    assert!(crate::resident::is_resident());
+    crate::resident::leave();
+}
+
+/// A window kept hidden, as the Launcher and Clip keep theirs.
+struct Hidden;
+
+impl Render for Hidden {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::div()
+    }
+}
+
+/// The Launcher's and Clip's hidden windows are there from the start and stay: closing the last
+/// Explorer window frees the caches and goes to background priority all the same, they aren't
+/// closed by it, and Explorer opens and closes again as before.
+#[gpui::test]
+fn hidden_windows_of_the_launcher_and_clip_do_not_hold_the_caches(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\pics", vec![file("a.png", 100), file("b.png", 100)]);
+    fs.set_content(r"C:\pics\a.png", png_bytes(400, 200));
+    fs.set_content(r"C:\pics\b.png", png_bytes(50, 50));
+    let hidden = cx.update(|cx| {
+        crate::resident::watch(cx);
+        let options = gpui::WindowOptions {
+            focus: false,
+            show: false,
+            kind: gpui::WindowKind::PopUp,
+            ..Default::default()
+        };
+        cx.open_window(options, |_, cx| cx.new(|_| Hidden))
+            .expect("the hidden window")
+    });
+
+    // Twice: Explorer opened again from the background gets its caches back and frees them again.
+    for _ in 0..2 {
+        let (ws, cx) = setup_workspace(cx, Arc::clone(&fs), r"C:\pics");
+        let view = ws.update(cx, |ws, _| ws.active_view().clone());
+        assert!(!crate::resident::is_resident(), "a window is open");
+        wait_until(cx, &view, "load", loaded(r"C:\pics"));
+        cx.simulate_keystrokes("ctrl-shift-2");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while loaded_media(&view, cx).len() < 2 {
+            assert!(Instant::now() < deadline, "{:?}", loaded_media(&view, cx));
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let media = view.update(cx, |v, _| v.media.clone());
+        assert!(media.read_with(cx, |m, _| m.decoded_bytes()) > 0);
+
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        assert!(
+            crate::resident::is_resident(),
+            "only the hidden window is left"
+        );
+        assert_eq!(media.read_with(cx, |m, _| m.decoded_bytes()), 0);
+        assert_eq!(crate::media::thumb_cache().memory_bytes(), 0);
+        cx.update_window(hidden.into(), |_, _, _| ())
+            .expect("the hidden window is still there");
+    }
+
+    // A request that opened no window goes back to the background.
+    crate::resident::leave();
+    cx.update(crate::resident::enter_without_window);
     assert!(crate::resident::is_resident());
     crate::resident::leave();
 }

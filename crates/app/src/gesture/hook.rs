@@ -199,6 +199,7 @@ mod win {
         std::thread::Builder::new()
             .name("gesture-strokes".into())
             .spawn(move || {
+                crate::platform::sys::refuse_thread_throttling();
                 while let Ok((s, t)) = rx.recv() {
                     on_stroke(s, t);
                 }
@@ -211,6 +212,9 @@ mod win {
     }
 
     fn hook_thread(tx: mpsc::Sender<(Vec<[f32; 2]>, Target)>) {
+        // Every mouse event waits for this thread, also while Arke has no window and the rest
+        // of it is throttled.
+        crate::platform::sys::refuse_thread_throttling();
         ON_STROKE.with(|c| *c.borrow_mut() = Some(tx));
         TRAIL.with(|c| *c.borrow_mut() = Trail::create());
         let mut hook: Option<HHOOK> = install();
@@ -318,7 +322,10 @@ mod win {
                         }
                     });
                     let o2 = o.clone();
-                    std::thread::spawn(move || replay(&o2, true, false));
+                    std::thread::spawn(move || {
+                        crate::platform::sys::refuse_thread_throttling();
+                        replay(&o2, true, false);
+                    });
                     return false;
                 }
             }
@@ -343,7 +350,10 @@ mod win {
             });
             if !st.moved {
                 let o2 = o.clone();
-                std::thread::spawn(move || replay(&o2, true, true));
+                std::thread::spawn(move || {
+                    crate::platform::sys::refuse_thread_throttling();
+                    replay(&o2, true, true);
+                });
             } else {
                 let s = std::mem::take(&mut st.stroke);
                 let t = std::mem::take(&mut st.down_at);

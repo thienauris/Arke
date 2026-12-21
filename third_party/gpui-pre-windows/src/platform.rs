@@ -844,7 +844,8 @@ impl Platform for WindowsPlatform {
         // Arke: a window is coming, so the GPU memory the last one left stays (see
         // `release_idle_gpu`). Before the window is made: a timer message pumped meanwhile must
         // not unbind what its renderer sets up.
-        if self.inner.state.idle_gpu_release.replace(false) {
+        let release_waited = self.inner.state.idle_gpu_release.replace(false);
+        if release_waited {
             unsafe { KillTimer(Some(self.handle), IDLE_GPU_TIMER_ID) }.log_err();
         }
         // Arke: a popup is owned by the window it is anchored to.
@@ -868,6 +869,10 @@ impl Platform for WindowsPlatform {
             frame_signal: window.state.frame_signal.clone(),
             frames: window.state.frames.clone(),
         });
+        // Arke: only a tool window (a panel, a popup): the wait starts over instead.
+        if release_waited && is_tool_window(handle) {
+            self.inner.schedule_idle_gpu_release(self.handle);
+        }
 
         Ok(Box::new(window))
     }
@@ -1380,7 +1385,7 @@ impl WindowsPlatformInner {
         }
         match message {
             WM_GPUI_CLOSE_ONE_WINDOW => {
-                // Arke: with no window left, the GPU memory they used is given back shortly.
+                // Arke: with no app window left, the GPU memory they used is given back shortly.
                 if self.close_one_window(HWND(lparam.0 as _)) {
                     self.schedule_idle_gpu_release(handle);
                 }
@@ -1455,7 +1460,7 @@ impl WindowsPlatformInner {
         }
     }
 
-    /// Arke: no window has been open for [`IDLE_GPU_DELAY_MS`]: frees what the driver still holds
+    /// Arke: no app window ([`is_app_window`]) has been open for [`IDLE_GPU_DELAY_MS`]: frees what the driver still holds
     /// for the closed ones (their swap chains, atlas textures and buffers, and the driver's own
     /// buffers), keeping the device, which takes 0.2–0.6 s to make again
     /// ([`DirectXDevices::release_idle_memory`]). Upstream keeps it all until the next window
@@ -1469,7 +1474,7 @@ impl WindowsPlatformInner {
         let no_window = self
             .raw_window_handles
             .upgrade()
-            .is_some_and(|windows| windows.read().is_empty());
+            .is_some_and(|windows| !windows.read().iter().any(|w| is_app_window(w.as_raw())));
         if !no_window {
             return Some(0);
         }
@@ -1496,7 +1501,7 @@ impl WindowsPlatformInner {
             .unwrap();
         lock.remove(index);
 
-        lock.is_empty()
+        !lock.iter().any(|window| is_app_window(window.as_raw()))
     }
 
     #[inline]
@@ -1901,6 +1906,18 @@ fn load_icon() -> Result<HICON> {
 fn should_auto_hide_scrollbars() -> Result<bool> {
     let ui_settings = UISettings::new()?;
     Ok(ui_settings.AutoHideScrollBars()?)
+}
+
+/// Arke: a panel or popup (`WindowKind::PopUp`, `AnchoredPopup`), without a taskbar button.
+fn is_tool_window(hwnd: HWND) -> bool {
+    let style = unsafe { get_window_long(hwnd, GWL_EXSTYLE) };
+    style & WS_EX_TOOLWINDOW.0 as isize != 0
+}
+
+/// Arke: a window of the app proper that is open (minimized too), for `release_idle_gpu`: not a
+/// hidden one kept ready to show, nor a panel or popup.
+fn is_app_window(hwnd: HWND) -> bool {
+    (unsafe { IsWindowVisible(hwnd).as_bool() }) && !is_tool_window(hwnd)
 }
 
 /// Visible and not minimized: the windows the vsync thread ticks.

@@ -442,10 +442,16 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   seconds after the last window closes (counted from the last close; a window opened meanwhile
   cancels it before it is made), the platform window's timer calls `ClearState` and `Flush` on
   the shared immediate context and `IDXGIDevice3::Trim`. The device, the shaders and vsync stay:
-  making the device again costs 0.2–0.6 s. `ClearState` is safe with no window: a new window's
-  renderer sets its rasterizer state when it is made and binds everything else every frame. The
+  making the device again costs 0.2–0.6 s. Only app windows count (`is_app_window`): hidden
+  windows kept ready to show (the Launcher, Clip) and tool windows (Clip's edge) don't hold the
+  memory back, and one opening only starts the wait over. `ClearState` is safe with those still
+  there: a renderer binds everything every frame but its rasterizer state, set when it is made,
+  which `release_idle_memory` puts back. The
   log says how long it took (`GPU memory released`). Test:
-  `releasing_idle_memory_keeps_the_device`. Worth offering upstream. (#658)
+  `releasing_idle_memory_keeps_the_device`, `releasing_idle_memory_keeps_the_rasterizer_state`.
+  The tests of `src/directx_renderer.rs` and `src/util.rs` name the plain `test` attribute: `gpui::*` brings in
+  GPUI's own, and the crate's tests did not compile.
+  Worth offering upstream. (#658)
 
 ## accesskit_windows 0.34.0
 

@@ -75,6 +75,16 @@ jobs:
           done
           cargo test --release -p arke-app --lib global_search:: -- --test-threads=1 || rc=1
           exit $rc
+      # Background mode: the caches with only hidden windows left, the hook threads' EcoQoS, and
+      # GPUI giving GPU memory back.
+      - name: test background mode
+        shell: bash
+        run: |
+          rc=0
+          cargo test --release -p arke-app --lib tests::idle -- --test-threads=1 || rc=1
+          cargo test --release -p arke-platform --lib process:: -- --test-threads=1 || rc=1
+          cargo test --release -p gpui-pre-windows --lib releasing_idle_memory -- --test-threads=1 || rc=1
+          exit $rc
       - name: test phone
         run: 'cargo test --release -p arke-app --lib phone:: -- --test-threads=1'
       # Phone: the server on 127.0.0.1 — key, listing, downloads, ranges, ZIPs, uploads, confinement.

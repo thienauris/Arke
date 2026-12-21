@@ -244,6 +244,8 @@ fn windows_build_number() -> u32 {
 #[cfg(test)]
 mod dark_mode_tests {
     use super::*;
+    // Arke: not `gpui::test`, which the glob brings in too and which expands to itself.
+    use std::prelude::v1::test;
 
     #[test]
     fn dark_mode_attribute_follows_the_build() {

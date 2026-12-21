@@ -104,9 +104,10 @@ impl DirectXDevices {
     }
 
     /// Arke: gives back the memory the driver still holds for windows that are gone, keeping the
-    /// device. Only for when no window is open: it unbinds everything from the immediate context,
-    /// and a window's renderer binds what it draws with again (its rasterizer state when it is
-    /// made, the rest every frame).
+    /// device. Between frames only: it unbinds everything from the immediate context, and a
+    /// window's renderer binds what it draws with again every frame. All but the rasterizer
+    /// state, which it sets once when it is made: that one is put back, for the windows still
+    /// there (hidden panels, popups).
     ///
     /// Direct3D 11 destroys released objects (a closed window's swap chain buffers, atlas textures
     /// and instance buffers) only once the context is flushed, and with no window nothing draws or
@@ -115,7 +116,11 @@ impl DirectXDevices {
     /// go idle). The next frame makes those again as it needs them.
     pub(crate) fn release_idle_memory(&self) {
         unsafe {
+            let rasterizer = self.device_context.RSGetState().ok();
             self.device_context.ClearState();
+            if let Some(rasterizer) = rasterizer {
+                self.device_context.RSSetState(&rasterizer);
+            }
             self.device_context.Flush();
         }
         match self.device.cast::<IDXGIDevice3>() {
@@ -377,6 +382,35 @@ mod tests {
         atlas
             .get_or_insert_with(key, &mut pixels)?
             .context("no tile after the release")?;
+        Ok(())
+    }
+    /// Arke: a window that stays (a hidden panel) set its rasterizer state once, when it was
+    /// made; its next frame needs it.
+    #[test]
+    fn releasing_idle_memory_keeps_the_rasterizer_state() -> Result<()> {
+        use windows::Win32::Graphics::Direct3D11::{
+            D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_RASTERIZER_DESC,
+        };
+
+        let devices = DirectXDevices::new()?;
+        let desc = D3D11_RASTERIZER_DESC {
+            FillMode: D3D11_FILL_SOLID,
+            CullMode: D3D11_CULL_NONE,
+            ..Default::default()
+        };
+        let mut state = None;
+        unsafe {
+            devices
+                .device
+                .CreateRasterizerState(&desc, Some(&mut state))?;
+            devices
+                .device_context
+                .RSSetState(&state.context("no state")?);
+        }
+        devices.release_idle_memory();
+        let mut kept = D3D11_RASTERIZER_DESC::default();
+        unsafe { devices.device_context.RSGetState()?.GetDesc(&mut kept) };
+        assert_eq!(kept.CullMode, D3D11_CULL_NONE);
         Ok(())
     }
 }

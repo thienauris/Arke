@@ -847,6 +847,9 @@ mod win {
     }
 
     fn hook_thread(state: State, id_tx: mpsc::Sender<u32>) {
+        // Every key press waits for this thread, also while Arke has no window and the rest of
+        // it is throttled.
+        crate::platform::sys::refuse_thread_throttling();
         let mut msg = MSG::default();
         // SAFETY: a valid out pointer; the call gives this thread its message queue, so that
         // `stop` can post to it from now on.

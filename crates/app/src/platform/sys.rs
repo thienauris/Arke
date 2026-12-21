@@ -243,7 +243,7 @@ pub(crate) use super::windows::redirection_guard::{
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::{
     attach_parent_console, end_with_arke, memory_use, on_crash, process_running,
-    set_background_priority, set_full_speed, set_thread_background_priority, wait_for_process,
+    refuse_thread_throttling, set_background_priority, set_full_speed, set_thread_background_priority, wait_for_process,
     without_any_console,
     without_console,
 };
@@ -251,7 +251,8 @@ pub(crate) use super::unported::sys::{
 pub(crate) use super::windows::process::{
     allow_foreground, as_background_helper, attach_parent_console, cap_working_set, end_with_arke,
     has_visible_window, keep_stdio_private, lift_working_set_cap, memory_use, on_crash,
-    process_running, set_background_priority, set_full_speed, set_memory_priority_low,
+    process_running, refuse_thread_throttling, set_background_priority, set_full_speed,
+    set_memory_priority_low,
     set_thread_background_priority, trim_working_set, wait_for_process, without_any_console,
     without_console,
 };

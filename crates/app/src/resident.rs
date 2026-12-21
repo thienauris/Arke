@@ -1,6 +1,9 @@
 //! Running in the background with no window (tray only, or autostart at sign-in): Arke gives back
 //! what it doesn't need until a window opens again.
 //!
+//! Only Explorer's own windows count ([`explorer_open`]). The Launcher and Clip keep a hidden
+//! window from their start on, ready to show at once, and go on working from the background.
+//!
 //! - Frees its own caches: decoded thumbnails and icons, and the in-memory compressed thumbnails.
 //!   The disk cache stays, so the next window gets its thumbnails back without decoding again.
 //! - Lowers the process's memory priority, so Windows trims its pages first under pressure, and
@@ -19,10 +22,20 @@ use crate::workspace::Workspace;
 
 static RESIDENT: AtomicBool = AtomicBool::new(false);
 
-/// Enters background mode when the last window closes, and leaves it when one opens.
+/// Whether an Explorer or a Properties window is open (minimized counts). The other windows Arke
+/// makes (the Launcher's and Clip's hidden ones, Clip's edge, Shot's pictures) don't need what
+/// background mode gives back.
+fn explorer_open(cx: &App) -> bool {
+    cx.windows().iter().any(|w| {
+        w.downcast::<Workspace>().is_some()
+            || w.downcast::<crate::properties::Properties>().is_some()
+    })
+}
+
+/// Enters background mode when the last Explorer window closes, and leaves it when one opens.
 pub(crate) fn watch(cx: &mut App) {
     cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() {
+        if !explorer_open(cx) {
             enter(cx);
             // An update downloaded in the background goes in a minute later unless a window
             // opens again: the next window is the new version (never while a file operation runs).
@@ -45,7 +58,7 @@ pub(crate) fn enter(cx: &mut App) {
 
 /// [`enter`], if no window is open: a request that left background mode opened none.
 pub(crate) fn enter_without_window(cx: &mut App) {
-    if cx.windows().is_empty() {
+    if !explorer_open(cx) {
         enter(cx);
     }
 }
@@ -59,9 +72,9 @@ pub(crate) fn leave() {
     }
 }
 
-/// A panel that never takes the focus (Clip) is on screen, or has gone: while it shows, the
-/// process runs at full speed, or its slide stutters on the efficiency cores. Afterwards the
-/// priority is what it was. Any thread.
+/// A panel (Clip, the Launcher) is on screen, or has gone: while it shows, the process runs at
+/// full speed, or its slide stutters on the efficiency cores and its search answers late.
+/// Afterwards the priority is what it was. Any thread.
 pub(crate) fn panel_on_screen(shown: bool) {
     if shown {
         crate::platform::sys::set_full_speed();

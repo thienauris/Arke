@@ -176,6 +176,8 @@ impl LauncherView {
 
     /// `open`, or (the self-test) off the screen's edge without taking the focus.
     pub(super) fn open_as(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        // Before the work of opening: Arke with no window runs throttled.
+        crate::resident::panel_on_screen(true);
         self.reset(cx);
         self.visible = true;
         self.probe = mode == Mode::Probe;
@@ -219,6 +221,7 @@ impl LauncherView {
             return;
         }
         self.visible = false;
+        crate::resident::panel_on_screen(false);
         self.reset(cx);
         // The next opening starts as the bar.
         if let Some(target) = super::winpos::target(window) {

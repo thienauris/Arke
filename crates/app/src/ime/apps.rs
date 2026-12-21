@@ -367,6 +367,7 @@ mod win {
             std::thread::Builder::new()
                 .name("ime-uia".into())
                 .spawn(move || {
+                    crate::platform::sys::refuse_thread_throttling();
                     let uia = automation();
                     web_password_worker(rx, || focused_is_password(uia.as_ref()?));
                 })

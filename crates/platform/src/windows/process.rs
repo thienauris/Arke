@@ -155,6 +155,37 @@ pub fn set_full_speed() {
     set_power_throttling(SPEED, 0);
 }
 
+/// Takes the calling thread out of EcoQoS, which the process may be in
+/// ([`set_background_priority`]): for threads every key press or mouse move of the computer waits
+/// for. A hint: the thread runs either way.
+pub fn refuse_thread_throttling() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
+        ThreadPowerThrottling,
+    };
+    // The control bit set with the state bit clear: explicitly not throttled, whatever the
+    // process asks for.
+    let state = THREAD_POWER_THROTTLING_STATE {
+        Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: 0,
+    };
+    // SAFETY: GetCurrentThread returns a pseudo handle that needs no closing; state is a valid
+    // THREAD_POWER_THROTTLING_STATE of the size passed.
+    let unthrottled = unsafe {
+        SetThreadInformation(
+            GetCurrentThread(),
+            ThreadPowerThrottling,
+            (&raw const state).cast(),
+            u32::try_from(size_of::<THREAD_POWER_THROTTLING_STATE>()).unwrap_or(12),
+        )
+    };
+    if let Err(err) = unthrottled {
+        log::debug!("could not opt a thread out of EcoQoS: {err}");
+    }
+}
+
 fn set_power_throttling(control: u32, state: u32) {
     use windows::Win32::System::Threading::{
         PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_STATE,
@@ -487,4 +518,43 @@ pub fn set_thread_background_priority() -> Result<(), impl std::fmt::Display> {
     let thread = unsafe { GetCurrentThread() };
     // SAFETY: `thread` is this thread's pseudo handle.
     unsafe { SetThreadPriority(thread, THREAD_MODE_BACKGROUND_BEGIN) }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, GetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
+        ThreadPowerThrottling,
+    };
+
+    /// The hook threads stay at full speed while the process is in EcoQoS, whichever came first.
+    #[test]
+    fn a_thread_that_refuses_throttling_keeps_refusing_in_the_background() {
+        let refused = || {
+            let mut state = THREAD_POWER_THROTTLING_STATE {
+                Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+                ..Default::default()
+            };
+            // SAFETY: this thread's pseudo handle; `state` is the structure of this information
+            // class, passed with its size.
+            unsafe {
+                GetThreadInformation(
+                    GetCurrentThread(),
+                    ThreadPowerThrottling,
+                    (&raw mut state).cast(),
+                    u32::try_from(size_of::<THREAD_POWER_THROTTLING_STATE>()).unwrap(),
+                )
+            }
+            .unwrap();
+            state.ControlMask == THREAD_POWER_THROTTLING_EXECUTION_SPEED && state.StateMask == 0
+        };
+        assert!(!refused(), "a new thread leaves it to Windows");
+        super::refuse_thread_throttling();
+        assert!(refused());
+        super::set_background_priority(true);
+        assert!(refused());
+        super::set_background_priority(false);
+        assert!(refused());
+    }
 }
