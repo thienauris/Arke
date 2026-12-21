@@ -426,10 +426,14 @@ impl Target {
         }
         let Kind::Web(field) = self.kind else { return true };
         let want = if field == 0 { "a" } else { "b" };
+        // In a full browser window (Firefox) the page says its field has the focus while the
+        // keyboard is in the address bar: there the field is always clicked first.
+        let mut click_first = self.must_120;
         for _ in 0..4 {
-            if page_fields(&title_of(hwnd(self.top))).is_some_and(|f| f[2] == want) {
+            if !click_first && page_fields(&title_of(hwnd(self.top))).is_some_and(|f| f[2] == want) {
                 return true;
             }
+            click_first = false;
             let mut client = RECT::default();
             let mut origin = POINT::default();
             // SAFETY: locals to fill; a dead window fails.
