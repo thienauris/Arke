@@ -6,8 +6,11 @@
 //! ([`schedule_startup`]) and when the palette opens if the last pass is older than 15 minutes
 //! ([`refresh_if_stale`]). A pass runs on one low-priority thread, only reads files that are new or
 //! changed (same modified time and size = copied from the old file), forgets files that are gone,
-//! never opens cloud placeholders, and ends with an atomic rename. A search streams the file once
-//! (the system cache keeps it warm), so typing never walks or reads the documents themselves.
+//! never opens cloud placeholders, and ends with an atomic rename. A pass that finds nothing new,
+//! changed or gone writes nothing: it compares the folders with the copy in memory. With the
+//! "content" source off there is no pass and no copy in memory ([`set_on`]). A search streams the
+//! file once (the system cache keeps it warm), so typing never walks or reads the documents
+//! themselves.
 //!
 //! File format: the header `ARKC2\n`, then per document `u32 path length, path (UTF-8), u64
 //! modified, u64 size, u32 folded length, folded text (UTF-8, whitespace collapsed), u32 original
@@ -43,6 +46,9 @@ const WALK_BUDGET: Duration = Duration::from_secs(120);
 const PAUSE: Duration = Duration::from_millis(3);
 /// Waited after Arke starts before the first pass (Tinycast: 30 seconds).
 const STARTUP_DELAY: Duration = Duration::from_secs(30);
+/// Of that, waited before the stored index is read: the settings load meanwhile, and with the
+/// source off it is not read at all.
+const SETTINGS_WAIT: Duration = Duration::from_secs(2);
 /// Age after which opening the palette starts a pass.
 pub(crate) const STALE_AFTER: Duration = Duration::from_secs(15 * 60);
 
@@ -101,16 +107,30 @@ pub(crate) fn schedule_startup(folders: impl FnOnce() -> Vec<PathBuf> + Send + '
     crate::platform::spawn_thread("launcher-content-start", move || {
         // The stored index is read into memory first, so the first search is already fast.
         let _ = crate::platform::sys::set_thread_background_priority();
+        std::thread::sleep(SETTINGS_WAIT);
         preload();
-        std::thread::sleep(STARTUP_DELAY);
+        std::thread::sleep(STARTUP_DELAY.saturating_sub(SETTINGS_WAIT));
         // Read after the wait: the settings may have changed meanwhile.
         refresh_if_stale(&folders(), Duration::ZERO);
     });
 }
 
-/// Starts a pass in the background unless one runs or the last ended less than `min_age` ago.
+/// The "content" source is on (until the settings say otherwise).
+static ON: AtomicBool = AtomicBool::new(true);
+
+/// Takes the "content" source's switch from the settings. Off: no passes, and the copy in memory
+/// goes (the file stays, for when it is turned on again).
+pub(crate) fn set_on(on: bool) {
+    ON.store(on, Ordering::Release);
+    if !on {
+        *MEM.lock() = None;
+    }
+}
+
+/// Starts a pass in the background unless one runs, the last ended less than `min_age` ago, or
+/// the source is off.
 pub(crate) fn refresh_if_stale(folders: &[PathBuf], min_age: Duration) {
-    if folders.is_empty() {
+    if folders.is_empty() || !ON.load(Ordering::Acquire) {
         return;
     }
     {
@@ -140,48 +160,80 @@ struct Doc {
     modified: u64,
 }
 
-/// One pass: the index follows the folders.
-fn rebuild(folders: &[PathBuf]) -> io::Result<()> {
+/// One pass: the index follows the folders. Returns whether the file was written.
+fn rebuild(folders: &[PathBuf]) -> io::Result<bool> {
     let Some(path) = index_path() else {
-        return Ok(());
+        return Ok(false);
     };
+    // What the file holds, to compare with: read once, then it stays in memory.
+    preload();
+    let mem = MEM.lock().clone();
+    rebuild_at(&path, folders, mem.as_deref())
+}
+
+/// What tells whether a stored document is still the one on disk.
+struct Stamp {
+    key: String,
+    modified: u64,
+    size: u64,
+}
+
+/// [`rebuild`] of the index at `path`, whose copy in memory is `mem` (if there is one).
+fn rebuild_at(path: &Path, folders: &[PathBuf], mem: Option<&Mem>) -> io::Result<bool> {
     std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
     let docs = walk(folders);
-    let mut pending: HashMap<String, usize> = docs
-        .iter()
-        .enumerate()
-        .map(|(i, d)| (key(&d.path), i))
-        .collect();
-    let temp = path.with_extension("tmp");
-    let mut out = BufWriter::new(File::create(&temp)?);
-    out.write_all(MAGIC)?;
-    // Unchanged documents are copied from the old file, the rest is read again below.
-    if let Ok(file) = File::open(&path) {
-        let mut old = BufReader::new(file);
-        let mut magic = [0u8; MAGIC.len()];
-        if old.read_exact(&mut magic).is_ok() && magic == *MAGIC {
-            let (mut buf, mut orig) = (Vec::new(), Vec::new());
-            while let Ok(Some(rec)) = read_record(&mut old, &mut buf, &mut orig) {
-                let k = key(Path::new(&rec.path));
-                let same = pending.get(&k).is_some_and(|&i| {
-                    docs[i].modified == rec.modified && docs[i].size == rec.size
-                });
-                if same {
-                    pending.remove(&k);
-                    write_record(&mut out, &rec.path, rec.modified, rec.size, &buf, &orig)?;
-                }
-            }
+    // By path: overlapping folders list a document twice.
+    let mut listed: HashMap<String, usize> = HashMap::with_capacity(docs.len());
+    for (i, doc) in docs.iter().enumerate() {
+        listed.entry(key(&doc.path)).or_insert(i);
+    }
+    let in_memory = mem
+        .filter(|m| m.whole && stamp_of(path) == Some(m.stamp))
+        .map(|m| {
+            m.docs
+                .iter()
+                .map(|d| Stamp {
+                    key: key(Path::new(&d.path)),
+                    modified: d.modified,
+                    size: d.size,
+                })
+                .collect::<Vec<_>>()
+        });
+    let stored = in_memory.or_else(|| read_stamps(path));
+    // The file has to be written when it is missing or damaged, or holds a document that is gone
+    // or changed.
+    let mut outdated = stored.is_none();
+    let mut unread = listed.clone();
+    for stamp in stored.unwrap_or_default() {
+        let same = unread
+            .get(&stamp.key)
+            .is_some_and(|&i| docs[i].modified == stamp.modified && docs[i].size == stamp.size);
+        if same {
+            unread.remove(&stamp.key);
+        } else {
+            outdated = true;
         }
     }
+    let temp = path.with_extension("tmp");
+    let mut out = None;
+    if outdated {
+        // What a damaged file still gave needn't be read again.
+        let (copied, left) = copy_unchanged(path, &temp, &docs, &listed)?;
+        out = Some(copied);
+        unread = left;
+    }
     let never = AtomicBool::new(false);
-    for doc in &docs {
-        if !pending.contains_key(&key(&doc.path)) {
-            continue;
-        }
+    let mut unread: Vec<usize> = unread.into_values().collect();
+    unread.sort_unstable();
+    for doc in unread.into_iter().map(|i| &docs[i]) {
         if let Some(text) = extract(&doc.path, &never) {
             let orig = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if out.is_none() {
+                out = Some(copy_unchanged(path, &temp, &docs, &listed)?.0);
+            }
+            let Some(out) = &mut out else { continue };
             write_record(
-                &mut out,
+                out,
                 &doc.path.to_string_lossy(),
                 doc.modified,
                 doc.size,
@@ -191,14 +243,78 @@ fn rebuild(folders: &[PathBuf]) -> io::Result<()> {
         }
         std::thread::sleep(PAUSE);
     }
+    // Nothing new, changed or gone (or only documents that can't be read): the file stays.
+    let Some(mut out) = out else {
+        return Ok(false);
+    };
     out.flush()?;
     drop(out);
     // A search holding the old file open makes this fail: the next pass replaces it.
-    if let Err(error) = std::fs::rename(&temp, &path) {
+    if let Err(error) = std::fs::rename(&temp, path) {
         let _ = std::fs::remove_file(&temp);
         return Err(error);
     }
-    Ok(())
+    Ok(true)
+}
+
+/// Starts the new index at `temp` with the records of the old one at `path` whose document is
+/// still the same. Returns it with the documents that were not copied.
+fn copy_unchanged(
+    path: &Path,
+    temp: &Path,
+    docs: &[Doc],
+    listed: &HashMap<String, usize>,
+) -> io::Result<(BufWriter<File>, HashMap<String, usize>)> {
+    let mut out = BufWriter::new(File::create(temp)?);
+    out.write_all(MAGIC)?;
+    let mut left = listed.clone();
+    let Ok(file) = File::open(path) else {
+        return Ok((out, left));
+    };
+    let mut old = BufReader::with_capacity(1 << 20, file);
+    let mut magic = [0u8; MAGIC.len()];
+    if old.read_exact(&mut magic).is_err() || magic != *MAGIC {
+        return Ok((out, left));
+    }
+    let (mut buf, mut orig) = (Vec::new(), Vec::new());
+    while let Ok(Some(rec)) = read_record(&mut old, &mut buf, &mut orig) {
+        let k = key(Path::new(&rec.path));
+        let same = left
+            .get(&k)
+            .is_some_and(|&i| docs[i].modified == rec.modified && docs[i].size == rec.size);
+        if same {
+            left.remove(&k);
+            write_record(&mut out, &rec.path, rec.modified, rec.size, &buf, &orig)?;
+        }
+    }
+    Ok((out, left))
+}
+
+/// The documents the file holds, without their text (an index too big for memory). `None` when
+/// it is missing or damaged.
+fn read_stamps(path: &Path) -> Option<Vec<Stamp>> {
+    use std::io::Seek;
+    let file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut input = BufReader::with_capacity(64 << 10, file);
+    let mut magic = [0u8; MAGIC.len()];
+    input.read_exact(&mut magic).ok()?;
+    if magic != *MAGIC {
+        return None;
+    }
+    let mut stamps = Vec::new();
+    while let Some(header) = read_header(&mut input).ok()? {
+        input.seek_relative(i64::try_from(header.body_len).ok()?).ok()?;
+        let orig_len = read_len(&mut input).ok()?;
+        input.seek_relative(i64::try_from(orig_len).ok()?).ok()?;
+        stamps.push(Stamp {
+            key: key(Path::new(&header.record.path)),
+            modified: header.record.modified,
+            size: header.record.size,
+        });
+    }
+    // Cut off inside the last text: the seek went past the end.
+    (input.stream_position().ok()? == len).then_some(stamps)
 }
 
 fn key(path: &Path) -> String {
@@ -403,10 +519,13 @@ struct Mem {
     stamp: (std::time::SystemTime, u64),
     text: String,
     docs: Vec<MemDoc>,
+    /// Read to the end: a damaged file is written again by the next pass.
+    whole: bool,
 }
 
 struct MemDoc {
     path: String,
+    modified: u64,
     size: u64,
     start: usize,
     end: usize,
@@ -442,23 +561,42 @@ fn current_mem(path: &Path) -> Option<std::sync::Arc<Mem>> {
     None
 }
 
-/// Reads the index file into memory (blocking: a background thread). Called at startup, after
-/// each pass, and when a search finds the copy stale.
+/// One reader of the file at a time: whoever waits finds the copy already there.
+static READING: Mutex<()> = Mutex::new(());
+
+/// Reads the index file into memory, unless the copy there is of this very file (blocking: a
+/// background thread). Called at startup, before and after each pass, and when a search finds the
+/// copy stale. Nothing with the source off.
 pub(crate) fn preload() {
+    let _one = READING.lock();
     LOADING.store(true, Ordering::Release);
-    let loaded = index_path().and_then(|p| load_mem(&p));
-    *MEM.lock() = loaded.map(std::sync::Arc::new);
+    if let Some(path) = index_path().filter(|_| ON.load(Ordering::Acquire)) {
+        let stamp = stamp_of(&path);
+        let current = stamp.is_some() && MEM.lock().as_ref().map(|m| m.stamp) == stamp;
+        if !current {
+            let loaded = load_mem(&path).map(std::sync::Arc::new);
+            let mut mem = MEM.lock();
+            // Turned off while it was read.
+            *mem = loaded.filter(|_| ON.load(Ordering::Acquire));
+        }
+    }
     LOADING.store(false, Ordering::Release);
 }
 
 fn load_mem(path: &Path) -> Option<Mem> {
-    use std::io::{Seek, SeekFrom};
     let file = File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if meta.len() > MEM_CAP {
         return None;
     }
     let stamp = (meta.modified().ok()?, meta.len());
+    read_mem(file, stamp)
+}
+
+/// Reads the index in `file` from front to back, once: the originals are skipped inside the
+/// buffer (`seek` would throw it away and read the next megabyte again for every document).
+fn read_mem(file: impl Read + io::Seek, stamp: (std::time::SystemTime, u64)) -> Option<Mem> {
+    use std::io::Seek;
     let mut input = BufReader::with_capacity(1 << 20, file);
     let mut magic = [0u8; MAGIC.len()];
     input.read_exact(&mut magic).ok()?;
@@ -468,7 +606,17 @@ fn load_mem(path: &Path) -> Option<Mem> {
     let mut text = String::new();
     let mut docs = Vec::new();
     let mut body = Vec::new();
-    while let Ok(Some(header)) = read_header(&mut input) {
+    let mut whole = false;
+    loop {
+        let header = match read_header(&mut input) {
+            Ok(Some(header)) => header,
+            Ok(None) => {
+                // Not cut off inside the last text, which the skip below goes past.
+                whole = input.stream_position().is_ok_and(|at| at == stamp.1);
+                break;
+            }
+            Err(_) => break,
+        };
         body.resize(header.body_len, 0);
         if input.read_exact(&mut body).is_err() {
             break;
@@ -479,13 +627,14 @@ fn load_mem(path: &Path) -> Option<Mem> {
         let Ok(orig_pos) = input.stream_position() else {
             break;
         };
-        if input.seek(SeekFrom::Current(orig_len as i64)).is_err() {
+        if input.seek_relative(orig_len as i64).is_err() {
             break;
         }
         let start = text.len();
         text.push_str(&String::from_utf8_lossy(&body));
         docs.push(MemDoc {
             path: header.record.path,
+            modified: header.record.modified,
             size: header.record.size,
             start,
             end: text.len(),
@@ -493,7 +642,15 @@ fn load_mem(path: &Path) -> Option<Mem> {
             orig_len,
         });
     }
-    Some(Mem { stamp, text, docs })
+    // Growing it left up to as much room again.
+    text.shrink_to_fit();
+    docs.shrink_to_fit();
+    Some(Mem {
+        stamp,
+        text,
+        docs,
+        whole,
+    })
 }
 
 /// The original text of one document, when the file is still the one `mem` was read from.
@@ -709,6 +866,118 @@ mod tests {
         let stop = AtomicBool::new(true);
         assert!(search_mem(&mem, &words("hop dong"), 8, &stop).is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Counts the bytes read from the file under a `BufReader`.
+    struct Counted<R>(R, std::rc::Rc<std::cell::Cell<u64>>);
+
+    impl<R: Read> Read for Counted<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.set(self.1.get() + n as u64);
+            Ok(n)
+        }
+    }
+
+    impl<R: io::Seek> io::Seek for Counted<R> {
+        fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    /// Skipping each document's original used to throw the buffer away: 1,500 documents cost
+    /// 1.6 GB of reads for a 114 MB file.
+    #[test]
+    fn loading_reads_the_file_once() {
+        let orig = "hợp đồng thuê nhà ".repeat(500);
+        let folded = fold(&orig);
+        let mut bytes = MAGIC.to_vec();
+        for i in 0..400 {
+            let path = format!(r"C:\d\{i}.txt");
+            write_record(&mut bytes, &path, 1, 2, folded.as_bytes(), orig.as_bytes()).unwrap();
+        }
+        let len = bytes.len() as u64;
+        let read = std::rc::Rc::new(std::cell::Cell::new(0));
+        let file = Counted(io::Cursor::new(&bytes), std::rc::Rc::clone(&read));
+        let mem = read_mem(file, (std::time::SystemTime::UNIX_EPOCH, len)).unwrap();
+        assert_eq!(mem.docs.len(), 400);
+        assert!(mem.whole);
+        assert!(read.get() <= len, "read {} of {len} bytes", read.get());
+        let last = &mem.docs[399];
+        let at = last.orig_pos as usize;
+        assert_eq!(&bytes[at..at + last.orig_len], orig.as_bytes());
+
+        // Cut off anywhere: known, so the next pass writes it again.
+        for cut in [1, orig.len() + 2, orig.len() + folded.len()] {
+            let part = &bytes[..bytes.len() - cut];
+            let mem = read_mem(io::Cursor::new(part), (std::time::SystemTime::UNIX_EPOCH, part.len() as u64));
+            assert!(!mem.unwrap().whole, "{cut} bytes missing");
+        }
+    }
+
+    /// One pass over `folders`: whether it wrote the index at `path`.
+    fn pass(path: &Path, folders: &[PathBuf], in_memory: bool) -> bool {
+        let mem = load_mem(path).filter(|_| in_memory);
+        rebuild_at(path, folders, mem.as_ref()).unwrap()
+    }
+
+    fn names(path: &Path, query: &str) -> Vec<String> {
+        let mem = load_mem(path).unwrap();
+        let mut found: Vec<String> = search_mem(&mem, &words(query), 50, &AtomicBool::new(false))
+            .iter()
+            .map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// A pass writes the file only when a document is new, changed or gone, with the copy in
+    /// memory or (an index too big for it) without.
+    #[test]
+    fn a_pass_with_nothing_new_writes_nothing() {
+        for in_memory in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let docs = dir.path().join("docs");
+            let sub = docs.join("sub");
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(docs.join("a.txt"), "hợp đồng thuê nhà").unwrap();
+            std::fs::write(sub.join("b.md"), "hợp đồng lao động").unwrap();
+            // Listed twice (one folder inside the other), kept once.
+            let folders = [docs.clone(), sub.clone()];
+            let index = dir.path().join("index").join("content.bin");
+            assert!(pass(&index, &folders, in_memory), "the first pass writes it");
+            assert_eq!(names(&index, "hop dong"), ["a.txt", "b.md"]);
+
+            let written = stamp_of(&index);
+            std::thread::sleep(Duration::from_millis(30));
+            assert!(!pass(&index, &folders, in_memory), "nothing changed");
+            // A document that can't be read is no reason to write either.
+            std::fs::write(docs.join("broken.docx"), "not a zip").unwrap();
+            assert!(!pass(&index, &folders, in_memory), "nothing to add");
+            assert_eq!(stamp_of(&index), written, "the file was not touched");
+            assert!(!index.with_extension("tmp").exists());
+
+            std::fs::write(docs.join("c.txt"), "hợp đồng mới").unwrap();
+            assert!(pass(&index, &folders, in_memory), "a new document");
+            assert_eq!(names(&index, "hop dong"), ["a.txt", "b.md", "c.txt"]);
+
+            std::fs::write(docs.join("a.txt"), "hoá đơn tiền điện").unwrap();
+            assert!(pass(&index, &folders, in_memory), "a changed document");
+            assert_eq!(names(&index, "hop dong"), ["b.md", "c.txt"]);
+            assert_eq!(names(&index, "hoa don"), ["a.txt"]);
+
+            std::fs::remove_file(sub.join("b.md")).unwrap();
+            assert!(pass(&index, &folders, in_memory), "a document gone");
+            assert_eq!(names(&index, "hop dong"), ["c.txt"]);
+            assert!(!pass(&index, &folders, in_memory));
+
+            // Damaged: written again, whole.
+            let bytes = std::fs::read(&index).unwrap();
+            std::fs::write(&index, &bytes[..bytes.len() - 3]).unwrap();
+            assert!(pass(&index, &folders, in_memory), "a damaged file");
+            assert_eq!(names(&index, "hoa don"), ["a.txt"]);
+            assert_eq!(names(&index, "hop dong"), ["c.txt"]);
+        }
     }
 
     #[test]

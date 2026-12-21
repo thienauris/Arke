@@ -292,9 +292,10 @@ pub(super) fn sync(s: &LauncherSettings) {
         content_on: s.source_on("content"),
     };
     let before = CONFIG.write().replace(now.clone());
+    content_index::set_on(now.content_on);
     // The first call is the start: the 30-second pass of `on_start` does it.
     if let Some(before) = before
-        && before.content != now.content
+        && (before.content != now.content || !before.content_on)
         && now.content_on
     {
         content_index::refresh_if_stale(&folders_of(&now.content), Duration::ZERO);
