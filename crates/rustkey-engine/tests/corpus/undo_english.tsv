@@ -7,6 +7,11 @@ AC-001	firrst	first
 AC-001	lasst	last
 AC-001	mixx	mix
 AC-001	Worrk	Work
+AC-001	dowwnload	download
+AC-001	Dowwnload	Download
+AC-001	showw	show
+AC-001	followw	follow
+AC-001	towwn	town
 KEEP	error	error
 KEEP	pass	pass
 KEEP	passport	passport
@@ -18,6 +23,8 @@ KEEP	necessary	necessary
 KEEP	success	success
 KEEP	offline	offline
 KEEP	passs	pass
+KEEP	www	www
+KEEP	download	download
 KEEP	hocj	học
 KEEP	vieets	viết
 KEEP	absences	absences

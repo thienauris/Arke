@@ -182,6 +182,12 @@ fn english_words_with_a_w_end_as_typed() {
         assert_eq!(telex(&format!("{word}.")), format!("{word}."), "{word} then a full stop");
     }
     assert_eq!(telex("download window show "), "download window show ");
+    // `w` pressed again takes its ơ off (the habit UniKey teaches, or a key that repeated): the
+    // field shows `download` while typing, and that is what stays, not the keys `dowwnload`.
+    assert_eq!(telex("dowwnload "), "download ");
+    assert_eq!(telex("showw "), "show ");
+    assert_eq!(telex("towwn."), "town.");
+    assert_eq!(telex("www "), "www ");
     // While typing, the field holds what the engine renders: one letter per key at most.
     let mut session = Session::new(Options::default());
     let outs: Vec<Output> = "download".chars().map(|c| session.key(KeyIn::Char(c))).collect();

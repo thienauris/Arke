@@ -85,6 +85,8 @@ new\tnew
 www\twww
 two\ttwo
 town\ttown
+dowwnload\tdownload
+showw\tshow
 dduowcj\tđược
 nguowif\tngười
 ddaays\tđấy

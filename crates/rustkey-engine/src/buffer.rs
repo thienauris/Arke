@@ -166,7 +166,9 @@ impl Engine {
                 // it is a common English word, then the typed keys when they
                 // are an English word, then the spelling without the undo keys
                 // (`toolbarr` → `toolbar`), and the screen text otherwise
-                // (`minissforum` → `minisforum`). The middle key of a run of three always goes
+                // (`minissforum` → `minisforum`). A doubled `w` that took its own horn or
+                // breve off is an undo too (`doww` + `nload` shows `download`, not `dowwnload`).
+                // The middle key of a run of three always goes
                 // (`passs` → `pass`). A vowel undoes its circumflex as the last of three;
                 // that key goes only for an English word (`beeep` → `beep`, `aaa` stays).
                 let cancel = self.word.cancel_keys();
@@ -190,7 +192,7 @@ impl Engine {
                         let doubled = index > 0 && self.raw[index - 1].eq_ignore_ascii_case(&ch);
                         !(cancel.contains(&index)
                             && doubled
-                            && matches!(ch.to_ascii_lowercase(), 's' | 'f' | 'r' | 'x' | 'j'))
+                            && matches!(ch.to_ascii_lowercase(), 's' | 'f' | 'r' | 'x' | 'j' | 'w'))
                     })
                     .map(|(_, &ch)| ch)
                     .collect();
