@@ -12,6 +12,11 @@ Differences from upstream:
 - `tests/performance.rs` (timing limits meant for the author's machine) is not included.
 - `Cargo.toml` adds `license`, `publish = false` and `doctest = false`.
 
-Nothing else is changed: `src`, `data` and the other tests and corpora are byte for byte
-upstream's. To update, copy the same folders from a newer commit and change the commit here and
-in `THIRD_PARTY_NOTICES.md`.
+- `src/buffer.rs` (`end_word_with`), changed by Arke on 2026-12-22: a doubled `w` that took its
+  own horn or breve off counts as an undo key, like a doubled tone key, so `dowwnload` (the
+  screen shows `download`) ends as `download` instead of the keys. Rows for it were added to
+  `tests/corpus/undo_english.tsv`.
+
+Nothing else is changed: the rest of `src`, `data` and the other tests and corpora are byte for
+byte upstream's. To update, copy the same folders from a newer commit, carry the change above
+over if upstream lacks it, and change the commit here and in `THIRD_PARTY_NOTICES.md`.

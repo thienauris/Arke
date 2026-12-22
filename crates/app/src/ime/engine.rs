@@ -1,7 +1,7 @@
 //! One typing session over the Rustkey engine: keys in, "delete n characters, type this" out.
 //! ported from Rustkey (GPL-3.0, bigin-guild): `rust/ffi/src/lib.rs` (`process`, `finish_word`),
 //! the bridge its macOS shell drives the engine through. The engine itself is the vendored
-//! `rustkey-engine` crate, unchanged.
+//! `rustkey-engine` crate (its one change is listed in its `VENDORED.md`).
 //!
 //! The session mirrors what the focused text field shows for the word being typed (`shown`).
 //! A key either passes to the app as typed, or is swallowed and answered with the smallest
