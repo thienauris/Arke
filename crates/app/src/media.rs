@@ -1118,8 +1118,7 @@ impl MediaStore {
         self.decoded_in_frame = false;
     }
 
-    /// Decoded bytes held (tests).
-    #[cfg(test)]
+    /// Decoded bytes held.
     pub(crate) const fn decoded_bytes(&self) -> usize {
         self.decoded.bytes()
     }

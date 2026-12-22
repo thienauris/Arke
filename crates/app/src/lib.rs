@@ -55,6 +55,12 @@ use arke_ui::{
 };
 
 mod add_link;
+mod memory_report;
+
+/// Counts the heap for the memory report (`memory_report.rs`).
+#[global_allocator]
+static ALLOCATOR: memory_report::Counting = memory_report::Counting;
+
 mod api;
 mod api_host;
 mod app_windows;
@@ -690,6 +696,7 @@ fn app_main(mut args: Args) {
             start_resident_service(cx, listener, services, api_queue);
             quit_with_last_window_unless_resident(cx);
             resident::watch(cx);
+            memory_report::watch(cx);
             if background {
                 resident::enter(cx);
             }

@@ -73,6 +73,9 @@ fn apply_api(cx: &mut App, services: &Services, action: api::Action) {
             open_target(cx, services, Target::Folder(path), &select, None);
         }
         api::Action::Shot { args } => crate::shot::run_args(cx, &args),
+        api::Action::MemoryReport => {
+            crate::memory_report::log(cx, "asked");
+        }
         api::Action::Run { target, id } => {
             let Some(command) = commands::find(id) else {
                 return;

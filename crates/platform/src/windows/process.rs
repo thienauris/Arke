@@ -442,6 +442,40 @@ pub fn memory_use() -> Option<(u64, u64, u64, u64)> {
     ))
 }
 
+/// GPU memory the graphics driver holds for this process, summed over the adapters: in the
+/// adapter's own memory, and in the main memory it shares (where a computer without a graphics
+/// card keeps all of it). `None` when DXGI can't say.
+pub fn gpu_memory() -> Option<(u64, u64)> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+        DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3, IDXGIFactory1,
+    };
+    use windows::core::Interface as _;
+    // SAFETY: no arguments; the factory is released when dropped.
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+    let (mut local, mut shared) = (0u64, 0u64);
+    for i in 0.. {
+        // SAFETY: an index; enumeration ends with an error past the last adapter.
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(i) }) else {
+            break;
+        };
+        let Ok(adapter) = adapter.cast::<IDXGIAdapter3>() else {
+            continue;
+        };
+        for (group, total) in [
+            (DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut local),
+            (DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut shared),
+        ] {
+            let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            // SAFETY: node 0 exists on every adapter; `info` is valid for the call.
+            if unsafe { adapter.QueryVideoMemoryInfo(0, group, &raw mut info) }.is_ok() {
+                *total += info.CurrentUsage;
+            }
+        }
+    }
+    Some((local, shared))
+}
+
 /// Makes stdout/stderr reach the terminal that started this process (a GUI program has no console
 /// of its own). Returns whether it attached to the parent's console (false when the handles
 /// already work: debug build, redirected output).

@@ -121,6 +121,8 @@ pub(crate) enum Request {
     },
     /// Shot's command line (`gui -c`, `screen`, `config`), run by the resident Arke
     Shot { args: Vec<String> },
+    /// What Arke's memory goes to (`memory_report.rs`), also written to the log
+    Memory,
 }
 
 /// How many hits a `search` returns when it doesn't say.
@@ -218,6 +220,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Request, ApiError> {
             Some(_) => Err(bad("\"selection\" is not true or false")),
         },
         "commands" => Ok(Request::Commands),
+        "memory" => Ok(Request::Memory),
         "open" => parse_open(object),
         "run" => match object.get("id") {
             Some(Value::String(id)) => Ok(Request::Run { id: id.clone() }),
@@ -318,6 +321,7 @@ pub(crate) fn encode_request(request: &Request) -> String {
             json!({ "v": VERSION, "cmd": "state", "selection": false })
         }
         Request::Commands => json!({ "v": VERSION, "cmd": "commands" }),
+        Request::Memory => json!({ "v": VERSION, "cmd": "memory" }),
         Request::Open {
             path,
             new_tab,
@@ -478,6 +482,8 @@ pub(crate) enum Action {
     Shot {
         args: Vec<String>,
     },
+    /// Writes the memory report to the log, with what only the UI thread knows.
+    MemoryReport,
 }
 
 /// What a path is, as far as could be told in time.
@@ -553,6 +559,11 @@ fn respond(
     match request {
         Request::State { selection } => Ok((state_json(&env.snapshot(), selection), None)),
         Request::Commands => Ok((commands_json(), None)),
+        Request::Memory => {
+            let mut reply = crate::memory_report::snapshot();
+            reply["v"] = json!(VERSION);
+            Ok((reply, Some(Action::MemoryReport)))
+        }
         Request::Search { query, limit } => {
             // A `WM_COPYDATA` is answered in the window procedure, on the UI thread, which a
             // query must never hold: only the pipe (`arke.exe --api`) searches.
@@ -1517,6 +1528,7 @@ mod tests {
             Request::State { selection: true },
             Request::State { selection: false },
             Request::Commands,
+            Request::Memory,
             Request::Open {
                 path: PathBuf::from(r"C:\測試\a b"),
                 new_tab: true,

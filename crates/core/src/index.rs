@@ -626,8 +626,9 @@ impl Index {
     }
 
     /// Approximate heap usage in bytes (mapped parts not counted).
-    pub const fn heap_bytes(&self) -> usize {
-        self.names.heap_capacity()
+    pub fn heap_bytes(&self) -> usize {
+        self.children.as_ref().map_or(0, tree::Children::heap_bytes)
+            + self.names.heap_capacity()
             + self.nodes.heap_capacity() * size_of::<Node>()
             + self.sizes.heap_capacity() * 4
             + self.big_ids.heap_capacity() * 4

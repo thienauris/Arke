@@ -561,6 +561,15 @@ fn current_mem(path: &Path) -> Option<std::sync::Arc<Mem>> {
     None
 }
 
+/// Bytes the copy in memory holds (the memory report).
+pub(crate) fn memory_bytes() -> usize {
+    MEM.lock().as_ref().map_or(0, |m| {
+        m.text.capacity()
+            + m.docs.capacity() * size_of::<MemDoc>()
+            + m.docs.iter().map(|d| d.path.capacity()).sum::<usize>()
+    })
+}
+
 /// One reader of the file at a time: whoever waits finds the copy already there.
 static READING: Mutex<()> = Mutex::new(());
 
