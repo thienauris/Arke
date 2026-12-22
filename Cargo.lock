@@ -313,6 +313,7 @@ dependencies = [
  "gpui-pre-windows",
  "image",
  "log",
+ "memmap2",
  "minisign",
  "minisign-verify",
  "parking_lot",
