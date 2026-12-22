@@ -93,6 +93,56 @@ static RESENT: AtomicU32 = AtomicU32::new(0);
 /// The longest an event waited between happening and reaching the hook, in ms.
 static WORST_QUEUE_MS: AtomicU32 = AtomicU32::new(0);
 
+/// The last key events the keyboard hook got and what it did with them, for the stress test's
+/// report of a wrong batch: one word each, (tick ms << 32) | (what << 24) | (down << 16) |
+/// (vk << 8)... see [`trace`].
+const TRACE_LEN: usize = 8192;
+static TRACE: [std::sync::atomic::AtomicU64; TRACE_LEN] = [const { std::sync::atomic::AtomicU64::new(0) }; TRACE_LEN];
+static TRACE_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// What the hook did with an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Did {
+    /// The user's key, let through.
+    Passed = 1,
+    /// The user's key, swallowed (the typist replaced the word, or the switch).
+    Ate = 2,
+    /// The user's key, swallowed and sent again behind Typing's own.
+    Resent = 3,
+    /// One of Typing's own events coming by (its number's low 16 bits in place of the scan).
+    Ours = 4,
+}
+
+fn note(did: Did, vk: u32, down: bool, tick: u32, low: u32) {
+    let word = u64::from(tick) << 32 | (did as u64) << 24 | u64::from(down) << 16 | u64::from(vk & 0xFF) << 8 | u64::from(low & 0xFF);
+    let at = TRACE_AT.fetch_add(1, Ordering::Relaxed) % TRACE_LEN;
+    TRACE[at].store(word, Ordering::Relaxed);
+}
+
+/// The events noted since [`reset_trace`] (the last [`TRACE_LEN`] of them), oldest first, as
+/// "tick what down vk low".
+pub(crate) fn trace() -> Vec<String> {
+    let end = TRACE_AT.load(Ordering::Relaxed);
+    let start = end.saturating_sub(TRACE_LEN);
+    (start..end)
+        .map(|i| {
+            let w = TRACE[i % TRACE_LEN].load(Ordering::Relaxed);
+            let what = match (w >> 24) & 0xFF {
+                1 => "pass",
+                2 => "ate",
+                3 => "resent",
+                4 => "ours",
+                _ => "?",
+            };
+            format!("{} {what} {} vk={:#04x} n={}", w >> 32, if (w >> 16) & 1 == 1 { "down" } else { "up" }, (w >> 8) & 0xFF, w & 0xFF)
+        })
+        .collect()
+}
+
+pub(crate) fn reset_trace() {
+    TRACE_AT.store(0, Ordering::Relaxed);
+}
+
 fn bucket_of(micros: u32) -> usize {
     let us = micros as usize;
     if us < FINE * 10 { us / 10 } else { (FINE + us / 1000 - 1).min(FINE + COARSE) }
@@ -1062,16 +1112,25 @@ mod win {
     }
 
     /// Follows the modifiers through one event of the user's (see [`ModTrack`]).
-    fn track(vk: u32, is_down: bool, flight: bool) -> ModTrack {
+    fn track(vk: u32, is_down: bool) {
+        let mut t = TRACK.get();
+        t.feed(vk, is_down);
+        TRACK.set(t);
+    }
+
+    /// The modifiers for a key going down, asked only when it matters: the keyboard's state
+    /// when nothing of Typing's is on its way (it is behind otherwise), what was followed then.
+    /// The Shift a replacement starts from is set here too.
+    fn mods_now(flight: bool) -> Mods {
         let mut t = TRACK.get();
         if !flight {
             // SAFETY: reads the keyboard state; the low bit is the toggle.
             let caps = unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0;
             t.sync(key_down, caps);
+            TRACK.set(t);
         }
-        t.feed(vk, is_down);
-        TRACK.set(t);
-        t
+        send::set_held_shift(t.shift());
+        t.mods()
     }
 
     unsafe extern "system" fn keyboard_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -1083,8 +1142,11 @@ mod win {
         seen();
         // SAFETY: for HC_ACTION Windows passes a KBDLLHOOKSTRUCT that lives for this call.
         let k = unsafe { &*(l.0 as *const KbdLlHook) };
+        let message = w.0 as u32;
+        let is_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         if send::is_ours(k.extra) {
             send::arrived(k.extra);
+            note(Did::Ours, k.vk, is_down, k.time, (k.extra as u64 >> 32) as u32);
             return pass(); // Typing's own backspaces and letters, and the keys it sent again
         }
         let began = Instant::now();
@@ -1095,12 +1157,10 @@ mod win {
         if queued < u32::MAX / 2 {
             WORST_QUEUE_MS.fetch_max(queued, Ordering::Relaxed);
         }
-        let message = w.0 as u32;
-        let is_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let raw = Raw { vk: k.vk, scan: k.scan, extended: k.flags & LLKHF_EXTENDED != 0 };
-        let tracked = track(k.vk, is_down, send::in_flight(now));
-        send::set_held_shift(tracked.shift());
-        let eaten = with_state(false, |st| st.on_key(raw, is_down, k.time, || tracked.mods()));
+        let flight = send::in_flight(now);
+        track(k.vk, is_down);
+        let eaten = with_state(false, |st| st.on_key(raw, is_down, k.time, || mods_now(flight)));
         // Typing's events still on their way are behind this key in the input stream: it would
         // land before them. It goes again, behind them.
         let resent = !eaten
@@ -1109,6 +1169,8 @@ mod win {
         if resent {
             RESENT.fetch_add(1, Ordering::Relaxed);
         }
+        let did = if resent { Did::Resent } else if eaten { Did::Ate } else { Did::Passed };
+        note(did, k.vk, is_down, k.time, k.scan);
         let micros = began.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         if book_call(micros) {
             log::warn!("typing: a key took {} ms in the hook (vk {:#x})", micros / 1000, k.vk);

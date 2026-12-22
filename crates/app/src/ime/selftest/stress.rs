@@ -106,6 +106,11 @@ impl Model {
     }
 
     pub(crate) fn apply(&mut self, op: Op) {
+        self.step(op);
+    }
+
+    /// [`Model::apply`], saying what the engine answered.
+    pub(crate) fn step(&mut self, op: Op) -> String {
         let key = match op {
             Op::Char(c) => KeyIn::Char(c),
             Op::Space => KeyIn::Space,
@@ -120,14 +125,15 @@ impl Model {
                 self.caret = self.text.len();
                 self.text.extend(all);
                 self.caret = self.text.len();
-                return;
+                return "copy".into();
             }
         };
         let out = self.session.key(key);
+        let said = format!("bs {} insert {:?}{}", out.backspaces, out.insert, if out.passthrough { " +key" } else { "" });
         self.erase(out.backspaces);
         self.insert(&out.insert);
         if !out.passthrough {
-            return;
+            return said;
         }
         match op {
             Op::Char(c) => self.insert(c.encode_utf8(&mut [0; 4])),
@@ -141,7 +147,21 @@ impl Model {
             Op::End => self.caret = self.line_end(),
             Op::Dup => {}
         }
+        said
     }
+}
+
+/// Every op of a batch with the engine's answer and the text after it.
+pub(crate) fn steps(words: &[Vec<Op>], session: Session) -> Vec<String> {
+    let mut model = Model::new(session);
+    words
+        .iter()
+        .flatten()
+        .map(|op| {
+            let said = model.step(*op);
+            format!("{:<12} {said:<40} {:?}", notation(&[*op]), model.text())
+        })
+        .collect()
 }
 
 /// What a target takes besides letters, Space and Backspace.
@@ -406,7 +426,7 @@ mod desktop {
 
     use super::super::targets::{self, Kind, Stage, Target};
     use super::super::{corpus, typist};
-    use super::{Op, Pool, Rng, Takes, expected, first_difference, kind_of_miss, notation, script};
+    use super::{Op, Pool, Rng, Takes, expected, first_difference, kind_of_miss, notation, script, steps};
     use crate::ime::engine::Session;
     use crate::ime::{ImeService, hook};
 
@@ -738,6 +758,7 @@ mod desktop {
                 continue;
             }
             sleep(120);
+            hook::reset_trace();
             let end = play(&events, speed.group);
             let still = Duration::from_millis(target.still_ms.max(250));
             let mut last: Option<String> = None;
@@ -841,6 +862,8 @@ mod desktop {
 
     struct Run<'a> {
         pool: &'a Pool,
+        dir: PathBuf,
+        traces: usize,
         seed: u64,
         deadline: Instant,
         misses: Vec<Miss>,
@@ -893,6 +916,23 @@ mod desktop {
                         }
                         let kind = kind_of_miss(&want, &typed.got);
                         tally.kinds.push(kind);
+                        // What the hook did with each event, and what the engine said for each
+                        // key, before the batch is typed again.
+                        if self.traces < 10 {
+                            self.traces += 1;
+                            let mut text = format!(
+                                "{} at {}{} (seed {seed})\nwant {want:?}\ngot  {:?}\n\n-- the engine, key by key\n",
+                                target.name,
+                                speed.name,
+                                if load { " under load" } else { "" },
+                                typed.got
+                            );
+                            text.push_str(&steps(&words, session()).join("\n"));
+                            text.push_str("\n\n-- the hook, event by event (ms, what, key, scan or number)\n");
+                            text.push_str(&hook::trace().join("\n"));
+                            let name = format!("trace-{}-{}-{}.txt", self.traces, speed.name, target.name.replace([' ', '(', ')'], ""));
+                            let _ = std::fs::write(self.dir.join(name), text);
+                        }
                         let repro = if repros < 2 && Instant::now() < self.deadline {
                             repros += 1;
                             shrink(target, &words, &want, &typed.got, speed, seed, self.deadline)
@@ -1011,7 +1051,7 @@ mod desktop {
             sleep(200);
         }
 
-        let mut run = Run { pool: &pool, seed, deadline, misses: Vec::new(), rows: Vec::new(), lines: Vec::new(), failed: false, cells: Vec::new() };
+        let mut run = Run { pool: &pool, dir: dir.clone(), traces: 0, seed, deadline, misses: Vec::new(), rows: Vec::new(), lines: Vec::new(), failed: false, cells: Vec::new() };
         let targets: Vec<&Target> = stage
             .targets
             .iter()
