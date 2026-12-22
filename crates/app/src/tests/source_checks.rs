@@ -1159,6 +1159,11 @@ fn shared_state_is_listed() {
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
     (
+        "path_image.rs PathImages",
+        "pictures decoded from a file path, read by img() as a window draws; a finished decode \
+         refreshes the window that asked for it, and eviction only drops what wasn't drawn last",
+    ),
+    (
         "open_request.rs RecentRequests",
         "counts open requests that keep coming back (#913); nothing draws from it",
     ),
