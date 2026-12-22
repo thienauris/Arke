@@ -301,11 +301,13 @@ mod desktop {
             match (cadence.name, target.kind) {
                 ("120ms", Kind::Edit) => &[("hard", ALL), ("w", ALL), ("telex", ALL), ("prose", 40), ("english", 12), ("extra", ALL)],
                 ("120ms", Kind::Rich) => &[("hard", ALL), ("w", ALL), ("telex", 30)],
+                // The address bars type `w` first and end on the same words as before it.
+                ("120ms", Kind::Bar) => &[("w", ALL), ("hard", ALL)],
                 ("120ms", _) => &[("hard", ALL), ("w", ALL)],
                 ("15ms", Kind::Edit | Kind::Rich | Kind::Notepad) => {
                     &[("hard", ALL), ("w", ALL), ("telex", ALL), ("prose", ALL), ("english", ALL), ("extra", ALL)]
                 }
-                ("15ms", Kind::Bar) => &[("hard", ALL), ("w", ALL)],
+                ("15ms", Kind::Bar) => &[("w", ALL), ("hard", ALL)],
                 ("15ms", _) => &[("hard", ALL), ("w", ALL), ("telex", ALL), ("english", 12), ("extra", ALL)],
                 (_, Kind::Edit | Kind::Rich) => {
                     &[("hard", ALL), ("w", ALL), ("telex", ALL), ("prose", ALL), ("english", ALL), ("extra", ALL)]

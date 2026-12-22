@@ -436,6 +436,9 @@ impl Target {
                 return true;
             }
             click_first = false;
+            // A dropdown the address bar left open takes the click: Escape closes it first.
+            typist::tap(typist::VK_ESCAPE);
+            sleep(100);
             let mut client = RECT::default();
             let mut origin = POINT::default();
             // SAFETY: locals to fill; a dead window fails.
