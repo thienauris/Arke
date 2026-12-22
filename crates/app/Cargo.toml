@@ -44,6 +44,8 @@ image.workspace = true
 # Clip: the history's encrypted envelope
 base64.workspace = true
 parking_lot.workspace = true
+# Launcher: the content index is searched where it lies in its file
+memmap2.workspace = true
 percent-encoding.workspace = true
 # Gestures: app rules matched by regex
 regex = "1"

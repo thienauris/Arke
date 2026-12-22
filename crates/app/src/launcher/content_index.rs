@@ -8,9 +8,10 @@
 //! changed (same modified time and size = copied from the old file), forgets files that are gone,
 //! never opens cloud placeholders, and ends with an atomic rename. A pass that finds nothing new,
 //! changed or gone writes nothing: it compares the folders with the copy in memory. With the
-//! "content" source off there is no pass and no copy in memory ([`set_on`]). A search streams the
-//! file once (the system cache keeps it warm), so typing never walks or reads the documents
-//! themselves.
+//! "content" source off there is no pass and no copy in memory ([`set_on`]). A search reads the
+//! file mapped into memory (or streams it, before it is mapped), so typing never walks or reads
+//! the documents themselves. The index has two file names and a pass writes the one not mapped
+//! ([`current_file`]).
 //!
 //! File format: the header `ARKC2\n`, then per document `u32 path length, path (UTF-8), u64
 //! modified, u64 size, u32 folded length, folded text (UTF-8, whitespace collapsed), u32 original
@@ -100,6 +101,25 @@ static RUN: Mutex<Run> = Mutex::new(Run {
 fn index_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     Some(PathBuf::from(base).join("Arke").join("launcher-content.bin"))
+}
+
+/// The second file of the index at `base`. The copy in memory maps the file, and Windows doesn't
+/// replace a mapped file, so a pass writes the other one; the newer of the two is the index.
+fn other_file(base: &Path) -> PathBuf {
+    let stem = base.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = base.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    base.with_file_name(format!("{stem}-2{ext}"))
+}
+
+/// Which of the index's two files is the current one: the newer (the first when neither exists).
+fn current_file(base: &Path) -> PathBuf {
+    let other = other_file(base);
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    match (modified(base), modified(&other)) {
+        (Some(a), Some(b)) if b > a => other,
+        (None, Some(_)) => other,
+        _ => base.to_path_buf(),
+    }
 }
 
 /// Arke just started: one pass in 30 seconds, whatever the last one's age.
@@ -249,10 +269,27 @@ fn rebuild_at(path: &Path, folders: &[PathBuf], mem: Option<&Mem>) -> io::Result
     };
     out.flush()?;
     drop(out);
-    // A search holding the old file open makes this fail: the next pass replaces it.
-    if let Err(error) = std::fs::rename(&temp, path) {
+    // The file not in use; it is an older index, if there.
+    let current = current_file(path);
+    let target = if !current.exists() {
+        current.clone()
+    } else if current == path {
+        other_file(path)
+    } else {
+        path.to_path_buf()
+    };
+    let replaced = match std::fs::remove_file(&target) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => std::fs::rename(&temp, &target),
+    };
+    // Still mapped by a search that was under way: the next pass tries again.
+    if let Err(error) = replaced {
         let _ = std::fs::remove_file(&temp);
         return Err(error);
+    }
+    // Fails while the copy in memory still maps it; the next pass removes it before writing.
+    if target != current {
+        let _ = std::fs::remove_file(&current);
     }
     Ok(true)
 }
@@ -268,7 +305,7 @@ fn copy_unchanged(
     let mut out = BufWriter::new(File::create(temp)?);
     out.write_all(MAGIC)?;
     let mut left = listed.clone();
-    let Ok(file) = File::open(path) else {
+    let Ok(file) = File::open(current_file(path)) else {
         return Ok((out, left));
     };
     let mut old = BufReader::with_capacity(1 << 20, file);
@@ -294,7 +331,7 @@ fn copy_unchanged(
 /// it is missing or damaged.
 fn read_stamps(path: &Path) -> Option<Vec<Stamp>> {
     use std::io::Seek;
-    let file = File::open(path).ok()?;
+    let file = File::open(current_file(path)).ok()?;
     let len = file.metadata().ok()?.len();
     let mut input = BufReader::with_capacity(64 << 10, file);
     let mut magic = [0u8; MAGIC.len()];
@@ -513,11 +550,13 @@ fn read_text(path: &Path) -> Option<String> {
 /// Folded text kept in memory at most this big (bytes); a bigger index is streamed per search.
 const MEM_CAP: u64 = 192 << 20;
 
-/// The index file read into memory: all folded texts in one string, ranges per document. The
-/// original (accented) text stays on disk, read only for the few hits shown.
+/// The index file mapped into memory, with where each document's folded text is in it. Mapped,
+/// not copied: the pages belong to the file, so Windows drops them under memory pressure and
+/// reads them again when searched, and they are not Arke's private memory (a 122 MB index held
+/// about 60 MB of it). The original (accented) text is read only for the few hits shown.
 struct Mem {
     stamp: (std::time::SystemTime, u64),
-    text: String,
+    file: memmap2::Mmap,
     docs: Vec<MemDoc>,
     /// Read to the end: a damaged file is written again by the next pass.
     whole: bool,
@@ -525,6 +564,7 @@ struct Mem {
 
 struct MemDoc {
     path: String,
+    /// Where the folded text is in the file (checked to be UTF-8 when the file was mapped).
     modified: u64,
     size: u64,
     start: usize,
@@ -537,8 +577,9 @@ struct MemDoc {
 static MEM: Mutex<Option<std::sync::Arc<Mem>>> = Mutex::new(None);
 static LOADING: AtomicBool = AtomicBool::new(false);
 
+/// The current file's time and length (see [`current_file`]).
 fn stamp_of(path: &Path) -> Option<(std::time::SystemTime, u64)> {
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = std::fs::metadata(current_file(path)).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
@@ -561,11 +602,10 @@ fn current_mem(path: &Path) -> Option<std::sync::Arc<Mem>> {
     None
 }
 
-/// Bytes the copy in memory holds (the memory report).
+/// Heap bytes the copy in memory holds, the mapped file not counted (the memory report).
 pub(crate) fn memory_bytes() -> usize {
     MEM.lock().as_ref().map_or(0, |m| {
-        m.text.capacity()
-            + m.docs.capacity() * size_of::<MemDoc>()
+        m.docs.capacity() * size_of::<MemDoc>()
             + m.docs.iter().map(|d| d.path.capacity()).sum::<usize>()
     })
 }
@@ -593,86 +633,92 @@ pub(crate) fn preload() {
 }
 
 fn load_mem(path: &Path) -> Option<Mem> {
-    let file = File::open(path).ok()?;
+    let file = File::open(current_file(path)).ok()?;
     let meta = file.metadata().ok()?;
     if meta.len() > MEM_CAP {
         return None;
     }
     let stamp = (meta.modified().ok()?, meta.len());
-    read_mem(file, stamp)
-}
-
-/// Reads the index in `file` from front to back, once: the originals are skipped inside the
-/// buffer (`seek` would throw it away and read the next megabyte again for every document).
-fn read_mem(file: impl Read + io::Seek, stamp: (std::time::SystemTime, u64)) -> Option<Mem> {
-    use std::io::Seek;
-    let mut input = BufReader::with_capacity(1 << 20, file);
-    let mut magic = [0u8; MAGIC.len()];
-    input.read_exact(&mut magic).ok()?;
-    if magic != *MAGIC {
-        return None;
-    }
-    let mut text = String::new();
-    let mut docs = Vec::new();
-    let mut body = Vec::new();
-    let mut whole = false;
-    loop {
-        let header = match read_header(&mut input) {
-            Ok(Some(header)) => header,
-            Ok(None) => {
-                // Not cut off inside the last text, which the skip below goes past.
-                whole = input.stream_position().is_ok_and(|at| at == stamp.1);
-                break;
-            }
-            Err(_) => break,
-        };
-        body.resize(header.body_len, 0);
-        if input.read_exact(&mut body).is_err() {
-            break;
-        }
-        let Ok(orig_len) = read_len(&mut input) else {
-            break;
-        };
-        let Ok(orig_pos) = input.stream_position() else {
-            break;
-        };
-        if input.seek_relative(orig_len as i64).is_err() {
-            break;
-        }
-        let start = text.len();
-        text.push_str(&String::from_utf8_lossy(&body));
-        docs.push(MemDoc {
-            path: header.record.path,
-            modified: header.record.modified,
-            size: header.record.size,
-            start,
-            end: text.len(),
-            orig_pos,
-            orig_len,
-        });
-    }
-    // Growing it left up to as much room again.
-    text.shrink_to_fit();
-    docs.shrink_to_fit();
+    // SAFETY: read-only mapping of a file only Arke writes, and never in place: a pass writes a
+    // new file and renames it to the index's other name (see `rebuild_at`), so these bytes don't
+    // change while mapped. The ranges and encoding are checked below, once.
+    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    let (docs, whole) = parse_mem(&map)?;
     Some(Mem {
         stamp,
-        text,
+        file: map,
         docs,
         whole,
     })
 }
 
-/// The original text of one document, when the file is still the one `mem` was read from.
-fn read_original(path: &Path, mem: &Mem, doc: &MemDoc) -> Option<String> {
-    use std::io::{Seek, SeekFrom};
-    if stamp_of(path)? != mem.stamp {
+/// The documents in the index file `bytes`, with whether it is whole (a damaged file is written
+/// again by the next pass). A document whose folded text isn't UTF-8 is left out.
+fn parse_mem(bytes: &[u8]) -> Option<(Vec<MemDoc>, bool)> {
+    let mut input = io::Cursor::new(bytes);
+    let mut magic = [0u8; MAGIC.len()];
+    input.read_exact(&mut magic).ok()?;
+    if magic != *MAGIC {
         return None;
     }
-    let mut file = File::open(path).ok()?;
-    file.seek(SeekFrom::Start(doc.orig_pos)).ok()?;
-    let mut orig = vec![0u8; doc.orig_len];
-    file.read_exact(&mut orig).ok()?;
-    Some(String::from_utf8_lossy(&orig).into_owned())
+    let len = bytes.len() as u64;
+    let mut docs = Vec::new();
+    let mut whole = false;
+    loop {
+        let header = match read_header(&mut input) {
+            Ok(Some(header)) => header,
+            Ok(None) => {
+                whole = true;
+                break;
+            }
+            Err(_) => break,
+        };
+        let start = input.position();
+        let Some(end) = start.checked_add(header.body_len as u64).filter(|&e| e <= len) else {
+            break;
+        };
+        input.set_position(end);
+        let Ok(orig_len) = read_len(&mut input) else {
+            break;
+        };
+        let orig_pos = input.position();
+        if orig_pos.checked_add(orig_len as u64).is_none_or(|e| e > len) {
+            break;
+        }
+        input.set_position(orig_pos + orig_len as u64);
+        let (start, end) = (start as usize, end as usize);
+        if std::str::from_utf8(&bytes[start..end]).is_err() {
+            continue;
+        }
+        docs.push(MemDoc {
+            path: header.record.path,
+            modified: header.record.modified,
+            size: header.record.size,
+            start,
+            end,
+            orig_pos,
+            orig_len,
+        });
+    }
+    docs.shrink_to_fit();
+    Some((docs, whole))
+}
+
+impl Mem {
+    /// The folded text of `doc`, one of this file's documents.
+    fn text(&self, doc: &MemDoc) -> &str {
+        let bytes = &self.file[doc.start..doc.end];
+        debug_assert!(std::str::from_utf8(bytes).is_ok());
+        // SAFETY: `parse_mem` kept only documents whose range is inside the file and UTF-8, and
+        // the mapped bytes don't change (see `load_mem`).
+        unsafe { std::str::from_utf8_unchecked(bytes) }
+    }
+}
+
+/// The original text of one document (the mapped file holds it).
+fn read_original(mem: &Mem, doc: &MemDoc) -> String {
+    let at = doc.orig_pos as usize;
+    String::from_utf8_lossy(&mem.file[at..at + doc.orig_len]).into_owned()
 }
 
 /// [`search`] over the in-memory copy: no disk but the few snippets.
@@ -684,7 +730,7 @@ fn search_mem(mem: &Mem, words: &[String], limit: usize, cancel: &AtomicBool) ->
         if phrased.len() >= limit || cancel.load(Ordering::Relaxed) {
             break;
         }
-        let text = &mem.text[doc.start..doc.end];
+        let text = mem.text(doc);
         if !words.iter().all(|w| text.contains(w.as_str())) {
             continue;
         }
@@ -701,16 +747,12 @@ fn search_mem(mem: &Mem, words: &[String], limit: usize, cancel: &AtomicBool) ->
     }
     phrased.extend(scattered);
     phrased.truncate(limit);
-    let path = index_path();
     phrased
         .into_iter()
         .map(|(doc, at)| {
-            let folded = &mem.text[doc.start..doc.end];
+            let folded = mem.text(doc);
             let folded_pos = folded[..at].chars().count();
-            let snippet = path
-                .as_deref()
-                .and_then(|p| read_original(p, mem, doc))
-                .map_or_else(|| snippet(folded, folded_pos), |orig| snippet(&orig, folded_pos));
+            let snippet = snippet(&read_original(mem, doc), folded_pos);
             ContentHit {
                 path: PathBuf::from(&doc.path),
                 size: doc.size,
@@ -736,7 +778,7 @@ pub(crate) fn search(query: &str, limit: usize, cancel: &AtomicBool) -> Vec<Cont
         return search_mem(&mem, &words, limit, cancel);
     }
     // Not loaded yet (or too big for memory): stream the file.
-    let Ok(file) = File::open(path) else {
+    let Ok(file) = File::open(current_file(&path)) else {
         return Vec::new();
     };
     let mut input = BufReader::with_capacity(1 << 20, file);
@@ -877,27 +919,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Counts the bytes read from the file under a `BufReader`.
-    struct Counted<R>(R, std::rc::Rc<std::cell::Cell<u64>>);
-
-    impl<R: Read> Read for Counted<R> {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            let n = self.0.read(buf)?;
-            self.1.set(self.1.get() + n as u64);
-            Ok(n)
-        }
-    }
-
-    impl<R: io::Seek> io::Seek for Counted<R> {
-        fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
-            self.0.seek(to)
-        }
-    }
-
-    /// Skipping each document's original used to throw the buffer away: 1,500 documents cost
-    /// 1.6 GB of reads for a 114 MB file.
     #[test]
-    fn loading_reads_the_file_once() {
+    fn mapping_finds_every_document_and_knows_a_cut_file() {
         let orig = "hợp đồng thuê nhà ".repeat(500);
         let folded = fold(&orig);
         let mut bytes = MAGIC.to_vec();
@@ -905,23 +928,55 @@ mod tests {
             let path = format!(r"C:\d\{i}.txt");
             write_record(&mut bytes, &path, 1, 2, folded.as_bytes(), orig.as_bytes()).unwrap();
         }
-        let len = bytes.len() as u64;
-        let read = std::rc::Rc::new(std::cell::Cell::new(0));
-        let file = Counted(io::Cursor::new(&bytes), std::rc::Rc::clone(&read));
-        let mem = read_mem(file, (std::time::SystemTime::UNIX_EPOCH, len)).unwrap();
-        assert_eq!(mem.docs.len(), 400);
-        assert!(mem.whole);
-        assert!(read.get() <= len, "read {} of {len} bytes", read.get());
-        let last = &mem.docs[399];
+        // Folded text that isn't UTF-8: left out, the rest still whole.
+        write_record(&mut bytes, r"C:\d\bad.txt", 1, 2, &[0xFF, 0xFE], b"x").unwrap();
+        let (docs, whole) = parse_mem(&bytes).unwrap();
+        assert_eq!(docs.len(), 400);
+        assert!(whole);
+        let last = &docs[399];
         let at = last.orig_pos as usize;
         assert_eq!(&bytes[at..at + last.orig_len], orig.as_bytes());
+        assert_eq!(&bytes[last.start..last.end], folded.as_bytes());
 
         // Cut off anywhere: known, so the next pass writes it again.
-        for cut in [1, orig.len() + 2, orig.len() + folded.len()] {
+        let bad = 4 + r"C:\d\bad.txt".len() + 16 + 4 + 2 + 4 + 1;
+        assert!(parse_mem(&bytes[..bytes.len() - bad]).unwrap().1);
+        for cut in [1, bad + 1, bad + orig.len() + 2, bad + orig.len() + 4 + folded.len()] {
             let part = &bytes[..bytes.len() - cut];
-            let mem = read_mem(io::Cursor::new(part), (std::time::SystemTime::UNIX_EPOCH, part.len() as u64));
-            assert!(!mem.unwrap().whole, "{cut} bytes missing");
+            assert!(!parse_mem(part).unwrap().1, "{cut} bytes missing");
         }
+        assert!(parse_mem(b"not an index").is_none());
+    }
+
+    /// The copy in memory maps the file, and Windows doesn't replace a mapped file: a pass writes
+    /// the other one, which is then the index.
+    #[test]
+    fn a_pass_writes_the_file_not_mapped() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(docs.join("a.txt"), "hợp đồng thuê nhà").unwrap();
+        let index = dir.path().join("content.bin");
+        let folders = [docs.clone()];
+        assert!(rebuild_at(&index, &folders, None).unwrap());
+        let first = current_file(&index);
+        let mem = load_mem(&index).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(docs.join("b.txt"), "hợp đồng lao động").unwrap();
+        assert!(rebuild_at(&index, &folders, Some(&mem)).unwrap(), "written while mapped");
+        assert_ne!(current_file(&index), first);
+        // The mapped copy still reads the old file.
+        assert_eq!(search_mem(&mem, &words("hop dong"), 9, &AtomicBool::new(false)).len(), 1);
+        drop(mem);
+        assert_eq!(names(&index, "hop dong"), ["a.txt", "b.txt"]);
+        // And back to the first name, the old file going.
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(docs.join("c.txt"), "hợp đồng mới").unwrap();
+        let mem = load_mem(&index).unwrap();
+        assert!(rebuild_at(&index, &folders, Some(&mem)).unwrap());
+        drop(mem);
+        assert_eq!(current_file(&index), first);
+        assert_eq!(names(&index, "hop dong"), ["a.txt", "b.txt", "c.txt"]);
     }
 
     /// One pass over `folders`: whether it wrote the index at `path`.
@@ -981,8 +1036,9 @@ mod tests {
             assert!(!pass(&index, &folders, in_memory));
 
             // Damaged: written again, whole.
-            let bytes = std::fs::read(&index).unwrap();
-            std::fs::write(&index, &bytes[..bytes.len() - 3]).unwrap();
+            let current = current_file(&index);
+            let bytes = std::fs::read(&current).unwrap();
+            std::fs::write(&current, &bytes[..bytes.len() - 3]).unwrap();
             assert!(pass(&index, &folders, in_memory), "a damaged file");
             assert_eq!(names(&index, "hoa don"), ["a.txt"]);
             assert_eq!(names(&index, "hop dong"), ["c.txt"]);
