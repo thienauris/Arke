@@ -10,6 +10,9 @@
 //! before the next key the user presses: it is quick (the engine and one SendInput).
 //! Events carrying [`send::TAG`] are Typing's own and pass straight through; keys injected by
 //! anything else (remote desktops, remappers, the self-test) are typed keys like any other.
+//! While some of Typing's own events are still on their way, a key the user types is ahead of
+//! them in the input stream: it is swallowed and sent again behind them ([`send::in_flight`]),
+//! and the modifiers are followed from the events ([`ModTrack`]), as the keyboard's state lags.
 //!
 //! While a game or another full-screen app is in front the hooks are removed outright (watched
 //! every 500 ms, see `apps::hook_off`), so its keys never pass through this process.
@@ -382,6 +385,65 @@ const MOD_KEYS: [(u32, u32); 8] = [
     (VK_LWIN, VK_LWIN),
     (VK_RWIN, VK_RWIN),
 ];
+
+/// The modifiers and Caps Lock as the input stream has them at the event the hook is looking at.
+///
+/// The keyboard's own state (GetAsyncKeyState) is the state after the last event Windows has
+/// finished with. While Typing's events are on their way the hook swallows the user's keys and
+/// sends them again behind them (`send::in_flight`), so a Shift pressed meanwhile is not yet in
+/// the keyboard's state when the next letter reaches the hook: a capital came out small, and a
+/// batch built for "no Shift held" pressed and released a Shift the user was holding. So the hook
+/// follows the keys itself from the events it sees, and takes the keyboard's word for them
+/// whenever nothing of Typing's is on its way (which also forgets releases it never saw).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ModTrack {
+    /// [`mod_bit`]s of the modifiers down.
+    held: u8,
+    caps: bool,
+    /// Caps Lock is down (its auto-repeat toggles nothing).
+    caps_down: bool,
+}
+
+impl ModTrack {
+    /// The keyboard's state, when it can be trusted: `down` for each of [`MOD_KEYS`]' side keys,
+    /// and Caps Lock's toggle.
+    pub fn sync(&mut self, down: impl Fn(u32) -> bool, caps: bool) {
+        self.held = 0;
+        for (i, (side, _)) in MOD_KEYS.iter().enumerate() {
+            if down(*side) {
+                self.held |= 1 << i;
+            }
+        }
+        self.caps = caps;
+    }
+
+    /// A key event of the user's.
+    pub fn feed(&mut self, vk: u32, down: bool) {
+        let bit = mod_bit(vk);
+        if bit != 0 {
+            if down { self.held |= bit } else { self.held &= !bit }
+        } else if vk == VK_CAPITAL {
+            if down && !self.caps_down {
+                self.caps = !self.caps;
+            }
+            self.caps_down = down;
+        }
+    }
+
+    pub fn mods(&self) -> Mods {
+        Mods {
+            shift: self.held & (L_SHIFT | R_SHIFT) != 0,
+            caps: self.caps,
+            ctrl: self.held & (L_CTRL | R_CTRL) != 0,
+            alt: self.held & (L_ALT | R_ALT) != 0,
+            win: self.held & (L_WIN | R_WIN) != 0,
+        }
+    }
+
+    pub fn shift(&self) -> send::Shift {
+        send::Shift { left: self.held & L_SHIFT != 0, right: self.held & R_SHIFT != 0 }
+    }
+}
 
 /// Codes that are no key at all: what some keyboards and drivers send for Fn and the like, and
 /// the "mask" key programs inject so that a lone Alt or Win does nothing. They never spoil a tap.
@@ -776,7 +838,9 @@ mod win {
 
     use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::SystemInformation::GetTickCount;
-    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, GetLastInputInfo, LASTINPUTINFO,
     };
@@ -824,6 +888,7 @@ mod win {
 
     thread_local! {
         static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+        static TRACK: std::cell::Cell<ModTrack> = const { std::cell::Cell::new(ModTrack { held: 0, caps: false, caps_down: false }) };
     }
 
     /// Installs the hook and starts typing with `opts`. A second call only applies `opts`.
@@ -920,6 +985,9 @@ mod win {
         // Every key press waits for this thread, also while Arke has no window and the rest of
         // it is throttled.
         crate::platform::sys::refuse_thread_throttling();
+        // Every key waits for this thread: it goes first, also when every core is busy.
+        // SAFETY: the current thread's pseudo handle.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
         let mut msg = MSG::default();
         // SAFETY: a valid out pointer; the call gives this thread its message queue, so that
         // `stop` can post to it from now on.
@@ -989,19 +1057,17 @@ mod win {
         LAST_SEEN.store(unsafe { GetTickCount() }, Ordering::Relaxed);
     }
 
-    fn down(vk: u32) -> bool {
-        key_down(vk)
-    }
-
-    fn mods() -> Mods {
-        Mods {
-            shift: down(VK_SHIFT),
+    /// Follows the modifiers through one event of the user's (see [`ModTrack`]).
+    fn track(vk: u32, is_down: bool, flight: bool) -> ModTrack {
+        let mut t = TRACK.get();
+        if !flight {
             // SAFETY: reads the keyboard state; the low bit is the toggle.
-            caps: unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0,
-            ctrl: down(VK_CONTROL),
-            alt: down(VK_MENU),
-            win: down(VK_LWIN) || down(VK_RWIN),
+            let caps = unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0;
+            t.sync(key_down, caps);
         }
+        t.feed(vk, is_down);
+        TRACK.set(t);
+        t
     }
 
     unsafe extern "system" fn keyboard_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -1013,25 +1079,37 @@ mod win {
         seen();
         // SAFETY: for HC_ACTION Windows passes a KBDLLHOOKSTRUCT that lives for this call.
         let k = unsafe { &*(l.0 as *const KbdLlHook) };
-        if k.extra == send::TAG {
-            return pass(); // Typing's own backspaces and letters
+        if send::is_ours(k.extra) {
+            send::arrived(k.extra);
+            return pass(); // Typing's own backspaces and letters, and the keys it sent again
         }
         let began = Instant::now();
         REAL_EVENTS.fetch_add(1, Ordering::Relaxed);
         // SAFETY: no arguments.
-        let queued = unsafe { GetTickCount() }.wrapping_sub(k.time);
+        let now = unsafe { GetTickCount() };
+        let queued = now.wrapping_sub(k.time);
         if queued < u32::MAX / 2 {
             WORST_QUEUE_MS.fetch_max(queued, Ordering::Relaxed);
         }
         let message = w.0 as u32;
         let is_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let raw = Raw { vk: k.vk, scan: k.scan, extended: k.flags & LLKHF_EXTENDED != 0 };
-        let eaten = with_state(false, |st| st.on_key(raw, is_down, k.time, mods));
+        let tracked = track(k.vk, is_down, send::in_flight(now));
+        send::set_held_shift(tracked.shift());
+        let eaten = with_state(false, |st| st.on_key(raw, is_down, k.time, || tracked.mods()));
+        // Typing's events still on their way are behind this key in the input stream: it would
+        // land before them. It goes again, behind them.
+        let resent = !eaten
+            && send::in_flight(now)
+            && send::resend(k.vk as u16, k.scan as u16, raw.extended, !is_down);
+        if resent {
+            RESENT.fetch_add(1, Ordering::Relaxed);
+        }
         let micros = began.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         if book_call(micros) {
             log::warn!("typing: a key took {} ms in the hook (vk {:#x})", micros / 1000, k.vk);
         }
-        if eaten { LRESULT(1) } else { pass() }
+        if eaten || resent { LRESULT(1) } else { pass() }
     }
 
     unsafe extern "system" fn mouse_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -1041,7 +1119,7 @@ mod win {
             if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
                 // SAFETY: for HC_ACTION Windows passes an MSLLHOOKSTRUCT that lives for this call.
                 let m = unsafe { &*(l.0 as *const MsLlHook) };
-                if m.extra != send::TAG {
+                if !send::is_ours(m.extra) {
                     with_state((), |st| st.on_click());
                 }
             }
@@ -1059,18 +1137,8 @@ fn key_down(vk: u32) -> bool {
 
 #[cfg(windows)]
 fn send_mask() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
-    };
-    let event = |flags: KEYBD_EVENT_FLAGS| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(VK_MASK as u16), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: send::TAG },
-        },
-    };
-    let events = [event(KEYBD_EVENT_FLAGS(0)), event(KEYEVENTF_KEYUP)];
-    // SAFETY: whole INPUT structs and their size.
-    unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
+    let vk = VK_MASK as u16;
+    send::send_events(&[send::Event::Key { vk, up: false }, send::Event::Key { vk, up: true }]);
 }
 
 #[cfg(not(windows))]
@@ -1875,6 +1943,65 @@ mod tests {
         assert!(hooks_look_dead(DEAD_MS + 5, u32::MAX - 5));
         assert!(!hooks_look_dead(5, u32::MAX - 5));
         assert!(!hooks_look_dead(u32::MAX - 5, 5));
+    }
+
+    #[test]
+    fn modifiers_are_followed_through_the_events() {
+        let mut t = ModTrack::default();
+        t.feed(LSHIFT, true);
+        assert!(t.mods().shift);
+        assert_eq!(t.shift(), send::Shift { left: true, right: false });
+        // A letter changes nothing; its auto-repeat neither.
+        t.feed(KEY_A, true);
+        t.feed(KEY_A, true);
+        assert_eq!(t.mods(), SHIFT);
+        t.feed(RSHIFT, true);
+        t.feed(LSHIFT, false);
+        assert!(t.mods().shift);
+        assert_eq!(t.shift(), send::Shift { left: false, right: true });
+        t.feed(RSHIFT, false);
+        assert_eq!(t.mods(), PLAIN);
+        // The plain codes an injected key may carry.
+        t.feed(0x10, true);
+        t.feed(0x11, true);
+        assert_eq!(t.mods(), Mods { shift: true, ctrl: true, ..PLAIN });
+        t.feed(0x10, false);
+        t.feed(0x11, false);
+        t.feed(LALT, true);
+        t.feed(0x5C, true);
+        assert_eq!(t.mods(), Mods { alt: true, win: true, ..PLAIN });
+        t.feed(LALT, false);
+        t.feed(0x5C, false);
+        // Caps Lock toggles on its press, not on its repeat or release.
+        t.feed(0x14, true);
+        t.feed(0x14, true);
+        t.feed(0x14, false);
+        assert_eq!(t.mods(), CAPS);
+        t.feed(0x14, true);
+        t.feed(0x14, false);
+        assert_eq!(t.mods(), PLAIN);
+    }
+
+    #[test]
+    fn the_keyboard_state_overrides_what_was_followed() {
+        let mut t = ModTrack::default();
+        // A release the hook never saw (an elevated window had the keyboard).
+        t.feed(LCTRL, true);
+        t.sync(|vk| vk == RSHIFT, true);
+        assert_eq!(t.mods(), Mods { shift: true, caps: true, ..PLAIN });
+        assert_eq!(t.shift(), send::Shift { left: false, right: true });
+        t.sync(|_| false, false);
+        assert_eq!(t.mods(), PLAIN);
+        // Every side key is asked.
+        let asked = std::cell::RefCell::new(Vec::new());
+        t.sync(
+            |vk| {
+                asked.borrow_mut().push(vk);
+                false
+            },
+            false,
+        );
+        assert_eq!(asked.into_inner(), [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C]);
     }
 
     #[test]

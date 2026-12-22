@@ -11,10 +11,102 @@
 //! Nothing here blocks: the only wait (putting the clipboard back after a paste) runs on a
 //! thread of its own, so `replace` may be called from the hook thread.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-/// `dwExtraInfo` of every event Typing injects ("ARKE"). The hook must let these through.
+use parking_lot::Mutex;
+
+/// `dwExtraInfo` of every event Typing injects ("ARKE"), in its low 32 bits; the high 32 bits
+/// number the event (see [`Flight`]). The hook must let these through.
 pub(crate) const TAG: usize = 0x4152_4B45;
+
+/// Whether an event's `dwExtraInfo` says it is one of Typing's own.
+pub(crate) fn is_ours(extra: usize) -> bool {
+    extra as u64 & 0xFFFF_FFFF == TAG as u64
+}
+
+fn number_of(extra: usize) -> u32 {
+    (extra as u64 >> 32) as u32
+}
+
+fn extra_for(number: u32) -> usize {
+    (TAG as u64 | u64::from(number) << 32) as usize
+}
+
+/// Typing's own events that are on their way: injected, not yet seen by the hook.
+///
+/// The keys of one replacement go in as one `SendInput` batch, but a key the user presses while
+/// that batch is still queued (fast typing, two or three keys rolled over, a busy machine) can
+/// be ahead of it: its letter would land before the backspaces that were meant for the word in
+/// front of it ("gox" + "a" typed in a burst came out as "goaõ"-like mixes). So every event
+/// carries a number, the hook says which one it saw last ([`arrived`]), and while the last one
+/// sent has not come by ([`in_flight`]) the hook swallows the user's keys and sends them again
+/// behind the batch ([`resend`]), in the order they came. The same is done by UniKey and
+/// OpenKey, which queue keys typed during their own sending.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Flight {
+    /// The number of the last event sent, and of the last one the hook saw.
+    sent: u32,
+    seen: u32,
+    /// When the last one was sent (tick count, ms).
+    sent_at: u32,
+}
+
+/// An event that does not come by in this long is taken as lost (another hook swallowed it).
+pub(crate) const STALE_MS: u32 = 500;
+
+impl Flight {
+    /// Numbers `n` events about to be sent at `now`; returns the first. Booked before they go
+    /// in: the hook may be called while `SendInput` runs.
+    pub(crate) fn reserve(&mut self, n: u32, now: u32) -> u32 {
+        let first = self.sent.wrapping_add(1);
+        if n > 0 {
+            self.sent = first.wrapping_add(n - 1);
+            self.sent_at = now;
+        }
+        first
+    }
+
+    /// Only `count` of the `n` events from `first` went in.
+    pub(crate) fn went_in(&mut self, first: u32, n: u32, count: u32) {
+        if count < n {
+            self.sent = first.wrapping_add(count).wrapping_sub(1);
+        }
+    }
+
+    pub(crate) fn arrived(&mut self, number: u32) {
+        self.seen = number;
+    }
+
+    pub(crate) fn busy(&self, now: u32) -> bool {
+        self.sent != self.seen && now.wrapping_sub(self.sent_at) < STALE_MS
+    }
+}
+
+static FLIGHT: Mutex<Flight> = Mutex::new(Flight { sent: 0, seen: 0, sent_at: 0 });
+
+/// The hook saw one of Typing's own events.
+pub(crate) fn arrived(extra: usize) {
+    FLIGHT.lock().arrived(number_of(extra));
+}
+
+/// Some of Typing's own events are still on their way (`now`: the tick count).
+pub(crate) fn in_flight(now: u32) -> bool {
+    FLIGHT.lock().busy(now)
+}
+
+/// The Shift keys held at the point of the input stream where the next batch goes in, as the
+/// hook follows them; unknown (the keyboard is asked) until the hook says.
+static HELD_SHIFT: AtomicU8 = AtomicU8::new(0);
+const SHIFT_KNOWN: u8 = 4;
+
+pub(crate) fn set_held_shift(shift: Shift) {
+    HELD_SHIFT.store(SHIFT_KNOWN | u8::from(shift.left) | u8::from(shift.right) << 1, Ordering::Relaxed);
+}
+
+fn known_shift() -> Option<Shift> {
+    let bits = HELD_SHIFT.load(Ordering::Relaxed);
+    (bits & SHIFT_KNOWN != 0).then_some(Shift { left: bits & 1 != 0, right: bits & 2 != 0 })
+}
 
 /// True while [`replace`] is inside `SendInput`.
 static SENDING: AtomicBool = AtomicBool::new(false);
@@ -292,12 +384,32 @@ pub(crate) fn replace_then(backspaces: usize, text: &str, profile: &AppProfile, 
     if strategy == Strategy::Paste && (text.is_empty() || !clipboard::stage(text)) {
         strategy = Strategy::Direct;
     }
-    let mut events = build(backspaces, text, strategy, win::held_shift());
+    let mut events = build(backspaces, text, strategy, known_shift().unwrap_or_else(win::held_shift));
     if let Some(key) = key {
         events.push(Event::Again { key, up: false });
         events.push(Event::Again { key, up: true });
     }
     win::inject(&events)
+}
+
+/// Sends `events` as one batch, numbered for [`in_flight`]. False when not all went in.
+#[cfg(windows)]
+pub(crate) fn send_events(events: &[Event]) -> bool {
+    win::inject(events)
+}
+
+/// A key event of the user's, swallowed by the hook, sent again (tagged) so that it lands
+/// behind Typing's events still on their way. `VK_PACKET` (someone's Unicode character) goes
+/// again as that character.
+#[cfg(windows)]
+pub(crate) fn resend(vk: u16, scan: u16, extended: bool, up: bool) -> bool {
+    const VK_PACKET: u16 = 0xE7;
+    let event = if vk == VK_PACKET {
+        Event::Unicode { unit: scan, up }
+    } else {
+        Event::Again { key: Again { vk, scan, extended }, up }
+    };
+    win::inject(&[event])
 }
 
 /// Arke only types on Windows.
@@ -335,9 +447,11 @@ mod win {
         IsWindowUnicode,
     };
 
-    use super::{Again, Event, SENDING, Shift, TAG, VK_LSHIFT, VK_RSHIFT, scan_of};
+    use windows::Win32::System::SystemInformation::GetTickCount;
 
-    pub(super) fn to_input(event: Event) -> INPUT {
+    use super::{Again, Event, FLIGHT, SENDING, Shift, VK_LSHIFT, VK_RSHIFT, extra_for, scan_of};
+
+    pub(super) fn to_input(event: Event, extra: usize) -> INPUT {
         let (vk, scan, flags) = match event {
             Event::Key { vk, up } | Event::Again { key: Again { vk, .. }, up } => {
                 let (scan, extended) = match event {
@@ -366,22 +480,31 @@ mod win {
                     wScan: scan,
                     dwFlags: KEYBD_EVENT_FLAGS(flags),
                     time: 0,
-                    dwExtraInfo: TAG,
+                    dwExtraInfo: extra,
                 },
             },
         }
     }
 
-    /// The whole batch in one call: Windows guarantees no other input lands inside it.
+    /// The whole batch in one call: Windows guarantees no other input lands inside it. Every
+    /// event is numbered, and the batch booked as on its way (see `Flight`).
     pub(super) fn inject(events: &[Event]) -> bool {
         if events.is_empty() {
             return true;
         }
-        let inputs: Vec<INPUT> = events.iter().copied().map(to_input).collect();
+        let n = events.len() as u32;
+        // SAFETY: no arguments.
+        let first = FLIGHT.lock().reserve(n, unsafe { GetTickCount() });
+        let inputs: Vec<INPUT> = events
+            .iter()
+            .enumerate()
+            .map(|(i, e)| to_input(*e, extra_for(first.wrapping_add(i as u32))))
+            .collect();
         SENDING.store(true, Ordering::Relaxed);
         // SAFETY: a slice of whole INPUT structs and their size.
         let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
         SENDING.store(false, Ordering::Relaxed);
+        FLIGHT.lock().went_in(first, n, sent);
         sent as usize == inputs.len()
     }
 
@@ -865,6 +988,70 @@ mod tests {
     }
 
     #[test]
+    fn own_events_are_told_by_the_tag_whatever_their_number() {
+        for n in [0, 1, 0x1234, u32::MAX] {
+            assert!(is_ours(extra_for(n)));
+            assert_eq!(number_of(extra_for(n)), n);
+        }
+        assert!(is_ours(TAG));
+        assert!(!is_ours(0));
+        assert!(!is_ours(0x4152_4B46));
+    }
+
+    #[test]
+    fn a_batch_is_in_flight_until_its_last_event_comes_by() {
+        let mut f = Flight::default();
+        assert!(!f.busy(1000));
+        let first = f.reserve(4, 1000);
+        assert!(f.busy(1000));
+        // The first three come by: still on its way.
+        for n in first..first + 3 {
+            f.arrived(n);
+            assert!(f.busy(1001));
+        }
+        f.arrived(first + 3);
+        assert!(!f.busy(1002));
+        // Two batches: only the last event of the second one ends it.
+        let a = f.reserve(2, 2000);
+        let b = f.reserve(3, 2001);
+        assert_eq!(b, a + 2);
+        f.arrived(a + 1);
+        assert!(f.busy(2002));
+        f.arrived(b + 2);
+        assert!(!f.busy(2003));
+        // Nothing went in: nothing on its way, and the numbers go on from before.
+        let c = f.reserve(5, 3000);
+        f.went_in(c, 5, 0);
+        assert!(!f.busy(3000));
+        assert_eq!(f.reserve(0, 3001), c);
+        // Part of it: the last that went in ends it.
+        let d = f.reserve(5, 4000);
+        f.went_in(d, 5, 2);
+        f.arrived(d + 1);
+        assert!(!f.busy(4001));
+    }
+
+    #[test]
+    fn a_lost_event_stops_counting_after_a_while() {
+        let mut f = Flight::default();
+        let first = f.reserve(2, 10_000);
+        f.arrived(first);
+        assert!(f.busy(10_000 + STALE_MS - 1));
+        assert!(!f.busy(10_000 + STALE_MS));
+        // The tick count wraps.
+        let mut f = Flight::default();
+        f.reserve(1, u32::MAX - 10);
+        assert!(f.busy(5));
+        assert!(!f.busy(STALE_MS));
+        // The numbers wrap too.
+        let mut f = Flight { sent: u32::MAX - 1, seen: u32::MAX - 1, sent_at: 0 };
+        assert_eq!(f.reserve(3, 100), u32::MAX);
+        assert_eq!(f.sent, 1);
+        f.arrived(1);
+        assert!(!f.busy(101));
+    }
+
+    #[test]
     fn the_keys_used_have_scan_codes() {
         for vk in [VK_BACK, VK_RETURN, VK_LEFT, VK_V, VK_LSHIFT, VK_RSHIFT, VK_LCONTROL] {
             assert_ne!(scan_of(vk).0, 0, "{vk:#x}");
@@ -887,12 +1074,13 @@ mod tests {
             events.push(Event::Again { key, up: false });
             events.push(Event::Again { key, up: true });
         }
-        for event in events {
-            let input = win::to_input(event);
+        for (i, event) in events.into_iter().enumerate() {
+            let input = win::to_input(event, extra_for(i as u32 + 7));
             assert_eq!(input.r#type, INPUT_KEYBOARD);
             // SAFETY: a keyboard input, so `ki` is the live field.
             let ki = unsafe { input.Anonymous.ki };
-            assert_eq!(ki.dwExtraInfo, TAG, "{event:?}");
+            assert!(is_ours(ki.dwExtraInfo), "{event:?}");
+            assert_eq!(number_of(ki.dwExtraInfo), i as u32 + 7);
             let has = |flag: u32| ki.dwFlags.0 & flag != 0;
             match event {
                 Event::Key { vk, up } => {
