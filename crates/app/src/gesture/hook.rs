@@ -215,6 +215,7 @@ mod win {
         // Every mouse event waits for this thread, also while Arke has no window and the rest
         // of it is throttled.
         crate::platform::sys::refuse_thread_throttling();
+        crate::perf_probe::hook_thread();
         ON_STROKE.with(|c| *c.borrow_mut() = Some(tx));
         TRAIL.with(|c| *c.borrow_mut() = Trail::create());
         let mut hook: Option<HHOOK> = install();
@@ -261,7 +262,7 @@ mod win {
             return pass();
         }
         let m = unsafe { &*(l.0 as *const MsLlHook) };
-        if m.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED) != 0 {
+        if m.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED) != 0 && !crate::perf_probe::take_injected() {
             return pass();
         }
         let w = w.0 as u32;

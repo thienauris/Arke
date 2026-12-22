@@ -1,0 +1,82 @@
+name: perf-probe
+
+# What each of the fork's features costs the machine (branch hd/perf-probe only, not for main):
+# one Arke build, then one runner per scenario. Runner numbers are not the owner's PC's: compare
+# scenarios with `base` and with each job's own `noarke_*` lines.
+on:
+  push:
+    branches: [hd/perf-probe]
+
+permissions:
+  contents: read
+
+concurrency:
+  # The code before the fixes and the one after are measured at the same time.
+  group: perf-probe-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # First: it takes seconds, and a mistake in it shows before the long build.
+      - name: build the probe
+        working-directory: tools/perf-probe
+        run: cargo build --release
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: hd-build
+          save-if: false
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: build arke.exe
+        env:
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
+        run: cargo build --release -p arke-app --bin arke
+      - shell: bash
+        run: mkdir out && cp target/release/arke.exe tools/perf-probe/target/release/perf-probe.exe out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-exes
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+
+  measure:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario:
+          - ram
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: perf-exes
+          path: C:\perf
+      - name: measure
+        shell: pwsh
+        run: |
+          # No firewall prompt may take the focus while keys are typed.
+          netsh advfirewall firewall add rule name=arke dir=in action=allow program=C:\perf\arke.exe | Out-Null
+          $p = Start-Process C:\perf\perf-probe.exe -ArgumentList 'C:\perf\arke.exe', '${{ matrix.scenario }}', 'C:\perf\out' -PassThru -NoNewWindow -RedirectStandardError C:\perf\err.txt
+          if (-not $p.WaitForExit(4200000)) { $p.Kill(); Write-Output '::error::probe hung' }
+          Get-Content C:\perf\err.txt
+          if (-not (Select-String -Path C:\perf\out\metrics.tsv -Pattern '^done' -Quiet)) { Write-Output '::error::probe did not finish'; exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-${{ matrix.scenario }}
+          path: C:\perf\out
+          retention-days: 30

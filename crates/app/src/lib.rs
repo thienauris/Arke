@@ -112,6 +112,7 @@ mod op_queue;
 mod open_request;
 mod page_filter;
 mod palette;
+mod perf_probe;
 pub mod phone;
 // Where Arke keeps its files; part of the platform layer (`platform/src/paths.rs`)
 use platform::paths;
@@ -589,17 +590,30 @@ fn app_main(mut args: Args) {
         if resident && bench.is_none() {
             install_tray(cx, &services, &store);
             // The command palette key (ported from Tinycast); only the resident Arke owns it.
-            launcher::init(cx, &services);
+            if perf_probe::on("launcher") {
+                launcher::init(cx, &services);
+            }
             // Shot's keys (Print, Ctrl+Print); only the resident Arke owns them.
             shot::set_services(services.clone());
             shot::wire_up(cx);
-            shot::init(cx);
+            if perf_probe::on("shot") {
+                shot::init(cx);
+            }
             // Clip's edge panel and its key (Alt+C); only the resident Arke shows it.
-            clip::init(cx, &services);
+            if perf_probe::on("clip") {
+                clip::init(cx, &services);
+            }
             // Gestures: the mouse hook (a button drawn as a stroke) and its actions.
-            gesture::app::init(cx);
+            if perf_probe::on("gesture") {
+                gesture::app::init(cx);
+            }
             // Typing: Vietnamese Telex/VNI in every app, when turned on in Settings > Typing.
-            ime::init(cx);
+            if perf_probe::on("ime") {
+                ime::init(cx);
+            }
+            if perf_probe::listed("phone") {
+                perf_probe::start_phone();
+            }
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);
