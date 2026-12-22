@@ -476,9 +476,9 @@ mod desktop {
             Kind::Notepad => {
                 Takes { arrows: true, home_end: true, enter: true, tab: true, dup: true, erase: true, budget: 240, ..none }
             }
-            // The host's RichEdit is narrow: its rows wrap after a few words, Home and End go to
-            // the row; its copy of the whole text ends with the paragraph mark.
-            Kind::Rich => Takes { arrows: true, enter: true, tab: true, erase: true, budget: 240, ..none },
+            // The host's RichEdit leaves the arrows alone (with or without Typing: they pass the
+            // hook untouched), and its copy of the whole text ends with the paragraph mark.
+            Kind::Rich => Takes { enter: true, tab: true, erase: true, budget: 240, ..none },
             Kind::Web(0) => {
                 Takes { arrows: true, home_end: true, home_end_anywhere: true, dup: true, erase: true, budget: 180, ..none }
             }

@@ -456,6 +456,8 @@ pub(crate) struct ModTrack {
     caps: bool,
     /// Caps Lock is down (its auto-repeat toggles nothing).
     caps_down: bool,
+    /// Backspace is down (see `send::release_held_back`).
+    back: bool,
 }
 
 impl ModTrack {
@@ -468,6 +470,7 @@ impl ModTrack {
                 self.held |= 1 << i;
             }
         }
+        self.back = down(VK_BACK);
         self.caps = caps;
     }
 
@@ -481,6 +484,8 @@ impl ModTrack {
                 self.caps = !self.caps;
             }
             self.caps_down = down;
+        } else if vk == VK_BACK {
+            self.back = down;
         }
     }
 
@@ -492,6 +497,10 @@ impl ModTrack {
             alt: self.held & (L_ALT | R_ALT) != 0,
             win: self.held & (L_WIN | R_WIN) != 0,
         }
+    }
+
+    pub fn back(&self) -> bool {
+        self.back
     }
 
     pub fn shift(&self) -> send::Shift {
@@ -942,7 +951,8 @@ mod win {
 
     thread_local! {
         static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
-        static TRACK: std::cell::Cell<ModTrack> = const { std::cell::Cell::new(ModTrack { held: 0, caps: false, caps_down: false }) };
+        static TRACK: std::cell::Cell<ModTrack> =
+            const { std::cell::Cell::new(ModTrack { held: 0, caps: false, caps_down: false, back: false }) };
     }
 
     /// Installs the hook and starts typing with `opts`. A second call only applies `opts`.
@@ -1129,7 +1139,7 @@ mod win {
             t.sync(key_down, caps);
             TRACK.set(t);
         }
-        send::set_held_shift(t.shift());
+        send::set_held(t.shift(), t.back());
         t.mods()
     }
 
@@ -2067,7 +2077,15 @@ mod tests {
             },
             false,
         );
-        assert_eq!(asked.into_inner(), [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C]);
+        assert_eq!(asked.into_inner(), [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C, 0x08]);
+        // Backspace held, then let go; the keyboard's word for it.
+        t.feed(0x08, true);
+        assert!(t.back());
+        t.feed(0x08, false);
+        assert!(!t.back());
+        t.sync(|vk| vk == 0x08, false);
+        assert!(t.back());
+        assert_eq!(t.mods(), PLAIN);
     }
 
     #[test]

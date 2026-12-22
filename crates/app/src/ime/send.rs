@@ -96,18 +96,30 @@ pub(crate) fn in_flight(now: u32) -> bool {
     FLIGHT.lock().busy(now)
 }
 
-/// The Shift keys held at the point of the input stream where the next batch goes in, as the
-/// hook follows them; unknown (the keyboard is asked) until the hook says.
-static HELD_SHIFT: AtomicU8 = AtomicU8::new(0);
-const SHIFT_KNOWN: u8 = 4;
+/// The Shift keys and Backspace held at the point of the input stream where the next batch
+/// goes in, as the hook follows them; unknown (the keyboard is asked) until the hook says.
+static HELD: AtomicU8 = AtomicU8::new(0);
+const HELD_KNOWN: u8 = 8;
 
-pub(crate) fn set_held_shift(shift: Shift) {
-    HELD_SHIFT.store(SHIFT_KNOWN | u8::from(shift.left) | u8::from(shift.right) << 1, Ordering::Relaxed);
+pub(crate) fn set_held(shift: Shift, back: bool) {
+    let bits = HELD_KNOWN | u8::from(shift.left) | u8::from(shift.right) << 1 | u8::from(back) << 2;
+    HELD.store(bits, Ordering::Relaxed);
 }
 
-fn known_shift() -> Option<Shift> {
-    let bits = HELD_SHIFT.load(Ordering::Relaxed);
-    (bits & SHIFT_KNOWN != 0).then_some(Shift { left: bits & 1 != 0, right: bits & 2 != 0 })
+fn known_held() -> Option<(Shift, bool)> {
+    let bits = HELD.load(Ordering::Relaxed);
+    (bits & HELD_KNOWN != 0).then_some((Shift { left: bits & 1 != 0, right: bits & 2 != 0 }, bits & 4 != 0))
+}
+
+/// A Backspace the user still holds (rolled over into the next key) is let go first when the
+/// batch presses Backspace itself: pressed again on top of the user's, the program takes it for
+/// the key repeating, and Notepad drops a repeat that comes that fast ("Thuow", Backspace held
+/// into "w", "r" gave "Thuử" instead of "Thử"). The user's own release that comes later is a
+/// release of a key that is up, which changes nothing.
+pub(crate) fn release_held_back(events: &mut Vec<Event>, back_held: bool) {
+    if back_held && events.iter().any(|e| *e == Event::Key { vk: VK_BACK, up: false }) {
+        events.insert(0, Event::Key { vk: VK_BACK, up: true });
+    }
 }
 
 /// True while [`replace`] is inside `SendInput`.
@@ -375,20 +387,20 @@ pub(crate) fn replace_then(backspaces: usize, text: &str, profile: &AppProfile, 
         return true;
     }
     // The Shift held at this point of the input stream, as the hook follows it now.
-    let shift = known_shift().unwrap_or_else(win::held_shift);
-    queue(Job::Replace { backspaces, text: text.to_string(), strategy: profile.strategy, key, shift })
+    let (shift, back) = known_held().unwrap_or_else(|| (win::held_shift(), false));
+    queue(Job::Replace { backspaces, text: text.to_string(), strategy: profile.strategy, key, shift, back })
 }
 
 /// What the sender thread is asked to type.
 #[cfg(windows)]
 enum Job {
-    Replace { backspaces: usize, text: String, strategy: Strategy, key: Option<Again>, shift: Shift },
+    Replace { backspaces: usize, text: String, strategy: Strategy, key: Option<Again>, shift: Shift, back: bool },
     Events(Vec<Event>),
 }
 
 /// The events of a replacement, the strategy settled at the moment they are sent.
 #[cfg(windows)]
-fn replacement(backspaces: usize, text: &str, strategy: Strategy, key: Option<Again>, shift: Shift) -> Vec<Event> {
+fn replacement(backspaces: usize, text: &str, strategy: Strategy, key: Option<Again>, shift: Shift, back: bool) -> Vec<Event> {
     let mut strategy = strategy;
     // A window that can't take Unicode characters (see `Strategy::Paste`). ASCII always fits.
     if matches!(strategy, Strategy::Direct | Strategy::SelectLeft | Strategy::EmptyChar)
@@ -402,6 +414,7 @@ fn replacement(backspaces: usize, text: &str, strategy: Strategy, key: Option<Ag
         strategy = Strategy::Direct;
     }
     let mut events = build(backspaces, text, strategy, shift);
+    release_held_back(&mut events, back);
     if let Some(key) = key {
         events.push(Event::Again { key, up: false });
         events.push(Event::Again { key, up: true });
@@ -436,8 +449,8 @@ fn queue(job: Job) -> bool {
                 win::first_in_line();
                 while let Ok(job) = rx.recv() {
                     let events = match job {
-                        Job::Replace { backspaces, text, strategy, key, shift } => {
-                            replacement(backspaces, &text, strategy, key, shift)
+                        Job::Replace { backspaces, text, strategy, key, shift, back } => {
+                            replacement(backspaces, &text, strategy, key, shift, back)
                         }
                         Job::Events(events) => events,
                     };
@@ -1066,6 +1079,26 @@ mod tests {
         }
         assert_eq!(strategy(r"C:\Program Files\Google\Chrome\Application\chrome.exe"), Strategy::SelectLeft);
         assert_eq!(AppProfile::default().strategy, Strategy::Direct);
+    }
+
+    #[test]
+    fn a_backspace_the_user_holds_is_let_go_before_the_batch_presses_it() {
+        let mut events = build(2, "ư", Strategy::Direct, NONE);
+        let plain = events.clone();
+        release_held_back(&mut events, true);
+        assert_eq!(events[0], Event::Key { vk: VK_BACK, up: true });
+        assert_eq!(events[1..], plain[..]);
+        // Not held, or no Backspace in the batch: nothing changes.
+        let mut events = plain.clone();
+        release_held_back(&mut events, false);
+        assert_eq!(events, plain);
+        let mut events = build(0, "a", Strategy::Direct, NONE);
+        release_held_back(&mut events, true);
+        assert_eq!(events, build(0, "a", Strategy::Direct, NONE));
+        // Chromium with one character: the text types over the selection, no Backspace.
+        let mut events = build(1, "õ", Strategy::SelectLeft, NONE);
+        release_held_back(&mut events, true);
+        assert_eq!(events, build(1, "õ", Strategy::SelectLeft, NONE));
     }
 
     #[test]
