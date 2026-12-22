@@ -864,6 +864,8 @@ mod desktop {
         pool: &'a Pool,
         dir: PathBuf,
         traces: usize,
+        /// Targets whose wrong batches were traced, two each.
+        traced: Vec<&'static str>,
         seed: u64,
         deadline: Instant,
         misses: Vec<Miss>,
@@ -918,8 +920,9 @@ mod desktop {
                         tally.kinds.push(kind);
                         // What the hook did with each event, and what the engine said for each
                         // key, before the batch is typed again.
-                        if self.traces < 10 {
+                        if self.traces < 24 && self.traced.iter().filter(|t| **t == target.name).count() < 2 {
                             self.traces += 1;
+                            self.traced.push(target.name);
                             let mut text = format!(
                                 "{} at {}{} (seed {seed})\nwant {want:?}\ngot  {:?}\n\n-- the engine, key by key\n",
                                 target.name,
@@ -1051,7 +1054,7 @@ mod desktop {
             sleep(200);
         }
 
-        let mut run = Run { pool: &pool, dir: dir.clone(), traces: 0, seed, deadline, misses: Vec::new(), rows: Vec::new(), lines: Vec::new(), failed: false, cells: Vec::new() };
+        let mut run = Run { pool: &pool, dir: dir.clone(), traces: 0, traced: Vec::new(), seed, deadline, misses: Vec::new(), rows: Vec::new(), lines: Vec::new(), failed: false, cells: Vec::new() };
         let targets: Vec<&Target> = stage
             .targets
             .iter()
