@@ -70,7 +70,7 @@ pub(crate) fn strokes(keys: &str) -> Result<Vec<Stroke>, String> {
     Ok(out)
 }
 
-fn stroke_for(ch: char) -> Option<Stroke> {
+pub(crate) fn stroke_for(ch: char) -> Option<Stroke> {
     if ch == ' ' {
         return Some(Stroke { vk: VK_SPACE, shift: false });
     }

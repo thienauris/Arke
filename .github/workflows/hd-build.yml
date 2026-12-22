@@ -290,3 +290,57 @@ jobs:
       - name: sccache stats
         if: always()
         run: sccache --show-stats
+
+  # Typing under fast fingers (ime/selftest/stress.rs): 120 ms down to 0-2 ms bursts and
+  # rollover, into every target, then again with every core busy and a big file being copied;
+  # graded to the character, with the hook's time per key. Its own runner, beside the build job.
+  ime-stress:
+    name: ime stress
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: hd-build
+          save-if: false
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: build
+        shell: bash
+        run: |
+          rc=0
+          cargo build --release -p arke-app --bin arke --message-format=short > build.log 2>&1 || rc=$?
+          cat build.log
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^[^ ]+:[0-9]+:[0-9]+: error' build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+            exit "$rc"
+          fi
+      - name: ime stress
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'ime-stress'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $p = Start-Process target/release/arke.exe -ArgumentList '--ime-stress', $out -PassThru
+          if (-not $p.WaitForExit(3300000)) { $p.Kill(); Write-Output '::error::ime stress hung' }
+          $report = Join-Path $out 'stress.txt'
+          if (Test-Path $report) {
+            Get-Content $report -Encoding utf8 | ForEach-Object {
+              Write-Output $_
+              if ($_ -match '^FAIL') { Write-Output "::error::$_" }
+            }
+          } else { Write-Output '::error::ime stress wrote no report' }
+          Get-ChildItem $out -Directory -Filter '*-profile' | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force (Join-Path $out 'load') -ErrorAction SilentlyContinue
+          Remove-Item -Force (Join-Path $out 'ime-selftest-host.exe') -ErrorAction SilentlyContinue
+          if ($p.HasExited) { exit $p.ExitCode } else { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ime-stress
+          path: ${{ runner.temp }}/ime-stress
+          retention-days: 14

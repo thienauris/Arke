@@ -238,6 +238,9 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(ime::selftest::ARG) {
         return ime::selftest::run(args.get(2).cloned());
     }
+    if args.get(1).map(String::as_str) == Some(ime::selftest::STRESS_ARG) {
+        return ime::selftest::stress::run(args.get(2).cloned());
+    }
     if args.get(1).map(String::as_str) == Some(ime::selftest::HOST_ARG) {
         return ime::selftest::run_host(args.get(2).cloned());
     }

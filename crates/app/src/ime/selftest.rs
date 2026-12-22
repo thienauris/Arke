@@ -19,6 +19,7 @@ use super::engine::{self, Session};
 use super::settings::ImeOpts;
 
 pub(crate) mod corpus;
+pub(crate) mod stress;
 #[cfg(windows)]
 mod targets;
 #[cfg(windows)]
@@ -28,6 +29,8 @@ use corpus::{Case, Group};
 
 pub(crate) const ARG: &str = "--ime-selftest";
 pub(crate) const HOST_ARG: &str = "--ime-selftest-host";
+/// `arke.exe --ime-stress <folder>`: fast typing at every speed into every target (`stress.rs`).
+pub(crate) const STRESS_ARG: &str = "--ime-stress";
 
 /// `arke.exe --ime-selftest-host <file>`: the test's own EDIT and RichEdit windows.
 pub(crate) fn run_host(file: Option<String>) -> ExitCode {

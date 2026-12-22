@@ -78,8 +78,78 @@ pub(crate) fn health() -> Health {
     }
 }
 
+/// Hook call times, for the stress test: 10 µs buckets up to 1 ms, then 1 ms buckets up to
+/// 30 ms, then one for everything slower.
+const FINE: usize = 100;
+const COARSE: usize = 30;
+static TIMES: [AtomicU32; FINE + COARSE + 1] = [const { AtomicU32::new(0) }; FINE + COARSE + 1];
+/// Real (not Typing's own) key events the keyboard hook got, and how many were sent again
+/// behind a replacement still on its way (see `send::in_flight`).
+static REAL_EVENTS: AtomicU32 = AtomicU32::new(0);
+static RESENT: AtomicU32 = AtomicU32::new(0);
+/// The longest an event waited between happening and reaching the hook, in ms.
+static WORST_QUEUE_MS: AtomicU32 = AtomicU32::new(0);
+
+fn bucket_of(micros: u32) -> usize {
+    let us = micros as usize;
+    if us < FINE * 10 { us / 10 } else { (FINE + us / 1000 - 1).min(FINE + COARSE) }
+}
+
+/// The upper end of a bucket, in µs.
+fn bucket_top(i: usize) -> u32 {
+    if i < FINE { (i as u32 + 1) * 10 } else if i < FINE + COARSE { (i - FINE + 2) as u32 * 1000 } else { u32::MAX }
+}
+
+/// What the keyboard hook measured since [`reset_timing`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Timing {
+    pub calls: u32,
+    /// Hook call time at the 50th and 99th percentile (bucket tops) and the slowest, in µs.
+    pub p50_us: u32,
+    pub p99_us: u32,
+    pub max_us: u32,
+    pub real_events: u32,
+    pub resent: u32,
+    pub worst_queue_ms: u32,
+}
+
+pub(crate) fn timing() -> Timing {
+    let counts: Vec<u32> = TIMES.iter().map(|c| c.load(Ordering::Relaxed)).collect();
+    let calls: u32 = counts.iter().sum();
+    let at = |q: f64| {
+        let need = ((f64::from(calls) * q).ceil() as u32).max(1);
+        let mut seen = 0;
+        for (i, n) in counts.iter().enumerate() {
+            seen += n;
+            if seen >= need {
+                return bucket_top(i);
+            }
+        }
+        0
+    };
+    Timing {
+        calls,
+        p50_us: if calls == 0 { 0 } else { at(0.5) },
+        p99_us: if calls == 0 { 0 } else { at(0.99) },
+        max_us: SLOWEST_US.load(Ordering::Relaxed),
+        real_events: REAL_EVENTS.load(Ordering::Relaxed),
+        resent: RESENT.load(Ordering::Relaxed),
+        worst_queue_ms: WORST_QUEUE_MS.load(Ordering::Relaxed),
+    }
+}
+
+pub(crate) fn reset_timing() {
+    for c in &TIMES {
+        c.store(0, Ordering::Relaxed);
+    }
+    for c in [&SLOWEST_US, &REAL_EVENTS, &RESENT, &WORST_QUEUE_MS] {
+        c.store(0, Ordering::Relaxed);
+    }
+}
+
 /// Books one keyboard hook call; `true` when it was slow enough to say so.
 fn book_call(micros: u32) -> bool {
+    TIMES[bucket_of(micros)].fetch_add(1, Ordering::Relaxed);
     SLOWEST_US.fetch_max(micros, Ordering::Relaxed);
     let slow = micros > SLOW_MS * 1000;
     if slow {
@@ -947,6 +1017,12 @@ mod win {
             return pass(); // Typing's own backspaces and letters
         }
         let began = Instant::now();
+        REAL_EVENTS.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: no arguments.
+        let queued = unsafe { GetTickCount() }.wrapping_sub(k.time);
+        if queued < u32::MAX / 2 {
+            WORST_QUEUE_MS.fetch_max(queued, Ordering::Relaxed);
+        }
         let message = w.0 as u32;
         let is_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let raw = Raw { vk: k.vk, scan: k.scan, extended: k.flags & LLKHF_EXTENDED != 0 };
@@ -1799,6 +1875,21 @@ mod tests {
         assert!(hooks_look_dead(DEAD_MS + 5, u32::MAX - 5));
         assert!(!hooks_look_dead(5, u32::MAX - 5));
         assert!(!hooks_look_dead(u32::MAX - 5, 5));
+    }
+
+    #[test]
+    fn hook_times_fall_in_their_buckets() {
+        assert_eq!(bucket_of(0), 0);
+        assert_eq!(bucket_of(9), 0);
+        assert_eq!(bucket_of(10), 1);
+        assert_eq!(bucket_of(999), FINE - 1);
+        assert_eq!(bucket_of(1000), FINE);
+        assert_eq!(bucket_of(1999), FINE);
+        assert_eq!(bucket_of(2000), FINE + 1);
+        assert_eq!(bucket_of(10_000_000), FINE + COARSE);
+        for us in [0, 5, 10, 250, 999, 1000, 1500, 29_999, 30_000] {
+            assert!(bucket_top(bucket_of(us)) > us, "{us}");
+        }
     }
 
     #[test]
