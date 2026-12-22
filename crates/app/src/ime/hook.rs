@@ -2,12 +2,12 @@
 //! session wants to hear ([`KeyIn`]) and handed to a [`Typist`]; when the typist replaced the
 //! word itself the key is swallowed, otherwise it goes on to the app untouched.
 //! vnkey and OpenKey (GPL-3.0) were read for the Windows side: the modifiers are asked with
-//! GetAsyncKeyState, Caps Lock with GetKeyState, and the replacement is sent from inside the
-//! hook procedure.
+//! GetAsyncKeyState, Caps Lock with GetKeyState.
 //!
 //! The hook runs on its own thread with a message loop, and everything it keeps is touched only
-//! there. The typist is called inside the hook procedure, so that the keys it sends are queued
-//! before the next key the user presses: it is quick (the engine and one SendInput).
+//! there. The typist is called inside the hook procedure and only queues its replacement: a
+//! sender thread makes the `SendInput` calls (see `send::queue`), so a hook call is the engine
+//! and little else.
 //! Events carrying [`send::TAG`] are Typing's own and pass straight through; keys injected by
 //! anything else (remote desktops, remappers, the self-test) are typed keys like any other.
 //! While some of Typing's own events are still on their way, a key the user types is ahead of
@@ -214,6 +214,10 @@ struct EngineTypist {
 
 impl Typist for EngineTypist {
     fn key(&mut self, key: KeyIn, raw: Raw) -> bool {
+        if send::take_lost() {
+            // A replacement did not go in: the app's word is not the session's.
+            self.session.reset();
+        }
         let out = self.session.key(key);
         if out.is_plain() {
             // Nothing to send: the key passes, or (a key the engine took in without a visible

@@ -44,6 +44,8 @@ fn extra_for(number: u32) -> usize {
 /// OpenKey, which queue keys typed during their own sending.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Flight {
+    /// Jobs handed to the sender thread and not sent yet.
+    queued: u32,
     /// The number of the last event sent, and of the last one the hook saw.
     sent: u32,
     seen: u32,
@@ -78,11 +80,11 @@ impl Flight {
     }
 
     pub(crate) fn busy(&self, now: u32) -> bool {
-        self.sent != self.seen && now.wrapping_sub(self.sent_at) < STALE_MS
+        self.queued > 0 || (self.sent != self.seen && now.wrapping_sub(self.sent_at) < STALE_MS)
     }
 }
 
-static FLIGHT: Mutex<Flight> = Mutex::new(Flight { sent: 0, seen: 0, sent_at: 0 });
+static FLIGHT: Mutex<Flight> = Mutex::new(Flight { queued: 0, sent: 0, seen: 0, sent_at: 0 });
 
 /// The hook saw one of Typing's own events.
 pub(crate) fn arrived(extra: usize) {
@@ -357,9 +359,9 @@ fn set_shift(events: &mut Vec<Event>, shift: Shift, up: bool) {
 
 /// Erases `backspaces` characters before the caret of the focused program and types `text`.
 ///
-/// One `SendInput` call. Returns false when Windows took none or only part of the events
-/// (nothing in front, or the input desktop is locked away); a program running as administrator
-/// drops them without saying so.
+/// One `SendInput` call, made by the sender thread (see [`queue`]): returns false only when that
+/// thread is gone. When Windows takes none or only part of the events (nothing in front, the
+/// input desktop locked away) [`take_lost`] says so at the next key.
 pub(crate) fn replace(backspaces: usize, text: &str, profile: &AppProfile) -> bool {
     replace_then(backspaces, text, profile, None)
 }
@@ -372,7 +374,22 @@ pub(crate) fn replace_then(backspaces: usize, text: &str, profile: &AppProfile, 
     if backspaces == 0 && text.is_empty() && key.is_none() {
         return true;
     }
-    let mut strategy = profile.strategy;
+    // The Shift held at this point of the input stream, as the hook follows it now.
+    let shift = known_shift().unwrap_or_else(win::held_shift);
+    queue(Job::Replace { backspaces, text: text.to_string(), strategy: profile.strategy, key, shift })
+}
+
+/// What the sender thread is asked to type.
+#[cfg(windows)]
+enum Job {
+    Replace { backspaces: usize, text: String, strategy: Strategy, key: Option<Again>, shift: Shift },
+    Events(Vec<Event>),
+}
+
+/// The events of a replacement, the strategy settled at the moment they are sent.
+#[cfg(windows)]
+fn replacement(backspaces: usize, text: &str, strategy: Strategy, key: Option<Again>, shift: Shift) -> Vec<Event> {
+    let mut strategy = strategy;
     // A window that can't take Unicode characters (see `Strategy::Paste`). ASCII always fits.
     if matches!(strategy, Strategy::Direct | Strategy::SelectLeft | Strategy::EmptyChar)
         && !text.is_ascii()
@@ -384,18 +401,68 @@ pub(crate) fn replace_then(backspaces: usize, text: &str, profile: &AppProfile, 
     if strategy == Strategy::Paste && (text.is_empty() || !clipboard::stage(text)) {
         strategy = Strategy::Direct;
     }
-    let mut events = build(backspaces, text, strategy, known_shift().unwrap_or_else(win::held_shift));
+    let mut events = build(backspaces, text, strategy, shift);
     if let Some(key) = key {
         events.push(Event::Again { key, up: false });
         events.push(Event::Again { key, up: true });
     }
-    win::inject(&events)
+    events
 }
 
-/// Sends `events` as one batch, numbered for [`in_flight`]. False when not all went in.
+/// A batch Windows did not take whole since the last call.
+static LOST: AtomicBool = AtomicBool::new(false);
+
+/// Whether a batch went missing since the last call: the word in the app is then not what the
+/// session thinks.
+pub(crate) fn take_lost() -> bool {
+    LOST.load(Ordering::Relaxed) && LOST.swap(false, Ordering::Relaxed)
+}
+
+/// Hands a job to the sender thread, which makes the `SendInput` calls one after the other in
+/// the order they were asked for. The hook procedure only queues: a `SendInput` call takes up
+/// to a millisecond or two, and Windows drops a hook that keeps keys waiting. The job counts as
+/// on its way ([`in_flight`]) from now, so the user's next keys queue behind it.
+#[cfg(windows)]
+fn queue(job: Job) -> bool {
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{Sender, channel};
+    static QUEUE: OnceLock<Option<Sender<Job>>> = OnceLock::new();
+    let tx = QUEUE.get_or_init(|| {
+        let (tx, rx) = channel::<Job>();
+        std::thread::Builder::new()
+            .name("ime-send".into())
+            .spawn(move || {
+                crate::platform::sys::refuse_thread_throttling();
+                win::first_in_line();
+                while let Ok(job) = rx.recv() {
+                    let events = match job {
+                        Job::Replace { backspaces, text, strategy, key, shift } => {
+                            replacement(backspaces, &text, strategy, key, shift)
+                        }
+                        Job::Events(events) => events,
+                    };
+                    if !win::inject(&events, true) {
+                        LOST.store(true, Ordering::Relaxed);
+                    }
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    });
+    let Some(tx) = tx else { return false };
+    FLIGHT.lock().queued += 1;
+    if tx.send(job).is_err() {
+        let mut flight = FLIGHT.lock();
+        flight.queued = flight.queued.saturating_sub(1);
+        return false;
+    }
+    true
+}
+
+/// Sends `events` as one batch, behind everything queued before.
 #[cfg(windows)]
 pub(crate) fn send_events(events: &[Event]) -> bool {
-    win::inject(events)
+    queue(Job::Events(events.to_vec()))
 }
 
 /// A key event of the user's, swallowed by the hook, sent again (tagged) so that it lands
@@ -409,7 +476,7 @@ pub(crate) fn resend(vk: u16, scan: u16, extended: bool, up: bool) -> bool {
     } else {
         Event::Again { key: Again { vk, scan, extended }, up }
     };
-    win::inject(&[event])
+    queue(Job::Events(vec![event]))
 }
 
 /// Arke only types on Windows.
@@ -486,15 +553,29 @@ mod win {
         }
     }
 
+    /// The sender thread goes first, also when every core is busy: the user's keys wait for it.
+    pub(super) fn first_in_line() {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+        // SAFETY: the current thread's pseudo handle.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
+    }
+
     /// The whole batch in one call: Windows guarantees no other input lands inside it. Every
-    /// event is numbered, and the batch booked as on its way (see `Flight`).
-    pub(super) fn inject(events: &[Event]) -> bool {
+    /// event is numbered, and the batch booked as on its way (see `Flight`); `dequeued`: it was
+    /// a queued job, no longer waiting.
+    pub(super) fn inject(events: &[Event], dequeued: bool) -> bool {
+        let n = events.len() as u32;
+        let first = {
+            let mut flight = FLIGHT.lock();
+            if dequeued {
+                flight.queued = flight.queued.saturating_sub(1);
+            }
+            // SAFETY: no arguments.
+            flight.reserve(n, unsafe { GetTickCount() })
+        };
         if events.is_empty() {
             return true;
         }
-        let n = events.len() as u32;
-        // SAFETY: no arguments.
-        let first = FLIGHT.lock().reserve(n, unsafe { GetTickCount() });
         let inputs: Vec<INPUT> = events
             .iter()
             .enumerate()
@@ -1032,6 +1113,20 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_job_is_on_its_way_before_it_is_sent() {
+        let mut f = Flight::default();
+        f.queued = 1;
+        // However long the sender thread takes.
+        assert!(f.busy(0));
+        assert!(f.busy(10 * STALE_MS));
+        f.queued = 0;
+        let first = f.reserve(2, 50);
+        assert!(f.busy(50));
+        f.arrived(first + 1);
+        assert!(!f.busy(51));
+    }
+
+    #[test]
     fn a_lost_event_stops_counting_after_a_while() {
         let mut f = Flight::default();
         let first = f.reserve(2, 10_000);
@@ -1044,7 +1139,7 @@ mod tests {
         assert!(f.busy(5));
         assert!(!f.busy(STALE_MS));
         // The numbers wrap too.
-        let mut f = Flight { sent: u32::MAX - 1, seen: u32::MAX - 1, sent_at: 0 };
+        let mut f = Flight { queued: 0, sent: u32::MAX - 1, seen: u32::MAX - 1, sent_at: 0 };
         assert_eq!(f.reserve(3, 100), u32::MAX);
         assert_eq!(f.sent, 1);
         f.arrived(1);
