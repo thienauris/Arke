@@ -850,6 +850,7 @@ mod win {
         // Every key press waits for this thread, also while Arke has no window and the rest of
         // it is throttled.
         crate::platform::sys::refuse_thread_throttling();
+        crate::perf_probe::hook_thread();
         let mut msg = MSG::default();
         // SAFETY: a valid out pointer; the call gives this thread its message queue, so that
         // `stop` can post to it from now on.
