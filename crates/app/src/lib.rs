@@ -56,6 +56,7 @@ use arke_ui::{
 
 mod add_link;
 mod memory_report;
+mod path_image;
 
 /// Counts the heap for the memory report (`memory_report.rs`).
 #[global_allocator]

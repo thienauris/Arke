@@ -227,7 +227,11 @@ fn picture_box(preview: Option<&PathBuf>, height: Pixels) -> Div {
         .rounded(theme::r_8())
         .bg(theme::wash());
     match preview {
-        Some(path) => frame.child(img(path.clone()).size_full().object_fit(ObjectFit::Contain)),
+        Some(path) => frame.child(
+            img(crate::path_image::source(path.clone(), height * 2.))
+                .size_full()
+                .object_fit(ObjectFit::Contain),
+        ),
         None => frame.child(theme::type_caption(div()).child("Image is gone")),
     }
 }
@@ -244,7 +248,11 @@ fn tile(preview: Option<&PathBuf>, icon: (Icon, Rgba), side: Pixels) -> Div {
         .rounded(theme::r_8())
         .bg(theme::wash());
     match preview {
-        Some(path) => frame.child(img(path.clone()).size_full().object_fit(ObjectFit::Cover)),
+        Some(path) => frame.child(
+            img(crate::path_image::source(path.clone(), side))
+                .size_full()
+                .object_fit(ObjectFit::Cover),
+        ),
         // File type glyphs are drawn for the middle of a page icon, so they get most of the tile.
         None => frame.child(glyph(icon.0, side * 0.8, icon.1)),
     }

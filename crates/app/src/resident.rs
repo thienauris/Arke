@@ -52,6 +52,7 @@ pub(crate) fn enter(cx: &mut App) {
         return;
     }
     crate::media::MediaStore::release_all(cx);
+    crate::path_image::release_all(cx);
     crate::platform::sys::set_background_priority(true);
     log::info!("no window open: freed caches, lowered memory priority, EcoQoS on");
 }

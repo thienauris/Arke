@@ -292,7 +292,8 @@ fn is_app_command(cmd: &Command) -> bool {
 /// An app's icon (a placeholder until the Launcher's scan has made it) and name, in a row.
 fn app_face(app: Option<&AppChoice>, size: f32) -> AnyElement {
     let icon = match app.and_then(|a| a.icon.clone()) {
-        Some(path) => gpui::img(path).size(theme::scaled_px(size)).flex_none().into_any_element(),
+        Some(path) => gpui::img(crate::path_image::source(path, theme::scaled_px(size)))
+            .size(theme::scaled_px(size)).flex_none().into_any_element(),
         None => svg()
             .path(Icon::Window.path())
             .flex_none()

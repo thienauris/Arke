@@ -644,7 +644,7 @@ fn backdrop_layer() -> Option<impl IntoElement> {
             .overflow_hidden()
             .opacity(opacity)
             .child(
-                gpui::img(path)
+                gpui::img(crate::path_image::source(path, gpui::px(1600.)))
                     .size_full()
                     .object_fit(gpui::ObjectFit::Cover),
             ),
