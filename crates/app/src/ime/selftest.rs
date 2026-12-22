@@ -299,18 +299,18 @@ mod desktop {
             &[("hard", ALL)]
         } else {
             match (cadence.name, target.kind) {
-                ("120ms", Kind::Edit) => &[("hard", ALL), ("telex", ALL), ("prose", 40), ("english", 12), ("extra", ALL)],
-                ("120ms", Kind::Rich) => &[("hard", ALL), ("telex", 30)],
-                ("120ms", _) => &[("hard", ALL)],
+                ("120ms", Kind::Edit) => &[("hard", ALL), ("w", ALL), ("telex", ALL), ("prose", 40), ("english", 12), ("extra", ALL)],
+                ("120ms", Kind::Rich) => &[("hard", ALL), ("w", ALL), ("telex", 30)],
+                ("120ms", _) => &[("hard", ALL), ("w", ALL)],
                 ("15ms", Kind::Edit | Kind::Rich | Kind::Notepad) => {
-                    &[("hard", ALL), ("telex", ALL), ("prose", ALL), ("english", ALL), ("extra", ALL)]
+                    &[("hard", ALL), ("w", ALL), ("telex", ALL), ("prose", ALL), ("english", ALL), ("extra", ALL)]
                 }
-                ("15ms", Kind::Bar) => &[("hard", ALL)],
-                ("15ms", _) => &[("hard", ALL), ("telex", ALL), ("english", 12), ("extra", ALL)],
+                ("15ms", Kind::Bar) => &[("hard", ALL), ("w", ALL)],
+                ("15ms", _) => &[("hard", ALL), ("w", ALL), ("telex", ALL), ("english", 12), ("extra", ALL)],
                 (_, Kind::Edit | Kind::Rich) => {
-                    &[("hard", ALL), ("telex", ALL), ("prose", ALL), ("english", ALL), ("extra", ALL)]
+                    &[("hard", ALL), ("w", ALL), ("telex", ALL), ("prose", ALL), ("english", ALL), ("extra", ALL)]
                 }
-                (_, Kind::Web(1)) => &[("hard", ALL)],
+                (_, Kind::Web(1)) => &[("hard", ALL), ("w", ALL)],
                 _ => &[],
             }
         };

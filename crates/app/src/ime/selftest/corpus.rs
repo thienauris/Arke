@@ -70,6 +70,28 @@ khoong?\tkhông?
 (vieetj)\t(việt)
 ";
 
+/// English words a `w` turns Vietnamese while they are typed (`dow` → dơ), typed where an
+/// address bar completes them inline: the owner got `dowwnload` in Thorium's bar. And the Telex
+/// `w` words they must not break.
+const W_WORDS: &str = "\
+download\tdownload
+window\twindow
+show\tshow
+power\tpower
+follow\tfollow
+awesome\tawesome
+away\taway
+new\tnew
+www\twww
+two\ttwo
+town\ttown
+dduowcj\tđược
+nguowif\tngười
+ddaays\tđấy
+thuowr\tthuở
+uw\tư
+";
+
 /// Reported, not graded: what the engine does here is its own choice.
 const EXTRA: &str = "\
 vieetj{esc}\tvieetj
@@ -91,6 +113,7 @@ ok!\tok!
 pub(crate) fn groups() -> Vec<Group> {
     vec![
         Group { name: "hard", gate: true, cases: parse(HARD) },
+        Group { name: "w", gate: true, cases: parse(W_WORDS) },
         Group { name: "telex", gate: true, cases: parse(include_str!("corpus/telex.tsv")) },
         Group { name: "prose", gate: true, cases: parse(include_str!("corpus/prose.tsv")) },
         Group { name: "english", gate: false, cases: parse(include_str!("corpus/english.tsv")) },

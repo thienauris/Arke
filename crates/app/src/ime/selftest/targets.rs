@@ -350,7 +350,10 @@ fn serve_page() -> Option<u16> {
 }
 
 /// The sites typed into each address bar before the test, so the bar completes them inline.
-const SITES: [&str; 4] = ["goviet", "nguyen", "window", "vietnam"];
+/// `download`, `show`, `power`, `follow`, `town`, `away`: English words a `w` turns Vietnamese
+/// while typed, completed inline from the first letters as in the owner's Thorium.
+const SITES: [&str; 10] =
+    ["goviet", "nguyen", "window", "vietnam", "download", "show", "power", "follow", "town", "away"];
 
 /// The window in front.
 pub(crate) fn front() -> isize {

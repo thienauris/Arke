@@ -170,6 +170,37 @@ fn sentences() {
     assert_eq!(telex("dduwowngf 123 "), "đường 123 ");
 }
 
+/// `w` makes ơ/ư/ă inside these words while they are typed (`dow` → dơ); the word ends as the
+/// keys typed, every letter once (the owner saw `dowwnload` in Thorium's address bar).
+#[test]
+fn english_words_with_a_w_end_as_typed() {
+    for word in [
+        "download", "window", "show", "power", "follow", "awesome", "away", "new", "www", "two",
+        "town",
+    ] {
+        assert_eq!(telex(&format!("{word} ")), format!("{word} "), "{word} then Space");
+        assert_eq!(telex(&format!("{word}.")), format!("{word}."), "{word} then a full stop");
+    }
+    assert_eq!(telex("download window show "), "download window show ");
+    // While typing, the field holds what the engine renders: one letter per key at most.
+    let mut session = Session::new(Options::default());
+    let outs: Vec<Output> = "download".chars().map(|c| session.key(KeyIn::Char(c))).collect();
+    assert_eq!(outs[2], Output { backspaces: 1, insert: "ơ".into(), passthrough: false });
+    assert!(outs.iter().enumerate().all(|(i, o)| i == 2 || *o == Output::pass()), "{outs:?}");
+    assert_eq!(session.word(), "dơnload");
+    let end = session.key(KeyIn::Space);
+    assert_eq!(end, Output { backspaces: 6, insert: "ownload".into(), passthrough: true });
+}
+
+#[test]
+fn telex_w_words_stay_vietnamese() {
+    assert_eq!(telex("dduowcj "), "được ");
+    assert_eq!(telex("nguowif "), "người ");
+    assert_eq!(telex("ddaays "), "đấy ");
+    assert_eq!(telex("thuowr "), "thuở ");
+    assert_eq!(telex("uw "), "ư ");
+}
+
 #[test]
 fn backspace_and_escape_inside_a_word() {
     assert_eq!(telex("tas\u{8}af"), "tà");
