@@ -5,7 +5,7 @@ name: perf-probe
 # scenarios with `base` and with each job's own `noarke_*` lines.
 on:
   push:
-    branches: [hd/perf-probe]
+    branches: [hd/perf-probe, hd/perf-probe-ram]
 
 permissions:
   contents: read
