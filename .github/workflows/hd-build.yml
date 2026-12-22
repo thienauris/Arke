@@ -84,6 +84,7 @@ jobs:
           cargo test --release -p arke-app --lib tests::idle -- --test-threads=1 || rc=1
           cargo test --release -p arke-platform --lib process:: -- --test-threads=1 || rc=1
           cargo test --release -p gpui-pre-windows --lib releasing_idle_memory -- --test-threads=1 || rc=1
+          cargo test --release -p arke-app --lib path_image:: -- --test-threads=1 || rc=1
           exit $rc
       - name: test phone
         run: 'cargo test --release -p arke-app --lib phone:: -- --test-threads=1'
