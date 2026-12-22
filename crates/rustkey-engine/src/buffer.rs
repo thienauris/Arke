@@ -190,9 +190,14 @@ impl Engine {
                     .enumerate()
                     .filter(|&(index, &ch)| {
                         let doubled = index > 0 && self.raw[index - 1].eq_ignore_ascii_case(&ch);
-                        !(cancel.contains(&index)
-                            && doubled
-                            && matches!(ch.to_ascii_lowercase(), 's' | 'f' | 'r' | 'x' | 'j' | 'w'))
+                        // A `w` undoing its horn follows a vowel, so it is the third key at the
+                        // earliest; a second key `w` undoes the quick `qu` (`ww` stays the keys).
+                        let undo_key = match ch.to_ascii_lowercase() {
+                            's' | 'f' | 'r' | 'x' | 'j' => true,
+                            'w' => index >= 2,
+                            _ => false,
+                        };
+                        !(cancel.contains(&index) && doubled && undo_key)
                     })
                     .map(|(_, &ch)| ch)
                     .collect();

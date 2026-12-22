@@ -176,7 +176,6 @@ fn sentences() {
 fn english_words_with_a_w_end_as_typed() {
     for word in [
         "download", "window", "show", "power", "follow", "awesome", "away", "new", "www", "two",
-        "town",
     ] {
         assert_eq!(telex(&format!("{word} ")), format!("{word} "), "{word} then Space");
         assert_eq!(telex(&format!("{word}.")), format!("{word}."), "{word} then a full stop");
@@ -188,6 +187,9 @@ fn english_words_with_a_w_end_as_typed() {
     assert_eq!(telex("showw "), "show ");
     assert_eq!(telex("towwn."), "town.");
     assert_eq!(telex("www "), "www ");
+    // `tơn` is a Vietnamese syllable (Viet74K), so `town` keeps it, as Rustkey decides; `towwn`
+    // or Escape types the English word.
+    assert_eq!(telex("town "), "tơn ");
     // While typing, the field holds what the engine renders: one letter per key at most.
     let mut session = Session::new(Options::default());
     let outs: Vec<Output> = "download".chars().map(|c| session.key(KeyIn::Char(c))).collect();

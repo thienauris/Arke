@@ -84,7 +84,7 @@ away\taway
 new\tnew
 www\twww
 two\ttwo
-town\ttown
+towwn\ttown
 dowwnload\tdownload
 showw\tshow
 dduowcj\tđược
