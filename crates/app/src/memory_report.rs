@@ -94,6 +94,7 @@ pub(crate) fn log(cx: &gpui::App, why: &str) -> Value {
         report["images_decoded_mb"] = json!(mb(store.decoded_bytes() as u64));
         report["images_decoded"] = json!(store.loaded_count());
     }
+    report["path_images_mb"] = json!(mb(crate::path_image::bytes(cx) as u64));
     report["windows"] = json!(cx.windows().len());
     log::info!("memory ({why}): {report}");
     report

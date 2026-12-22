@@ -305,7 +305,7 @@ impl Answer {
                         .items_center()
                         .gap(px(10.))
                         .cursor_pointer()
-                        .child(img(path).h(px(120.)).max_w(px(240.)))
+                        .child(img(crate::path_image::source(path, px(240.))).h(px(120.)).max_w(px(240.)))
                         .child(
                             div()
                                 .text_size(px(12.))
