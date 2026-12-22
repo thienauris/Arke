@@ -148,8 +148,13 @@ impl Model {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Takes {
     pub(crate) arrows: bool,
-    /// Home/End on any line (no word wrap that would make them go to a visual line).
+    /// Home/End on short lines; `home_end_anywhere` on any line (no word wrap that would make
+    /// them go to a visual line).
+    pub(crate) home_end: bool,
     pub(crate) home_end_anywhere: bool,
+    /// A Backspace of the user's inside a word. Not where the field completes inline: there
+    /// the first Backspace only takes the completion away, with or without Typing.
+    pub(crate) erase: bool,
     pub(crate) enter: bool,
     pub(crate) tab: bool,
     pub(crate) dup: bool,
@@ -283,7 +288,7 @@ pub(crate) fn script(pool: &Pool, takes: Takes, rng: &mut Rng, start: &mut usize
         sentence_start = false;
         let mut ops = word_ops(&keys, upper);
         // A Backspace inside the word, and the erased keys typed again.
-        if ops.len() >= 3 && rng.chance(10) {
+        if takes.erase && ops.len() >= 3 && rng.chance(10) {
             let at = rng.range(1, ops.len() as u64 - 1) as usize;
             let n = rng.range(1, at.min(2) as u64) as usize;
             let again: Vec<Op> = ops[at - n..at].to_vec();
@@ -313,7 +318,7 @@ pub(crate) fn script(pool: &Pool, takes: Takes, rng: &mut Rng, start: &mut usize
                     ops.push(Op::Char(*rng.pick(['a', 'e', 'o', 's', 'w', 'd', 'x'].as_slice())));
                     ops.extend(std::iter::repeat_n(Op::Right, n));
                 }
-                2 if takes.home_end_anywhere || line < 25 => {
+                2 if takes.home_end && (takes.home_end_anywhere || line < 25) => {
                     ops.push(Op::Home);
                     ops.push(Op::End);
                 }
@@ -414,21 +419,27 @@ mod desktop {
         /// How long a key stays down: µs, or with `roll` a multiple (in %) of the gap.
         hold: (u64, u64),
         roll: bool,
+        /// Events put in per `SendInput` call. One `SendInput` waits for the hooks to take its
+        /// event; several in one call are queued at once, as the keys of a keyboard are when
+        /// they come faster than the hook answers: the case where a key overtakes Typing's own.
+        group: usize,
     }
 
-    const SPEEDS: [Speed; 7] = [
-        Speed { name: "120ms", gap: (108_000, 132_000), hold: (30_000, 60_000), roll: false },
-        Speed { name: "30ms", gap: (24_000, 36_000), hold: (8_000, 18_000), roll: false },
-        Speed { name: "10ms", gap: (8_000, 12_000), hold: (3_000, 7_000), roll: false },
-        Speed { name: "5ms", gap: (4_000, 6_000), hold: (1_500, 3_500), roll: false },
-        Speed { name: "0-2ms", gap: (0, 2_000), hold: (0, 2_000), roll: false },
+    const SPEEDS: [Speed; 8] = [
+        Speed { name: "120ms", gap: (108_000, 132_000), hold: (30_000, 60_000), roll: false, group: 1 },
+        Speed { name: "30ms", gap: (24_000, 36_000), hold: (8_000, 18_000), roll: false, group: 1 },
+        Speed { name: "10ms", gap: (8_000, 12_000), hold: (3_000, 7_000), roll: false, group: 1 },
+        Speed { name: "5ms", gap: (4_000, 6_000), hold: (1_500, 3_500), roll: false, group: 1 },
+        Speed { name: "0-2ms", gap: (0, 2_000), hold: (0, 2_000), roll: false, group: 1 },
         // Two or three keys down at once, as a fast typist's fingers.
-        Speed { name: "rollover", gap: (15_000, 45_000), hold: (130, 280), roll: true },
-        Speed { name: "rollover-fast", gap: (3_000, 12_000), hold: (150, 300), roll: true },
+        Speed { name: "rollover", gap: (15_000, 45_000), hold: (130, 280), roll: true, group: 1 },
+        Speed { name: "rollover-fast", gap: (3_000, 12_000), hold: (150, 300), roll: true, group: 1 },
+        // Rolled-over keys arriving while the hook is still busy with the one before.
+        Speed { name: "queued", gap: (0, 1_500), hold: (130, 250), roll: true, group: 6 },
     ];
 
     /// The speeds typed again while the machine is busy.
-    const UNDER_LOAD: [&str; 4] = ["10ms", "0-2ms", "rollover", "rollover-fast"];
+    const UNDER_LOAD: [&str; 5] = ["10ms", "0-2ms", "rollover", "rollover-fast", "queued"];
 
     fn batches_at(speed: &str) -> usize {
         match speed {
@@ -441,11 +452,20 @@ mod desktop {
     fn takes(kind: Kind) -> Takes {
         let none = Takes::default();
         match kind {
-            Kind::Edit => Takes { arrows: true, enter: true, budget: 240, ..none },
-            Kind::Rich | Kind::Notepad => Takes { arrows: true, enter: true, tab: true, dup: true, budget: 240, ..none },
-            Kind::Web(0) => Takes { arrows: true, home_end_anywhere: true, dup: true, budget: 180, ..none },
+            Kind::Edit => Takes { arrows: true, home_end: true, enter: true, erase: true, budget: 240, ..none },
+            Kind::Notepad => {
+                Takes { arrows: true, home_end: true, enter: true, tab: true, dup: true, erase: true, budget: 240, ..none }
+            }
+            // The host's RichEdit is narrow: its rows wrap after a few words, Home and End go to
+            // the row; its copy of the whole text ends with the paragraph mark.
+            Kind::Rich => Takes { arrows: true, enter: true, tab: true, erase: true, budget: 240, ..none },
+            Kind::Web(0) => {
+                Takes { arrows: true, home_end: true, home_end_anywhere: true, dup: true, erase: true, budget: 180, ..none }
+            }
             Kind::Web(_) => Takes { budget: 60, ..none },
-            Kind::Console | Kind::Terminal => Takes { arrows: true, home_end_anywhere: true, budget: 50, ..none },
+            Kind::Console | Kind::Terminal => {
+                Takes { arrows: true, home_end: true, home_end_anywhere: true, erase: true, budget: 50, ..none }
+            }
             Kind::Bar => Takes { budget: 24, ..none },
         }
     }
@@ -590,14 +610,14 @@ mod desktop {
         }
     }
 
-    /// Plays the events; returns when the last one went in.
-    fn play(events: &[Event]) -> Instant {
+    /// Plays the events, `group` per `SendInput` call; returns when the last one went in.
+    fn play(events: &[Event], group: usize) -> Instant {
         let start = Instant::now();
-        for e in events {
-            wait_until(start + Duration::from_micros(e.at_us));
-            let one = [input(e.vk, e.up)];
-            // SAFETY: a complete input and its size.
-            unsafe { SendInput(&one, size_of::<INPUT>() as i32) };
+        for chunk in events.chunks(group.max(1)) {
+            wait_until(start + Duration::from_micros(chunk[0].at_us));
+            let inputs: Vec<INPUT> = chunk.iter().map(|e| input(e.vk, e.up)).collect();
+            // SAFETY: complete inputs and their size.
+            unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
         }
         Instant::now()
     }
@@ -718,7 +738,7 @@ mod desktop {
                 continue;
             }
             sleep(120);
-            let end = play(&events);
+            let end = play(&events, speed.group);
             let still = Duration::from_millis(target.still_ms.max(250));
             let mut last: Option<String> = None;
             let mut changed = Instant::now();
@@ -1129,7 +1149,7 @@ mod tests {
     fn the_model_is_the_engines_simulation() {
         let groups = super::super::corpus::groups();
         let pool = Pool::new(&groups);
-        let takes = Takes { budget: 200, ..Takes::default() };
+        let takes = Takes { budget: 200, erase: true, ..Takes::default() };
         for seed in 0..100 {
             let mut at = 0;
             let words = script(&pool, takes, &mut Rng::new(seed), &mut at);
@@ -1151,7 +1171,7 @@ mod tests {
     fn scripts_are_seeded_and_end_with_the_caret_at_the_end() {
         let groups = super::super::corpus::groups();
         let pool = Pool::new(&groups);
-        let takes = Takes { arrows: true, enter: true, tab: true, dup: true, budget: 240, home_end_anywhere: false };
+        let takes = Takes { arrows: true, enter: true, tab: true, dup: true, budget: 240, home_end: true, home_end_anywhere: false, erase: true };
         let (mut a, mut b) = (0, 0);
         let one = script(&pool, takes, &mut Rng::new(7), &mut a);
         let two = script(&pool, takes, &mut Rng::new(7), &mut b);
