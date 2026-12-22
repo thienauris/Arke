@@ -791,6 +791,14 @@ mod desktop {
                 why = "another window took the keyboard while typing".into();
                 continue;
             }
+            // Nothing at all arrived: the keys went to another field of the window (Firefox's
+            // page says its input has the focus while the keyboard is still in the address bar,
+            // and a busy machine is slow to move it). Typed again, after a longer wait.
+            if got.is_empty() && !want.is_empty() {
+                why = "nothing arrived in the field (the keyboard was in another one)".into();
+                sleep(600);
+                continue;
+            }
             return Ok(Typed { got, settle: None });
         }
         Err(why)
