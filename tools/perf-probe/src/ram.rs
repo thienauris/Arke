@@ -110,6 +110,38 @@ fn clipboard_picture(n: u32) {
     }
 }
 
+/// Files on the clipboard, as Explorer's Copy puts them (CF_HDROP).
+fn clipboard_files(paths: &[PathBuf]) {
+    use std::os::windows::ffi::OsStrExt;
+    let mut names: Vec<u16> = Vec::new();
+    for p in paths {
+        names.extend(p.as_os_str().encode_wide());
+        names.push(0);
+    }
+    names.push(0);
+    let header = 20usize; // DROPFILES: pFiles, pt, fNC, fWide
+    let size = header + names.len() * 2;
+    // SAFETY: a movable global block of `size` bytes, filled and handed to the clipboard, which
+    // owns it from then on.
+    unsafe {
+        let mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size);
+        let p = GlobalLock(mem).cast::<u8>();
+        std::ptr::write_unaligned(p.cast::<u32>(), header as u32);
+        std::ptr::write_unaligned(p.add(16).cast::<u32>(), 1);
+        std::ptr::copy_nonoverlapping(names.as_ptr().cast::<u8>(), p.add(header), names.len() * 2);
+        GlobalUnlock(mem);
+        for _ in 0..20 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                EmptyClipboard();
+                SetClipboardData(15, mem); // CF_HDROP
+                CloseClipboard();
+                return;
+            }
+            sleep(50);
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct BITMAPINFOHEADER_ {
@@ -252,10 +284,17 @@ pub fn run(out: &mut Out, arke: &Path, s: &Scenario) {
         clipboard_picture(n);
         sleep(1200);
     }
+    // And photos copied in Explorer, five at a time: Clip shows the files' pictures.
+    for n in 0..8 {
+        let files: Vec<PathBuf> =
+            (0..5).map(|i| pics.join(format!("photo {:04}.png", 100 + n * 5 + i))).collect();
+        clipboard_files(&files);
+        sleep(1200);
+    }
     sleep(3000);
     chord(&[0x12, u16::from(b'C')]);
     sleep(3000);
-    for _ in 0..10 {
+    for _ in 0..20 {
         chord(&[0x28]); // Down
         sleep(300);
     }
