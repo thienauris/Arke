@@ -672,6 +672,15 @@ impl IndexService {
         self.shared.rebuilds.load(Ordering::Relaxed)
     }
 
+    /// Heap bytes of the index and the changes recorded since it was built (mapped parts of the
+    /// saved index not counted: the system pages those in and out).
+    pub fn heap_bytes(&self) -> usize {
+        // A recorded change: its path, the map slot and what was seen.
+        const PER_CHANGE: usize = 160;
+        let index = self.shared.index.read().as_ref().map_or(0, |i| i.heap_bytes());
+        index + self.shared.overlay.lock().len() * PER_CHANGE
+    }
+
     /// Times one drive was compared with the index because its watcher had been closed (something
     /// asked for the drive), instead of rebuilding.
     pub fn catch_ups(&self) -> u64 {

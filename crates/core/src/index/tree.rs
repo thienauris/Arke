@@ -31,6 +31,16 @@ pub(super) struct Children {
 }
 
 impl Children {
+    /// Bytes it holds.
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.parents.capacity() * 8
+            + (self.rank.capacity()
+                + self.starts.capacity()
+                + self.kids.capacity()
+                + self.roots.capacity())
+                * 4
+    }
+
     /// The table for `nodes` (parents before children): three passes over them.
     fn of(nodes: &[Node]) -> Self {
         let words = nodes.len().div_ceil(64);

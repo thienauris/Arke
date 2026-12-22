@@ -90,6 +90,16 @@ static NET_SERVICES: parking_lot::RwLock<Vec<Arc<IndexService>>> =
 static LOCAL_SERVICE: parking_lot::RwLock<Weak<IndexService>> =
     parking_lot::RwLock::new(Weak::new());
 
+/// Heap bytes and items of every index running (the memory report).
+pub(crate) fn memory_use() -> (usize, usize) {
+    let mut services = NET_SERVICES.read().clone();
+    services.extend(LOCAL_SERVICE.read().upgrade());
+    services
+        .iter()
+        .map(|s| (s.heap_bytes(), s.status().count.unwrap_or(0)))
+        .fold((0, 0), |(h, n), (a, b)| (h + a, n + b))
+}
+
 /// Everything below `dir` from the index of the drive or network location it is in, handed to
 /// `found` as found, so a search there doesn't walk all of it (#563); `None` when no current
 /// index covers it. Background threads only.

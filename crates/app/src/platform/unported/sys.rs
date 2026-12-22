@@ -434,6 +434,11 @@ pub(crate) fn attach_parent_console() -> bool {
 /// Ends a helper process with Arke: not arranged here.
 pub(crate) fn end_with_arke(_child: &Child) {}
 
+/// GPU memory this process uses: not read here.
+pub(crate) fn gpu_memory() -> Option<(u64, u64)> {
+    None
+}
+
 /// This process's memory use: not read here.
 pub(crate) fn memory_use() -> Option<(u64, u64, u64, u64)> {
     None

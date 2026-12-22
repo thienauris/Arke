@@ -74,6 +74,7 @@ ignored.
 | `open` | `path` (required), `new_tab` (default `false`), `select` (array of names, optional) | Shows `path` in the active pane of the window (or in a new tab with `new_tab`) and brings the window to the front; `select` selects those items once the folder is listed |
 | `run` | `id` (a command id) | Runs a command palette command in the window's active pane |
 | `commands` | none | Lists the ids and names `run` takes, so tools don't have to hard-code them |
+| `memory` | none | Replies with what Arke's memory goes to, in MB (private bytes, heap, GPU, indexes, caches), and writes the same to `arke.log` |
 | `search` | `query` (required), `limit` (default `50`, at most `1000`), `scope` (default and only value `"computer"`) | Searches the whole computer's index, as the This PC search does, and replies with the best matches |
 
 `search` details:

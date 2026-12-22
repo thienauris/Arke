@@ -130,6 +130,11 @@ pub(crate) trait Provider: Send + Sync {
 }
 
 /// Key chips of a spelling like Tinycast's settings: `"Ctrl+Alt+Left"` -> `["Ctrl", "Alt", "←"]`.
+/// Bytes the content index holds in memory (the memory report).
+pub(crate) fn content_memory() -> usize {
+    content_index::memory_bytes()
+}
+
 pub(crate) fn chips(spec: &str) -> Vec<String> {
     spec.split('+')
         .map(str::trim)
